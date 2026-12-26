@@ -88,6 +88,9 @@ dependencies = [
  "anthropic",
  "async-trait",
  "security-framework",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]
