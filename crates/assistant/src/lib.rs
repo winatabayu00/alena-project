@@ -103,6 +103,23 @@ impl AssistantProvider for Claude {
         }))
     }
 
+    fn check(&self, model: Option<String>) -> Check<'_> {
+        Box::pin(async move {
+            let model = model.unwrap_or_else(|| DEFAULT_MODEL.into());
+            match self.client()?.models().retrieve(model.as_str()).await {
+                Ok(found) => Ok(found.id),
+                Err(CallError::Api(e)) => Err(ProviderError::Failed(explain(
+                    e.status().as_u16(),
+                    &model,
+                    &e.to_string(),
+                ))),
+                Err(e) => Err(ProviderError::Failed(format!(
+                    "could not reach Anthropic: {e}"
+                ))),
+            }
+        })
+    }
+
     fn set_key(&self, key: Option<&str>) -> Result<()> {
         keychain::set(key)
     }

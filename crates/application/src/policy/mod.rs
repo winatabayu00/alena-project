@@ -103,6 +103,7 @@ const CLI_DENIED: &[&str] = &[
     "agents.screen",
     "runtimes.open_project",
     "brainstorm.send",
+    "assistant.check",
     "automation.enable",
     "sync.configure",
     "secrets.set",

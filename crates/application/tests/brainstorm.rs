@@ -76,6 +76,11 @@ async fn setup() -> (Harness, Arc<Fake>, String) {
         .as_str()
         .unwrap()
         .to_string();
+    h.ok(
+        "settings.update",
+        json!({ "key": "brainstorm_consent", "value": true }),
+    )
+    .await;
     (h, fake, w)
 }
 
@@ -152,9 +157,17 @@ async fn one_turn_at_a_time_per_project() {
     *fake.fail.lock().unwrap() = true;
     let first = h.call(&h.ui, "brainstorm.send", ask(&w));
     let second = async {
-        while fake.calls.lock().unwrap().is_empty() {
+        // Bounded: a first turn that never reaches Claude must fail the test, not hang it.
+        for _ in 0..10_000 {
+            if !fake.calls.lock().unwrap().is_empty() {
+                break;
+            }
             tokio::task::yield_now().await;
         }
+        assert!(
+            !fake.calls.lock().unwrap().is_empty(),
+            "the first turn reached Claude"
+        );
         let code = h.err(&h.ui, "brainstorm.send", ask(&w)).await;
         release.notify_one();
         code
@@ -180,4 +193,19 @@ async fn limits_count_characters_and_long_titles_are_cut_to_what_can_be_saved() 
         out["tasks"][0]["title"].as_str().unwrap().chars().count(),
         200
     );
+}
+
+#[tokio::test]
+async fn nothing_leaves_the_mac_until_the_owner_allows_it() {
+    let (h, fake, w) = setup().await;
+    h.ok(
+        "settings.update",
+        json!({ "key": "brainstorm_consent", "value": false }),
+    )
+    .await;
+    assert_eq!(
+        h.err(&h.ui, "brainstorm.send", ask(&w)).await,
+        Code::RequiresUserAction
+    );
+    assert!(fake.calls.lock().unwrap().is_empty());
 }

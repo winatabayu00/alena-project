@@ -131,6 +131,14 @@ struct BrainstormView: View {
                 }
             }
             .defaultScrollAnchor(.bottom)
+            if !store.flag("brainstorm_consent") {
+                Text(L("Brainstorm sends your messages, and whatever Claude reads in this project's folder, to Anthropic.", "Brainstorm mengirim pesan Anda, dan apa pun yang dibaca Claude di folder project ini, ke Anthropic."))
+                    .font(.caption)
+                Button(L("Allow", "Izinkan")) {
+                    Task { await store.send("settings.update", ["key": "brainstorm_consent", "value": true]) }
+                }
+                .accessibilityIdentifier("brainstorm-allow")
+            }
             if !talk.proposals.isEmpty { review }
             if !talk.note.isEmpty { Text(verbatim: talk.note).font(.caption) }
             if !talk.problem.isEmpty { Text(verbatim: talk.problem).font(.caption).foregroundStyle(Theme.errorText) }
@@ -139,7 +147,7 @@ struct BrainstormView: View {
                     .textFieldStyle(.roundedBorder).lineLimit(1...5)
                     .onSubmit { send(talk.draft, typed: true) }
                     .accessibilityIdentifier("brainstorm-message")
-                Button(L("Send", "Kirim")) { send(talk.draft, typed: true) }.disabled(talk.thinking || talk.draft.isEmpty)
+                Button(L("Send", "Kirim")) { send(talk.draft, typed: true) }.disabled(talk.thinking || talk.draft.isEmpty || !store.flag("brainstorm_consent"))
                 Button(L("Make tasks", "Jadikan task")) { send(L("Make tasks from what we discussed.", "Jadikan obrolan kita task."), typed: false) }
                     .disabled(talk.thinking || talk.lines.isEmpty)
                     .accessibilityIdentifier("brainstorm-make")

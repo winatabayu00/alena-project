@@ -179,6 +179,8 @@ public struct Message: Decodable, Identifiable, Sendable {
     public let senderKind: String
     public let content: String
     public let status: String
+    /// Why it failed, or why the outcome is unknown.
+    public let error: String?
 }
 
 public struct ConversationDetail: Decodable, Sendable { public let messages: [Message] }

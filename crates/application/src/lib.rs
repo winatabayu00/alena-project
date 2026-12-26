@@ -252,6 +252,27 @@ impl App {
         self.provider.get().cloned()
     }
 
+    /// An owner's click only, outside any transaction: it goes to the network.
+    async fn check_provider(&self, actor: &Actor) -> Result<Value> {
+        let provider = self
+            .provider()
+            .ok_or_else(|| AppError::new(Code::UnsupportedCapability, "no model provider"))?;
+        let settings = self.read_as(actor, "settings.get", json!({})).await?;
+        let chosen = settings["values"]["assistant_provider"]["model"]
+            .as_str()
+            .map(str::to_string);
+        let (ok, model, detail) = match provider.check(chosen.clone()).await {
+            Ok(model) => (true, Some(model), None),
+            Err(provider::ProviderError::Failed(e) | provider::ProviderError::Unknown(e)) => {
+                (false, chosen, Some(e))
+            }
+        };
+        Ok(json!({
+            "provider": "Anthropic", "ok": ok, "model": model, "detail": detail,
+            "credential_source": provider.credential_source(),
+        }))
+    }
+
     /// Secrets bypass the command path so they never reach the database or logs.
     fn secret(&self, method: &str, params: Value) -> Result<Value> {
         let provider = self
@@ -349,6 +370,10 @@ impl App {
             }
             policy::authorize(actor, method)?;
             return self.open_project(actor, params).await;
+        }
+        if method == "assistant.check" {
+            policy::authorize(actor, method)?;
+            return self.check_provider(actor).await;
         }
         if method == "brainstorm.send" {
             if let Some(o) = params.as_object_mut() {

@@ -9,6 +9,7 @@ struct SettingsScreen: View {
     @StateObject private var apiKey = Box("")
     @StateObject private var model = Box("")
     @StateObject private var credential = Box("")
+    @StateObject private var provider = Box("")
     @StateObject private var backups = Box<[String]>([])
     @StateObject private var restore = Box<(String, String)?>(nil)
     @StateObject private var links = Box<[RuntimeLink]>([])
@@ -215,7 +216,21 @@ struct SettingsScreen: View {
                     ForEach(store.agents.filter(\.fresh)) { Text(verbatim: "\($0.displayName) — \($0.connectionName)").tag($0.id) }
                 }
             }
+            flag("brainstorm_consent", L("Brainstorm may send messages and project files to Anthropic", "Brainstorm boleh mengirim pesan dan file project ke Anthropic"))
             if store.string("assistant_mode") == "internal" {
+                HStack {
+                    Button(L("Check connection", "Cek koneksi")) {
+                        Task {
+                            provider.v = L("Checking…", "Memeriksa…")
+                            let out = await store.raw("assistant.check")
+                            let model = out?["model"] as? String ?? "?"
+                            provider.v = out?["ok"] as? Bool == true
+                                ? L("Anthropic: connected, \(model) is available.", "Anthropic: terhubung, \(model) tersedia.")
+                                : "Anthropic: \(out?["detail"] as? String ?? L("no answer", "tidak ada jawaban"))"
+                        }
+                    }
+                    Text(verbatim: provider.v).font(.caption)
+                }
                 flag("assistant_allow_writes", L("May create and edit local tasks when you ask", "Boleh membuat dan mengubah tugas lokal saat diminta"))
                 HStack {
                     TextField(L("Model (empty = claude-opus-5-6)", "Model (kosong = claude-opus-5-6)"), text: $model.v)

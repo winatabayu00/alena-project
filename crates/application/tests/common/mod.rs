@@ -137,6 +137,10 @@ impl Session for Turn {
 }
 
 impl AssistantProvider for Provider {
+    fn check(&self, model: Option<String>) -> alena_application::provider::Check<'_> {
+        Box::pin(async move { Ok(model.unwrap_or_else(|| "fake-model".into())) })
+    }
+
     fn start(&self, p: Prompt) -> std::result::Result<Box<dyn Session>, ProviderError> {
         let tools = p.tools.iter().map(|t| t.name.clone()).collect();
         let history: String = p.history.iter().map(|h| h.1.as_str()).collect();

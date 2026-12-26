@@ -43,7 +43,8 @@
         "agents.open_origin",
         "agents.screen",
         "runtimes.open_project",
-        "brainstorm.send"
+        "brainstorm.send",
+        "assistant.check"
       ]
     },
     {

@@ -197,6 +197,8 @@ final class FlowTests: XCTestCase {
         open.click()
         let message = app.textFields["brainstorm-message"]
         XCTAssertTrue(message.waitForExistence(timeout: 10))
+        app.buttons["brainstorm-allow"].click()
+        XCTAssertTrue(app.buttons["brainstorm-allow"].waitForNonExistence(timeout: 10))
         message.click()
         message.typeText("An idea\n")
         XCTAssertTrue(app.staticTexts["Who will use it?"].waitForExistence(timeout: 20), "the reply")

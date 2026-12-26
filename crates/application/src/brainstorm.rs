@@ -84,6 +84,14 @@ impl App {
             .so("local_path")
             .filter(|f| Path::new(f).is_dir())
             .ok_or_else(|| AppError::bad("this workspace has no folder on this Mac"))?;
+        // The message and whatever Claude reads go to Anthropic: only after the owner said so.
+        let settings = self.read_as(actor, "settings.get", json!({})).await?;
+        if settings["values"]["brainstorm_consent"] != json!(true) {
+            return Err(AppError::new(
+                Code::RequiresUserAction,
+                "Allow Brainstorm to send to Anthropic first",
+            ));
+        }
         let claude = self.brainstormer.get().ok_or_else(|| {
             AppError::new(
                 Code::UnsupportedCapability,

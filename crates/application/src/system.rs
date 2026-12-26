@@ -26,7 +26,8 @@ fn check_setting(key: &str, v: &Value) -> Result<()> {
         | "dialog_parser"
         | "calendar"
         | "island"
-        | "island_fullscreen" => v.is_boolean(),
+        | "island_fullscreen"
+        | "brainstorm_consent" => v.is_boolean(),
         "widgets_all_spaces" => v.is_boolean(),
         "quiet_hours" | "herdr" | "assistant_provider" | "pm_target" | "git" | "update" => {
             v.is_object() || v.is_null()
