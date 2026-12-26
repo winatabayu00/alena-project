@@ -386,6 +386,12 @@ async fn ai14_29_unknown_provider_outcomes_are_not_retried() {
         conversation.to_string().contains("unknown"),
         "{conversation}"
     );
+    // The owner is told why, and the question is still there to send again.
+    assert_eq!(
+        conversation["messages"][0]["error"], "timeout",
+        "{conversation}"
+    );
+    assert_eq!(conversation["messages"][0]["content"], "hello");
 }
 
 #[tokio::test]
