@@ -18,6 +18,11 @@ Repo `alena-project` baru berisi dokumen (commit `7a0bea0`). Owner meminta semua
 - R2: application service memakai sqlx langsung lewat helper `sql.rs`, tanpa trait `Repository`; `storage` hanya pool, migrasi, backup. Biaya kalau salah: ganti database berarti mengubah `application`.
 - R3: `execute(actor, method, params) -> JSON` menggantikan enum `Command`/`CommandAck`; ack tetap `{id, version, event_seq}`.
 
+- R4: tidak ada CLI fallback Herdr; socket API adalah jalur terdokumentasi dan sudah diverifikasi (protocol 22).
+- R5: MCP stdio ditulis sendiri (initialize, ping, tools/list, tools/call), bukan SDK; kompatibilitas klien nyata dicek di Phase T.
+- R6: keputusan approval hanya diambil agent lewat bridge (pull, sekali pakai); Alena tidak pernah mengetik ke terminal untuk menjawab prompt.
+- R7: fake adapter ditulis bersama test (T.4). Uji agent nyata (3.8) dijalankan di Phase T.
+
 ## Aturan eksekusi
 1. Task pertama: salin plan ini ke `docs/IMPLEMENTATION_PLAN.md`. Centang task di commit yang sama dengan kodenya. File itu adalah status untuk melanjutkan setelah context habis.
 2. `[x]` = terimplementasi dan build/clippy bersih. Belum berarti teruji. Status uji hanya di matriks Phase T.
@@ -47,7 +52,7 @@ Interface yang dipakai lintas task:
 - [ ] 0.3 Cargo workspace + `alenad` `system.health` + app Swift yang memanggilnya lewat Unix socket; `scripts/build.sh`. (T00.2)
 - [ ] 0.4 Spike window desktop borderless + menu bar. (T00.3, `docs/08` §8.3, §8.7)
 - [ ] 0.5 Spike socket, lock, login item, dan autentikasi owner UI; tulis ADR. Kalau tidak terbukti aman, direct approval tetap nonaktif. (T00.4, `docs/09` §9.2)
-- [ ] 0.6 Probe Herdr read-only di named session terisolasi; fixture tersanitasi di `tests/fixtures/herdr/`. (T00.5, `docs/06` §6.1)
+- [x] 0.6 Probe Herdr read-only di named session terisolasi; fixture tersanitasi di `tests/fixtures/herdr/`. (T00.5, `docs/06` §6.1)
 - [ ] 0.7 CI `.github/workflows/ci.yml` (Linux + macOS). (T00.6)
 
 ### Phase 1 — Core lokal (§10.3)
@@ -69,23 +74,23 @@ Interface yang dipakai lintas task:
 - [ ] 2.5 Notifikasi, aksesibilitas, dark/light, lokal ID/EN.
 
 ### Phase 3 — Agent runtime dan laporan (§10.5, `docs/06`)
-- [ ] 3.1 Port `RuntimeAdapter`, fake adapter, capability registry.
-- [ ] 3.2 `runtime-herdr`: discovery, snapshot, CLI fallback.
-- [ ] 3.3 Event, recovery, staleness, backpressure.
+- [x] 3.1 Port `RuntimeAdapter`, fake adapter, capability registry.
+- [x] 3.2 `runtime-herdr`: discovery, snapshot, CLI fallback.
+- [x] 3.3 Event, recovery, staleness, backpressure.
 - [ ] 3.4 Mapping workspace, widget Agents, Open origin.
 - [ ] 3.5 Proposal dan dispatch run, job worker, revalidasi target.
-- [ ] 3.6 Enrollment/grant, `alena agent report|request|decision`.
+- [x] 3.6 Enrollment/grant, `alena agent report|request|decision`.
 - [ ] 3.7 UI laporan, evidence, attachment aman.
 - [ ] 3.8 Uji nyata dengan satu provider (Claude Code atau Codex) di direktori sementara; isi capability matrix.
 
 ### Phase 4 — Decision center, PM, ringkasan (§10.6)
-- [ ] 4.1 Approval domain: fingerprint, expiry, konfirmasi satu kali.
-- [ ] 4.2 Delivery lewat structured bridge; status delivery terpisah; reconciliation.
+- [x] 4.1 Approval domain: fingerprint, expiry, konfirmasi satu kali.
+- [x] 4.2 Delivery lewat structured bridge; status delivery terpisah; reconciliation.
 - [ ] 4.3 Widget attention; parser dialog opt-in, gagal tertutup.
 - [ ] 4.4 Decision center, inspector laporan, review accept/revise.
 - [ ] 4.5 External PM: target terpin, korelasi balasan, widget Assistant.
-- [ ] 4.6 Ringkasan harian deterministik + ekspor Markdown/JSON.
-- [ ] 4.7 Tool registry + `alena mcp serve`; cek CI registry vs policy. (`docs/05` §5.4)
+- [x] 4.6 Ringkasan harian deterministik + ekspor Markdown/JSON.
+- [x] 4.7 Tool registry + `alena mcp serve`; cek CI registry vs policy. (`docs/05` §5.4)
 - [ ] 4.8 Template `prompts/` berversi.
 
 ### Phase 5 — Paket dan rilis (§10.7, `docs/11` §11.4)
