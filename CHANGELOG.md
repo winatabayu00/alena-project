@@ -1,6 +1,9 @@
 # Changelog
 
 ## 0.1.0 (unreleased)
+- Brainstorm in the widget: talk a goal through with Claude, review the proposed tasks, create only the ticked ones.
+- No fallback to another model; failures say why and can be retried by the owner. Brainstorm asks consent first.
+- Approval details, agent access controls, review history, review and blocked notifications, a wide three-column view.
 - Local daemon, CLI and macOS app: workspaces, tasks, reviews, reports, backup and restore.
 - Desktop widgets, menu bar, optional status island, notifications, English and Indonesian.
 - Herdr, file-inbox and tmux adapters; confirmed dispatch; structured agent reports and approval requests.

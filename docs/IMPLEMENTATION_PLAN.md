@@ -21,7 +21,7 @@ Repo `alena-project` baru berisi dokumen (commit `7a0bea0`). Owner meminta semua
 - R4: tidak ada CLI fallback Herdr; socket API adalah jalur terdokumentasi dan sudah diverifikasi (protocol 22).
 - R5: MCP stdio ditulis sendiri (initialize, ping, tools/list, tools/call), bukan SDK; kompatibilitas klien nyata dicek di Phase T.
 - R6: keputusan approval hanya diambil agent lewat bridge (pull, sekali pakai); Alena tidak pernah mengetik ke terminal untuk menjawab prompt.
-- R8: provider memakai SDK Rust resmi `anthropic` (bukan HTTP manual), model default `claude-opus-5-6` dengan server-side fallback; bisa diganti lewat setting `assistant_provider`.
+- R8: provider memakai SDK Rust resmi `anthropic` (bukan HTTP manual), model default `claude-opus-5-6` tanpa fallback (fallback dihapus 26 Des 2026, kebijakan `fallback_provider: deny`); bisa diganti lewat setting `assistant_provider`.
 - R7: fake adapter ditulis bersama test (T.4). Uji agent nyata (3.8) dijalankan di Phase T.
 
 - R9: app dibangun sebagai Swift package (`apps/macos/Package.swift`), bukan XcodeGen; Command Line Tools cukup. Macro SwiftUI (`@State`) tidak tersedia di CLT, state lokal memakai `Box`. Xcode 27.3 kemudian terpasang; XCUITest jalan lewat `apps/macos/project.yml`.

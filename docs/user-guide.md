@@ -21,7 +21,7 @@ Choose starter widgets or **Try the demo**. The demo uses a separate data folder
 - **Widgets**: turn on in Settings. Drag by the header. Lock or float each one.
 - **Agents**: connect a Herdr session, a file inbox or tmux, link it to a workspace, then dispatch with a confirmation.
 - **Decisions**: agent requests appear here. Approving needs Touch ID or your password and must be enabled in Settings. Otherwise answer in the agent's own terminal.
-- **Assistant**: off by default. *External PM* sends to a coding-agent session you pick. *Internal* uses the Anthropic API with your key, billed by Anthropic. The default model keeps data for 30 days, and server-side model fallback is enabled, so a declined request may be answered by another Claude model.
+- **Assistant**: off by default. *External PM* sends to a coding-agent session you pick. *Internal* uses the Anthropic API with your key, billed by Anthropic. The default model keeps data for 30 days, and server-side model fallback is enabled, so a declined request may be answered by another Claude model. Alena never switches to another model by itself: if the chosen one is unavailable or rate limited, the message fails with the reason and you decide whether to try again. **Check connection** in Settings looks the model up without generating anything.
 
 ## Wide view
 Drag the widget wider than about 1100 points to get Today and Workspaces on the left, and agents, what needs you and recent runs on the right.

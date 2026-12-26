@@ -37,6 +37,28 @@ Tool column: `tool` means a registry descriptor exists; `excluded` means `contra
 | F23 | Distribution | BLOCKED | `scripts/package.sh` | n/a | Unsigned `.app` and `.dmg` built. **Owner:** Apple Developer ID to notarize |
 | F24 | Tool registry and MCP | IMPLEMENTED_VERIFIED | `tools.rs`, `apps/cli/src/mcp.rs` | n/a | `ai::*`; real Claude Code listed tasks over MCP |
 
+## Gap-closing pass (26 December 2026, branch `feat/close-gaps`)
+
+Gate: `scripts/test.sh` passed (96 Rust tests, 10 Swift tests, XCUITest, Herdr smoke). New methods are owner-only and listed in `contracts/tool-exclusions.json`; none is AI-consumable.
+
+| Gap | State | Files | Evidence and limit |
+|---|---|---|---|
+| Silent model fallback | IMPLEMENTED_VERIFIED | `crates/assistant/src/lib.rs` | Request-shape and error tests. No real API call |
+| Failed message shows why, owner retries | IMPLEMENTED_VERIFIED (service) | `assistant.rs`, `Assistant.swift` | Service test; the button has no UI test. Not in the widget's agent history |
+| Provider, model and connection check | IN_PROGRESS | `assistant.check`, `Settings.swift` | Fake provider. **Owner:** check once with a real key |
+| Brainstorm sends only after consent | IMPLEMENTED_VERIFIED | `brainstorm.rs` | Service test and XCUITest |
+| Approval details, decision and delivery shown apart | IMPLEMENTED_VERIFIED (service) | `approvals.rs`, `Decisions.swift` | Tests with a fake agent. **Owner:** real request with Touch ID |
+| Agents are told how to ask and collect | IN_PROGRESS | `runs.rs` | Text test. No real agent has followed it |
+| Agent access: lifetime, renew, revoke, cleanup | IMPLEMENTED_VERIFIED | `auth.rs`, `runtime.rs`, `Settings.swift` | Service tests with a fake runtime; Settings controls have no UI test |
+| Draft per agent, disconnected/stale/awaiting states, moved folder | IN_PROGRESS | `AgentChat.swift`, `Projects.swift` | Builds; no UI test. Herdr reports no starting, ready or waiting-for-input state, so none is shown |
+| Review history, fuller daily report | IMPLEMENTED_VERIFIED (service) | `runs.rs`, `reports.rs` | `agents::qa06` |
+| Review and blocked notifications | IN_PROGRESS | `Platform.swift` | Unit test of the notices. macOS delivery and click never exercised; a click opens the screen, not the item |
+| Wide three-column widget | IN_PROGRESS | `Columns.swift`, `Widgets.swift` | One rendered snapshot with empty data. Not tested by automation |
+| Release package | IN_PROGRESS | `scripts/package.sh` | `.app`, `.dmg` and checksum built; bundled `alenad` and `alena status` ran in an isolated folder. Launch from Finder, install and upgrade not rehearsed |
+
+Not implemented: streaming replies from the internal assistant; a notification click that opens the exact item; drafts that survive a restart.
+Not re-audited in this pass: calendar and reminders, focus timer across sleep, Git status, status panel, external PM with a real session, window behaviour (Spaces, full screen, sleep, monitor removal), VoiceOver and Reduce Motion.
+
 ## Phases
 
 | Phase | Status | What is left |
