@@ -103,6 +103,7 @@ const CLI_DENIED: &[&str] = &[
     "automation.enable",
     "sync.configure",
     "secrets.set",
+    "secrets.delete",
     "workspaces.unlink_runtime",
     "runs.enroll",
     "runs.reconcile",

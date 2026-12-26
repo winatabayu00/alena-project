@@ -1,0 +1,13 @@
+[package]
+name = "alena-assistant"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+alena-application = { version = "0.1.0", path = "../application" }
+alena-domain = { version = "0.1.0", path = "../domain" }
+anthropic = "0.5.0"
+async-trait = "0.1.92"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3.7.0"

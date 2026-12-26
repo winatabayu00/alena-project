@@ -21,6 +21,7 @@ Repo `alena-project` baru berisi dokumen (commit `7a0bea0`). Owner meminta semua
 - R4: tidak ada CLI fallback Herdr; socket API adalah jalur terdokumentasi dan sudah diverifikasi (protocol 22).
 - R5: MCP stdio ditulis sendiri (initialize, ping, tools/list, tools/call), bukan SDK; kompatibilitas klien nyata dicek di Phase T.
 - R6: keputusan approval hanya diambil agent lewat bridge (pull, sekali pakai); Alena tidak pernah mengetik ke terminal untuk menjawab prompt.
+- R8: provider memakai SDK Rust resmi `anthropic` (bukan HTTP manual), model default `claude-opus-5-6` dengan server-side fallback; bisa diganti lewat setting `assistant_provider`.
 - R7: fake adapter ditulis bersama test (T.4). Uji agent nyata (3.8) dijalankan di Phase T.
 
 ## Aturan eksekusi
@@ -88,10 +89,10 @@ Interface yang dipakai lintas task:
 - [x] 4.2 Delivery lewat structured bridge; status delivery terpisah; reconciliation.
 - [ ] 4.3 Widget attention; parser dialog opt-in, gagal tertutup.
 - [ ] 4.4 Decision center, inspector laporan, review accept/revise.
-- [ ] 4.5 External PM: target terpin, korelasi balasan, widget Assistant.
+- [x] 4.5 External PM: target terpin, korelasi balasan, widget Assistant.
 - [x] 4.6 Ringkasan harian deterministik + ekspor Markdown/JSON.
 - [x] 4.7 Tool registry + `alena mcp serve`; cek CI registry vs policy. (`docs/05` §5.4)
-- [ ] 4.8 Template `prompts/` berversi.
+- [x] 4.8 Template `prompts/` berversi.
 
 ### Phase 5 — Paket dan rilis (§10.7, `docs/11` §11.4)
 - [ ] 5.1 Instrumentasi dan benchmark NFR.
@@ -101,8 +102,8 @@ Interface yang dipakai lintas task:
 - [ ] 5.5 User guide, troubleshooting, changelog, rollback.
 
 ### Phase 6 — AI internal dan fitur lanjutan (§10.8)
-- [ ] 6.1 Port provider + provider Anthropic + fake; kunci di Keychain; default Off; consent dan preview konteks. (`docs/07` §7.3)
-- [ ] 6.2 Tool loop terbatas, proposal, memory yang bisa dihapus.
+- [x] 6.1 Port provider + provider Anthropic + fake; kunci di Keychain; default Off; consent dan preview konteks. (`docs/07` §7.3)
+- [x] 6.2 Tool loop terbatas, proposal, memory yang bisa dihapus.
 - [ ] 6.3 Notes, ideas, templates, search.
 - [ ] 6.4 Scheduler, focus timer, Calendar opt-in.
 - [ ] 6.5 Git/PR read-only.

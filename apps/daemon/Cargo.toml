@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 alena-application.workspace = true
+alena-assistant = { version = "0.1.0", path = "../../crates/assistant" }
 alena-domain.workspace = true
 alena-ipc.workspace = true
 alena-runtime-herdr.workspace = true

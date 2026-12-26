@@ -16,8 +16,8 @@ struct Message {
     message: String,
     #[serde(default)]
     include_today: bool,
-    target_session_id: String,
-    target_fingerprint: String,
+    target_session_id: Option<String>,
+    target_fingerprint: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -47,6 +47,20 @@ struct MessageId {
 #[serde(deny_unknown_fields)]
 struct ConversationId {
     conversation_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Fact {
+    id: Option<String>,
+    workspace_id: Option<String>,
+    content: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FactId {
+    id: String,
 }
 
 /// Minimal, redacted facts from one workspace. Never terminal output or source code.
@@ -146,40 +160,66 @@ pub async fn handle(app: &App, ctx: &mut Ctx<'_>, method: &str, p: Value) -> Res
         "assistant.message" => {
             let p: Message = params(p)?;
             crate::workspaces::active(ctx, &p.workspace_id).await?;
-            if crate::system::setting(ctx, "assistant_mode").await? != json!("external_pm") {
-                return Err(AppError::new(
-                    Code::RequiresUserAction,
-                    "Enable External PM mode in Settings first",
-                ));
-            }
-            let session = runtime::session(ctx, &p.target_session_id).await?;
-            if runtime::target_fingerprint(&session) != p.target_fingerprint
-                || session["fresh"] != json!(true)
-            {
-                return Err(AppError::new(
-                    Code::TargetStale,
-                    "The pinned PM session changed; pin it again",
-                ));
-            }
+            let mode = crate::system::setting(ctx, "assistant_mode").await?;
+            // The mode decides the route; there is no fallback to another provider.
+            let pm = match mode.as_str() {
+                Some("external_pm") => {
+                    let (Some(target), Some(fingerprint)) =
+                        (p.target_session_id.clone(), p.target_fingerprint.clone())
+                    else {
+                        return Err(AppError::bad("pin a PM session first"));
+                    };
+                    let session = runtime::session(ctx, &target).await?;
+                    if runtime::target_fingerprint(&session) != fingerprint
+                        || session["fresh"] != json!(true)
+                    {
+                        return Err(AppError::new(
+                            Code::TargetStale,
+                            "The pinned PM session changed; pin it again",
+                        ));
+                    }
+                    Some((target, fingerprint))
+                }
+                Some("internal") => None,
+                _ => {
+                    return Err(AppError::new(
+                        Code::RequiresUserAction,
+                        "Turn an assistant mode on in Settings first",
+                    ))
+                }
+            };
+            let route = if pm.is_some() {
+                "external_pm"
+            } else {
+                "internal"
+            };
             let (text, refs) = compose(ctx, &p.workspace_id, p.include_today, &p.message).await?;
             let now = ctx.stamp();
             let conversation = match p.conversation_id {
                 Some(id) => {
-                    one(ctx.tx, "conversation", "SELECT id FROM conversations WHERE id=? AND workspace_id=? AND mode='external_pm'", &[json!(id), json!(p.workspace_id)]).await?;
+                    one(
+                        ctx.tx,
+                        "conversation",
+                        "SELECT id FROM conversations WHERE id=? AND workspace_id=? AND mode=?",
+                        &[json!(id), json!(p.workspace_id), json!(route)],
+                    )
+                    .await?;
                     id
                 }
                 None => {
                     let id = new_id();
                     exec(
                         ctx.tx,
-                        "INSERT INTO conversations(id,workspace_id,mode,title,pm_session_id,created_at,updated_at) VALUES(?,?,'external_pm',?,?,?,?)",
-                        &[json!(id), json!(p.workspace_id), json!(p.message.chars().take(80).collect::<String>()), json!(p.target_session_id), now.clone(), now.clone()],
+                        "INSERT INTO conversations(id,workspace_id,mode,title,pm_session_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
+                        &[json!(id), json!(p.workspace_id), json!(route), json!(p.message.chars().take(80).collect::<String>()), json!(pm.as_ref().map(|t| &t.0)), now.clone(), now.clone()],
                     )
                     .await?;
                     id
                 }
             };
-            enroll_bridge(app, ctx, &conversation, &p.workspace_id).await?;
+            if pm.is_some() {
+                enroll_bridge(app, ctx, &conversation, &p.workspace_id).await?;
+            }
             let message_id = new_id();
             let correlation = new_id();
             exec(
@@ -188,15 +228,19 @@ pub async fn handle(app: &App, ctx: &mut Ctx<'_>, method: &str, p: Value) -> Res
                 &[json!(message_id), json!(conversation), json!(p.message), json!(correlation), json!(json!(refs).to_string()), now.clone(), now.clone()],
             )
             .await?;
-            let prompt = format!(
-                "{text}\n\n---\nReply with: alena pm reply --conversation {conversation} --correlation {correlation} --content-file FILE"
-            );
-            let fingerprint = p.target_fingerprint.clone();
+            let (prompt, fingerprint, target) = match pm {
+                Some((target, fingerprint)) => (
+                    format!("{text}\n\n---\nReply with: alena pm reply --conversation {conversation} --correlation {correlation} --content-file FILE"),
+                    Some(fingerprint),
+                    Some(target),
+                ),
+                None => (text, None, None),
+            };
             exec(
                 ctx.tx,
                 "INSERT INTO jobs(id,kind,message_id,dedupe_key,target_fingerprint,payload_json,state,created_at,updated_at) VALUES(?,'assistant_send',?,?,?,?,'queued',?,?)",
-                &[json!(new_id()), json!(message_id), json!(format!("pm:{message_id}")), json!(fingerprint),
-                  json!(json!({ "prompt": prompt, "agent_session_id": p.target_session_id }).to_string()), now.clone(), now],
+                &[json!(new_id()), json!(message_id), json!(format!("msg:{message_id}")), json!(fingerprint),
+                  json!(json!({ "prompt": prompt, "agent_session_id": target }).to_string()), now.clone(), now],
             )
             .await?;
             ctx.emit(
@@ -255,7 +299,7 @@ pub async fn handle(app: &App, ctx: &mut Ctx<'_>, method: &str, p: Value) -> Res
                 &[json!(p.message_id)],
             )
             .await?;
-            let n = exec(ctx.tx, "UPDATE jobs SET state='cancelled', payload_json='{}', updated_at=? WHERE message_id=? AND state='queued'", &[ctx.stamp(), json!(p.message_id)]).await?;
+            let n = exec(ctx.tx, "UPDATE jobs SET state='cancelled', payload_json='{}', updated_at=? WHERE message_id=? AND (state='queued' OR (state='claimed' AND target_fingerprint IS NULL))", &[ctx.stamp(), json!(p.message_id)]).await?;
             if n == 0 {
                 return Err(AppError::transition(
                     "The message was already sent or finished",
@@ -277,6 +321,48 @@ pub async fn handle(app: &App, ctx: &mut Ctx<'_>, method: &str, p: Value) -> Res
             )
             .await?;
             Ok(ctx.ack(&p.message_id, 1))
+        }
+        "memory.list" => Ok(
+            json!({ "items": all(ctx.tx, "SELECT * FROM memory_facts ORDER BY created_at", &[]).await? }),
+        ),
+        "memory.save" => {
+            let p: Fact = params(p)?;
+            if let Some(w) = &p.workspace_id {
+                crate::workspaces::active(ctx, w).await?;
+            }
+            let content = domain::text("content", &p.content, 500)?;
+            if redact(&content) != content {
+                return Err(AppError::bad("memory must not contain credentials"));
+            }
+            let id = p.id.unwrap_or_else(new_id);
+            exec(
+                ctx.tx,
+                "INSERT INTO memory_facts VALUES(?,?,?,'owner',?) ON CONFLICT(id) DO UPDATE SET content=excluded.content, workspace_id=excluded.workspace_id",
+                &[json!(id), json!(p.workspace_id), json!(content), ctx.stamp()],
+            )
+            .await?;
+            ctx.emit(
+                "memory.changed",
+                "memory",
+                &id,
+                1,
+                p.workspace_id.as_deref(),
+                json!({}),
+            )
+            .await?;
+            Ok(ctx.ack(&id, 1))
+        }
+        "memory.delete" => {
+            let p: FactId = params(p)?;
+            exec(
+                ctx.tx,
+                "DELETE FROM memory_facts WHERE id=?",
+                &[json!(p.id)],
+            )
+            .await?;
+            ctx.emit("memory.changed", "memory", &p.id, 0, None, json!({}))
+                .await?;
+            Ok(ctx.ack(&p.id, 0))
         }
         "conversations.list" => Ok(
             json!({ "items": all(ctx.tx, "SELECT * FROM conversations WHERE archived_at IS NULL ORDER BY created_at DESC LIMIT 100", &[]).await? }),

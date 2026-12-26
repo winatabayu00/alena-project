@@ -1,6 +1,7 @@
 //! Assignment, durable dispatch, structured reports and review (docs/04 §4.3, docs/06 §6.3–6.4).
 
 use crate::auth::new_secret;
+use crate::provider::ProviderError;
 use crate::runtime::{self, Delivery};
 use crate::sql::{all, count, exec, one, opt, Get};
 use crate::{digest, new_id, params, tasks, ActorKind, App, Ctx};
@@ -790,7 +791,7 @@ impl App {
         Ok(())
     }
 
-    async fn deliver(&self, job_id: &str) -> Result<()> {
+    async fn deliver(self: &Arc<Self>, job_id: &str) -> Result<()> {
         let claimed = {
             let actor = crate::Actor::owner(ActorKind::OwnerUi);
             let mut tx = self.begin(&actor).await?;
@@ -804,8 +805,31 @@ impl App {
             return Ok(());
         }
         // The claim is durable before any bytes leave, so a crash here yields "unknown".
+        let internal = self
+            .query("SELECT message_id FROM jobs WHERE id=? AND kind='assistant_send' AND target_fingerprint IS NULL", &[json!(job_id)])
+            .await?
+            .pop();
+        if let Some(job) = internal {
+            // A model turn takes minutes; it must not hold up the worker.
+            let (app, job_id, message) = (
+                self.clone(),
+                job_id.to_string(),
+                job.s("message_id").to_string(),
+            );
+            tokio::spawn(async move {
+                let (outcome, reply) = match app.assistant_turn(&message).await {
+                    Ok(text) => (Delivery::Sent, Some(text)),
+                    Err(ProviderError::Failed(e)) => (Delivery::NotSent(e), None),
+                    Err(ProviderError::Unknown(e)) => (Delivery::Unknown(e), None),
+                };
+                if let Err(e) = app.finish_job(&job_id, outcome, reply).await {
+                    tracing::warn!(error = %e, "could not record the assistant turn");
+                }
+            });
+            return Ok(());
+        }
         let outcome = self.send_job(job_id).await;
-        self.finish_job(job_id, outcome).await
+        self.finish_job(job_id, outcome, None).await
     }
 
     async fn send_job(&self, job_id: &str) -> Delivery {
@@ -887,7 +911,12 @@ impl App {
         attempt.unwrap_or_else(|e| Delivery::NotSent(e.message))
     }
 
-    async fn finish_job(&self, job_id: &str, outcome: Delivery) -> Result<()> {
+    async fn finish_job(
+        &self,
+        job_id: &str,
+        outcome: Delivery,
+        reply: Option<String>,
+    ) -> Result<()> {
         let actor = crate::Actor::owner(ActorKind::OwnerUi);
         let mut tx = self.begin(&actor).await?;
         let mut ctx = tx.ctx();
@@ -898,6 +927,9 @@ impl App {
             &[json!(job_id)],
         )
         .await?;
+        if job.s("state") != "claimed" {
+            return Ok(()); // cancelled while running
+        }
         let (state, detail) = match &outcome {
             Delivery::Sent => ("succeeded", None),
             Delivery::NotSent(why) => ("failed", Some(why.clone())),
@@ -914,6 +946,21 @@ impl App {
             ],
         )
         .await?;
+        if let Some(text) = reply {
+            let origin = one(ctx.tx, "message", "SELECT m.id, m.conversation_id, m.correlation_id, c.workspace_id FROM messages m JOIN conversations c ON c.id=m.conversation_id WHERE m.id=?", &[json!(job.s("message_id"))]).await?;
+            let id = crate::new_id();
+            exec(ctx.tx, "INSERT INTO messages(id,conversation_id,sender_kind,content,correlation_id,reply_to_id,status,created_at,updated_at) VALUES(?,?,'assistant',?,?,?,'received',?,?)",
+                &[json!(id), json!(origin.s("conversation_id")), json!(text), json!(origin.s("correlation_id")), json!(origin.s("id")), ctx.stamp(), ctx.stamp()]).await?;
+            ctx.emit(
+                "message.received",
+                "message",
+                &id,
+                1,
+                origin.so("workspace_id"),
+                json!({ "conversation_id": origin["conversation_id"] }),
+            )
+            .await?;
+        }
         if job.s("kind") == "assistant_send" {
             let status = match state {
                 "succeeded" => "sent",

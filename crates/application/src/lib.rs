@@ -3,7 +3,9 @@
 mod approvals;
 mod assistant;
 pub mod auth;
+mod orchestrator;
 pub mod policy;
+pub mod provider;
 mod reports;
 mod runs;
 pub mod runtime;
@@ -59,6 +61,7 @@ pub struct App {
     pub(crate) owner_ui_hash: String,
     pub(crate) owner_cli_hash: String,
     factory: std::sync::OnceLock<std::sync::Arc<dyn runtime::AdapterFactory>>,
+    provider: std::sync::OnceLock<std::sync::Arc<dyn provider::AssistantProvider>>,
     pub(crate) adapters:
         RwLock<std::collections::HashMap<String, std::sync::Arc<dyn runtime::RuntimeAdapter>>>,
 }
@@ -202,6 +205,7 @@ impl App {
             owner_ui_hash,
             owner_cli_hash,
             factory: Default::default(),
+            provider: Default::default(),
             adapters: Default::default(),
             db: RwLock::new(db),
             data_dir,
@@ -219,6 +223,35 @@ impl App {
 
     pub fn set_factory(&self, f: std::sync::Arc<dyn runtime::AdapterFactory>) {
         let _ = self.factory.set(f);
+    }
+
+    pub fn set_provider(&self, p: std::sync::Arc<dyn provider::AssistantProvider>) {
+        let _ = self.provider.set(p);
+    }
+
+    pub(crate) fn provider(&self) -> Option<std::sync::Arc<dyn provider::AssistantProvider>> {
+        self.provider.get().cloned()
+    }
+
+    /// Secrets bypass the command path so they never reach the database or logs.
+    fn secret(&self, method: &str, params: Value) -> Result<Value> {
+        let provider = self
+            .provider()
+            .ok_or_else(|| AppError::new(Code::UnsupportedCapability, "no model provider"))?;
+        let key = match method {
+            "secrets.set" => Some(
+                params["provider_key"]
+                    .as_str()
+                    .filter(|k| {
+                        (20..=400).contains(&k.len()) && k.chars().all(|c| c.is_ascii_graphic())
+                    })
+                    .ok_or_else(|| AppError::bad("provider_key"))?,
+            ),
+            "secrets.delete" => None,
+            _ => return Ok(json!({ "credential_source": provider.credential_source() })),
+        };
+        provider.set_key(key)?;
+        Ok(json!({ "stored": key.is_some() }))
     }
 
     pub(crate) fn factory(&self) -> Option<std::sync::Arc<dyn runtime::AdapterFactory>> {
@@ -262,6 +295,9 @@ impl App {
         policy::authorize(actor, method)?;
         if !actor.kind.is_owner() && tools::by_method(method).is_some() {
             tools::validate(method, &params)?;
+        }
+        if method.starts_with("secrets.") {
+            return self.secret(method, params);
         }
         if method.starts_with("backup.") {
             if let Some(o) = params.as_object_mut() {
@@ -393,7 +429,9 @@ impl App {
             "workspaces" => workspaces::handle(ctx, method, p).await,
             "runs" | "reviews" => runs::handle(self, ctx, method, p).await,
             "approvals" | "security" => approvals::handle(ctx, method, p).await,
-            "assistant" | "conversations" => assistant::handle(self, ctx, method, p).await,
+            "assistant" | "conversations" | "memory" => {
+                assistant::handle(self, ctx, method, p).await
+            }
             "reports" => reports::handle(ctx, method, p).await,
             "tasks" | "subtasks" | "snapshot" | "events" => tasks::handle(ctx, method, p).await,
             "settings" | "widgets" => system::handle(ctx, method, p).await,
