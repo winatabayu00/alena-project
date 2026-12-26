@@ -113,6 +113,18 @@ def main():
         assert ui.call("tasks.get", task_id=task["id"])["status"] == "completed"
         daily = ui.call("reports.daily", local_date=ui.call("tasks.list", view="today")["local_date"], timezone="Asia/Jakarta")
         assert daily["completed_count"] == 1, daily
+        if "--dump" in sys.argv:
+            ui.call("notes.save", workspace_id=project, title="n", body="b")
+            ui.call("tasks.create", workspace_id=project, title="Manual today", plan_date=ui.call("tasks.list", view="today")["local_date"])
+            for m, p in [("system.health", {}), ("workspaces.list", {}), ("tasks.list", {"view": "today"}), ("tasks.get", {"task_id": task["id"]}),
+                         ("agents.list", {}), ("runtimes.list", {}), ("runtimes.discover", {}), ("workspaces.links", {"workspace_id": project}),
+                         ("runs.list", {}), ("runs.get", {"run_id": run}), ("approvals.list", {}), ("approvals.get", {"approval_id": approval}),
+                         ("settings.get", {}), ("widgets.list", {}), ("backup.list", {}), ("notes.list", {}), ("focus.get", {}),
+                         ("analytics.daily", {"timezone": "Asia/Jakarta"}), ("conversations.list", {}), ("events.list", {"limit": 2}), ("grants.list", {})]:
+                try:
+                    print(m, json.dumps(ui.call(m, **p))[:900])
+                except RuntimeError as e:
+                    print("ERR", e)
         print("SMOKE OK")
     finally:
         if daemon:

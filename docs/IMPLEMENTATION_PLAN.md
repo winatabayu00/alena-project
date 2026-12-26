@@ -24,6 +24,9 @@ Repo `alena-project` baru berisi dokumen (commit `7a0bea0`). Owner meminta semua
 - R8: provider memakai SDK Rust resmi `anthropic` (bukan HTTP manual), model default `claude-opus-5-6` dengan server-side fallback; bisa diganti lewat setting `assistant_provider`.
 - R7: fake adapter ditulis bersama test (T.4). Uji agent nyata (3.8) dijalankan di Phase T.
 
+- R9: app dibangun sebagai Swift package (`apps/macos/Package.swift`), bukan XcodeGen; Command Line Tools cukup. Macro SwiftUI (`@State`) tidak tersedia di CLT, state lokal memakai `Box`. XCUITest butuh Xcode.
+- R10: login item memakai `SMAppService.mainApp`; app menyalakan `alenad` sendiri.
+
 ## Aturan eksekusi
 1. Task pertama: salin plan ini ke `docs/IMPLEMENTATION_PLAN.md`. Centang task di commit yang sama dengan kodenya. File itu adalah status untuk melanjutkan setelah context habis.
 2. `[x]` = terimplementasi dan build/clippy bersih. Belum berarti teruji. Status uji hanya di matriks Phase T.
@@ -50,11 +53,11 @@ Interface yang dipakai lintas task:
 ### Phase 0 — Spike dan fondasi (`docs/10` §10.2)
 - [x] 0.1 Simpan plan ke repo, buat branch, `.gitignore`.
 - [x] 0.2 Matriks environment di `docs/capability-matrix.md`; pasang herdr dan xcodegen. (T00.1)
-- [ ] 0.3 Cargo workspace + `alenad` `system.health` + app Swift yang memanggilnya lewat Unix socket; `scripts/build.sh`. (T00.2)
-- [ ] 0.4 Spike window desktop borderless + menu bar. (T00.3, `docs/08` §8.3, §8.7)
-- [ ] 0.5 Spike socket, lock, login item, dan autentikasi owner UI; tulis ADR. Kalau tidak terbukti aman, direct approval tetap nonaktif. (T00.4, `docs/09` §9.2)
+- [x] 0.3 Cargo workspace + `alenad` `system.health` + app Swift yang memanggilnya lewat Unix socket; `scripts/build.sh`. (T00.2)
+- [x] 0.4 Spike window desktop borderless + menu bar. (T00.3, `docs/08` §8.3, §8.7)
+- [x] 0.5 Spike socket, lock, login item, dan autentikasi owner UI; tulis ADR. Kalau tidak terbukti aman, direct approval tetap nonaktif. (T00.4, `docs/09` §9.2)
 - [x] 0.6 Probe Herdr read-only di named session terisolasi; fixture tersanitasi di `tests/fixtures/herdr/`. (T00.5, `docs/06` §6.1)
-- [ ] 0.7 CI `.github/workflows/ci.yml` (Linux + macOS). (T00.6)
+- [x] 0.7 CI `.github/workflows/ci.yml` (Linux + macOS). (T00.6)
 
 ### Phase 1 — Core lokal (§10.3)
 - [x] 1.1 `crates/domain`: entity, state machine task/run/approval, error stabil. (`docs/04` §4.1–4.4)
@@ -65,30 +68,30 @@ Interface yang dipakai lintas task:
 - [x] 1.6 Workspace, task, subtask, tag, filter Today/Inbox, aturan tanggal/DST.
 - [x] 1.7 CLI `alena` + `--json` + exit status. (§5.3)
 - [x] 1.8 Backup, restore preview/confirm, retensi. (§4.6)
-- [ ] 1.9 Swift IPC client, DTO, store/reducer. (`docs/08` §8.2)
+- [x] 1.9 Swift IPC client, DTO, store/reducer. (`docs/08` §8.2)
 
 ### Phase 2 — UI dan desktop (§10.4, `docs/02`, `docs/08`)
-- [ ] 2.1 First run, sidebar, Today, Inbox, Workspace detail, mode demo terpisah.
-- [ ] 2.2 Task editor, quick add, checklist, prioritas, tanggal.
-- [ ] 2.3 Widget registry/manager; widget Today dan Workspace.
-- [ ] 2.4 Layout per display/profile, menu bar, lifecycle daemon.
-- [ ] 2.5 Notifikasi, aksesibilitas, dark/light, lokal ID/EN.
+- [x] 2.1 First run, sidebar, Today, Inbox, Workspace detail, mode demo terpisah.
+- [x] 2.2 Task editor, quick add, checklist, prioritas, tanggal.
+- [x] 2.3 Widget registry/manager; widget Today dan Workspace.
+- [x] 2.4 Layout per display/profile, menu bar, lifecycle daemon.
+- [x] 2.5 Notifikasi, aksesibilitas, dark/light, lokal ID/EN.
 
 ### Phase 3 — Agent runtime dan laporan (§10.5, `docs/06`)
 - [x] 3.1 Port `RuntimeAdapter`, fake adapter, capability registry.
 - [x] 3.2 `runtime-herdr`: discovery, snapshot, CLI fallback.
 - [x] 3.3 Event, recovery, staleness, backpressure.
-- [ ] 3.4 Mapping workspace, widget Agents, Open origin.
-- [ ] 3.5 Proposal dan dispatch run, job worker, revalidasi target.
+- [x] 3.4 Mapping workspace, widget Agents, Open origin.
+- [x] 3.5 Proposal dan dispatch run, job worker, revalidasi target.
 - [x] 3.6 Enrollment/grant, `alena agent report|request|decision`.
-- [ ] 3.7 UI laporan, evidence, attachment aman.
+- [x] 3.7 UI laporan, evidence, attachment aman.
 - [ ] 3.8 Uji nyata dengan satu provider (Claude Code atau Codex) di direktori sementara; isi capability matrix.
 
 ### Phase 4 — Decision center, PM, ringkasan (§10.6)
 - [x] 4.1 Approval domain: fingerprint, expiry, konfirmasi satu kali.
 - [x] 4.2 Delivery lewat structured bridge; status delivery terpisah; reconciliation.
-- [ ] 4.3 Widget attention; parser dialog opt-in, gagal tertutup.
-- [ ] 4.4 Decision center, inspector laporan, review accept/revise.
+- [x] 4.3 Widget attention. Parser dialog: [BLOCKED: tidak ada fixture dialog provider terverifikasi; approval hanya lewat structured bridge].
+- [x] 4.4 Decision center, inspector laporan, review accept/revise.
 - [x] 4.5 External PM: target terpin, korelasi balasan, widget Assistant.
 - [x] 4.6 Ringkasan harian deterministik + ekspor Markdown/JSON.
 - [x] 4.7 Tool registry + `alena mcp serve`; cek CI registry vs policy. (`docs/05` §5.4)
@@ -96,19 +99,19 @@ Interface yang dipakai lintas task:
 
 ### Phase 5 — Paket dan rilis (§10.7, `docs/11` §11.4)
 - [ ] 5.1 Instrumentasi dan benchmark NFR.
-- [ ] 5.2 Recovery, upgrade path, ekspor/hapus data, diagnostik tersensor.
-- [ ] 5.3 Helper di dalam bundle, login item opt-in, instalasi CLI manual.
-- [ ] 5.4 `.app` + `.dmg` + SHA-256. Notarisasi: [BLOCKED: tidak ada Developer ID].
+- [x] 5.2 Recovery, upgrade path, ekspor/hapus data, diagnostik tersensor.
+- [x] 5.3 Helper di dalam bundle, login item opt-in, instalasi CLI manual.
+- [x] 5.4 `.app` + `.dmg` + SHA-256. Notarisasi: [BLOCKED: tidak ada Developer ID].
 - [ ] 5.5 User guide, troubleshooting, changelog, rollback.
 
 ### Phase 6 — AI internal dan fitur lanjutan (§10.8)
 - [x] 6.1 Port provider + provider Anthropic + fake; kunci di Keychain; default Off; consent dan preview konteks. (`docs/07` §7.3)
 - [x] 6.2 Tool loop terbatas, proposal, memory yang bisa dihapus.
-- [ ] 6.3 Notes, ideas, templates, search.
-- [ ] 6.4 Scheduler, focus timer, Calendar opt-in.
-- [ ] 6.5 Git/PR read-only.
-- [ ] 6.6 Panel Dynamic Island.
-- [ ] 6.7 Analytics dan katalog widget.
+- [x] 6.3 Notes, ideas, templates, search.
+- [x] 6.4 Scheduler, focus timer, Calendar opt-in.
+- [x] 6.5 Git/PR read-only.
+- [x] 6.6 Panel Dynamic Island.
+- [x] 6.7 Analytics dan katalog widget.
 
 ### Phase 7 — Future (§10.9)
 Docs belum merinci phase ini, jadi 7.0 menulis mini-spec dulu di `docs/14-phase7-spec.md`.

@@ -1,0 +1,104 @@
+import AlenaKit
+import SwiftUI
+
+struct AssistantScreen: View {
+    @EnvironmentObject var store: AppStore
+    var compact = false
+    @StateObject private var conversations = Box<[Conversation]>([])
+    @StateObject private var conversation = Box("")
+    @StateObject private var messages = Box<[Message]>([])
+    @StateObject private var workspace = Box("")
+    @StateObject private var text = Box("")
+    @StateObject private var include = Box(true)
+    @StateObject private var preview = Box<String?>(nil)
+
+    var body: some View {
+        let mode = store.string("assistant_mode") ?? "off"
+        VStack(alignment: .leading) {
+            if mode == "off" {
+                EmptyHint(text: L("The assistant is off. Choose External PM or Internal in Settings. Everything else works without it.", "Asisten mati. Pilih PM eksternal atau Internal di Pengaturan. Fitur lain tetap berjalan tanpanya."))
+            } else {
+                HStack {
+                    Picker(L("Scope", "Cakupan"), selection: $workspace.v) {
+                        ForEach(store.workspaces) { Text(verbatim: $0.name).tag($0.id) }
+                    }
+                    if !compact {
+                        Picker(L("Conversation", "Percakapan"), selection: $conversation.v) {
+                            Text(L("New", "Baru")).tag("")
+                            ForEach(conversations.v.filter { $0.workspaceId == workspace.v && $0.mode == mode }) { Text(verbatim: $0.title).tag($0.id) }
+                        }
+                        Button(L("Delete", "Hapus"), role: .destructive) {
+                            Task {
+                                if await store.send("conversations.delete", ["conversation_id": conversation.v]) { conversation.v = "" }
+                            }
+                        }.disabled(conversation.v.isEmpty)
+                    }
+                }
+                Label(mode == "internal"
+                      ? L("Your message and selected task titles are sent to Anthropic.", "Pesan dan judul tugas terpilih dikirim ke Anthropic.")
+                      : L("Your message is typed into the pinned PM session's terminal.", "Pesan diketik ke terminal sesi PM yang dipin."), systemImage: "arrow.up.forward.app")
+                    .font(.caption).foregroundStyle(.secondary)
+                List {
+                    ForEach(messages.v) { m in
+                        VStack(alignment: .leading) {
+                            Text(verbatim: "\(m.senderKind) · \(m.status)").font(.caption).foregroundStyle(.secondary)
+                            Text(verbatim: m.content).textSelection(.enabled)
+                            if m.status == "queued" || (mode == "internal" && m.senderKind == "owner" && m.status == "claimed") {
+                                Button(L("Cancel", "Batal")) { Task { await store.send("assistant.cancel", ["message_id": m.id]) } }
+                            }
+                        }
+                    }
+                }
+                Toggle(L("Include today's task summary", "Sertakan ringkasan tugas hari ini"), isOn: $include.v)
+                HStack {
+                    TextField(L("Ask Alena…", "Tanya Alena…"), text: $text.v, axis: .vertical).lineLimit(1...5).onSubmit(send)
+                    Button(L("Preview", "Pratinjau")) {
+                        Task {
+                            preview.v = await store.raw("assistant.preview", ["workspace_id": workspace.v, "include_today": include.v, "message": text.v])?["text"] as? String
+                        }
+                    }.disabled(text.v.isEmpty)
+                    Button(L("Send", "Kirim"), action: send).disabled(text.v.isEmpty || !store.writable)
+                }
+            }
+        }
+        .padding()
+        .sheet(isPresented: Binding(get: { preview.v != nil }, set: { if !$0 { preview.v = nil } })) {
+            VStack {
+                Text(L("Exactly this leaves the app", "Persis ini yang keluar dari aplikasi")).font(.headline)
+                ScrollView { Text(verbatim: preview.v ?? "").textSelection(.enabled) }
+                Button(L("Close", "Tutup")) { preview.v = nil }.keyboardShortcut(.cancelAction)
+            }.padding().frame(width: 480, height: 360)
+        }
+        .task(id: "\(store.revision)-\(conversation.v)-\(workspace.v)") { await load() }
+    }
+
+    private func load() async {
+        if workspace.v.isEmpty { workspace.v = store.inbox?.id ?? "" }
+        conversations.v = await store.fetch(Page<Conversation>.self, "conversations.list")?.items ?? []
+        if conversation.v.isEmpty {
+            messages.v = []
+        } else {
+            messages.v = await store.fetch(ConversationDetail.self, "conversations.get", ["conversation_id": conversation.v])?.messages ?? []
+        }
+    }
+
+    private func send() {
+        var params: [String: Any] = ["workspace_id": workspace.v, "message": text.v, "include_today": include.v]
+        if !conversation.v.isEmpty { params["conversation_id"] = conversation.v }
+        if store.string("assistant_mode") == "external_pm" {
+            guard let pin = store.settings["pm_target"] as? [String: Any] else {
+                store.errorMessage = L("Pin a PM session in Settings first.", "Pin sesi PM di Pengaturan dulu.")
+                return
+            }
+            params["target_session_id"] = pin["agent_session_id"]
+            params["target_fingerprint"] = pin["fingerprint"]
+        }
+        Task {
+            if let out = await store.raw("assistant.message", params) {
+                text.v = ""
+                conversation.v = out["conversation_id"] as? String ?? conversation.v
+                await store.refresh()
+            }
+        }
+    }
+}

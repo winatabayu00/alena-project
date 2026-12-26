@@ -29,6 +29,13 @@ Status: A01–A09 conceptual baseline agreed or derived from agreed plan; A10–
 - [DeskWidgets CLI skill](https://github.com/achfairuz/desk-widgets/blob/main/skills/deskwidgets/SKILL.md) — structured task reporting pattern, not Alena contract.
 - [MIT license](https://github.com/achfairuz/desk-widgets/blob/main/LICENSE) — if reusing source code preserve copyright and permission notice; do not assume ownership of upstream or third-party assets.
 
+## ADR A17 — Owner authentication and direct approval (26 Dec 2026)
+- Socket: `alenad.sock` mode 0600 inside a 0700 directory, peer UID checked, token per actor kind. Single instance through an advisory lock.
+- Owner tokens are files readable by the owner's own processes, so a token alone cannot prove a human acted. A coding agent running as the same user could read it.
+- Therefore approve/select additionally require a P-256 signature from a Secure Enclave key created with `.userPresence` (Touch ID or password). Direct approval is off by default. Reject needs no signature because it only narrows.
+- Residual risk: enrollment trusts the first key offered through the owner token; an agent that enrolls before the owner does would hold that trust. Settings shows when direct approval is enabled. Binding enrollment to a code-signature check needs a Developer ID and is not implemented.
+- Login item: `SMAppService.mainApp`, opt-in. The app starts the daemon; nothing is installed globally.
+
 ## 12.3 Technical references (accessed 26 Dec 2026 unless noted)
 | Source | What it supports |
 |---|---|

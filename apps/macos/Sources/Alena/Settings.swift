@@ -1,0 +1,292 @@
+import AlenaKit
+import SwiftUI
+
+struct SettingsScreen: View {
+    @EnvironmentObject var store: AppStore
+    @EnvironmentObject var widgets: WidgetController
+    @StateObject private var workspaceName = Box("")
+    @StateObject private var workspaceMode = Box("project")
+    @StateObject private var apiKey = Box("")
+    @StateObject private var model = Box("")
+    @StateObject private var credential = Box("")
+    @StateObject private var backups = Box<[String]>([])
+    @StateObject private var restore = Box<(String, String)?>(nil)
+    @StateObject private var links = Box<[RuntimeLink]>([])
+    @StateObject private var runtimes = Box<[Runtime]>([])
+    @StateObject private var linkWorkspace = Box("")
+    @StateObject private var external = Box("")
+    @StateObject private var connection = Box("")
+    @StateObject private var memory = Box<[MemoryFact]>([])
+    @StateObject private var fact = Box("")
+    @StateObject private var repo = Box("")
+    @StateObject private var quietStart = Box("")
+    @StateObject private var quietEnd = Box("")
+
+    var body: some View {
+        Form {
+            general
+            workspaces
+            desktop
+            runtime
+            assistant
+            safety
+            data
+        }
+        .formStyle(.grouped)
+        .task(id: store.revision) { await load() }
+        .confirmationDialog(L("Replace the current database with this backup?", "Ganti database sekarang dengan backup ini?"),
+                            isPresented: Binding(get: { restore.v != nil }, set: { if !$0 { restore.v = nil } })) {
+            Button(L("Restore", "Pulihkan"), role: .destructive) {
+                if let (path, _) = restore.v { write("backup.restore_confirm", ["path": path, "confirm": true]) }
+            }
+        } message: { Text(verbatim: restore.v?.1 ?? "") }
+    }
+
+    private func flag(_ key: String, _ title: String, _ fallback: Bool = false, then: ((Bool) async -> Bool)? = nil) -> some View {
+        Toggle(title, isOn: Binding(get: { store.flag(key, default: fallback) }, set: { on in
+            Task {
+                if let then, !(await then(on)) { return }
+                await store.send("settings.update", ["key": key, "value": on])
+            }
+        }))
+    }
+
+    private func set(_ key: String, _ value: Any) { write("settings.update", ["key": key, "value": value]) }
+    private func write(_ method: String, _ params: [String: Any]) { Task { await store.send(method, params) } }
+
+    private var general: some View {
+        Section(L("General", "Umum")) {
+            Picker(L("Language", "Bahasa"), selection: Binding(get: { store.string("locale") ?? "" }, set: { code in
+                UserDefaults.standard.set(code.isEmpty ? nil : code, forKey: "locale")
+                set("locale", code)
+            })) {
+                Text(L("System", "Sistem")).tag("")
+                Text("English").tag("en")
+                Text("Bahasa Indonesia").tag("id")
+            }
+            Picker(L("Timezone", "Zona waktu"), selection: Binding(get: { store.string("timezone") ?? TimeZone.current.identifier }, set: { set("timezone", $0) })) {
+                ForEach(TimeZone.knownTimeZoneIdentifiers, id: \.self) { Text($0).tag($0) }
+            }
+            Toggle(L("Open Alena at login", "Buka Alena saat login"), isOn: Binding(get: { LoginItem.enabled }, set: { on in
+                do { try LoginItem.set(on) } catch { store.errorMessage = error.localizedDescription }
+                store.objectWillChange.send()
+            })).disabled(!Notifier.shared.available)
+            flag("notifications", L("Notifications", "Notifikasi")) { on in on ? await Notifier.shared.requestPermission() : true }
+            HStack {
+                TextField(L("Quiet from (HH:MM)", "Senyap dari (HH:MM)"), text: $quietStart.v)
+                TextField(L("until (HH:MM)", "sampai (HH:MM)"), text: $quietEnd.v)
+                Button(L("Save", "Simpan")) { set("quiet_hours", ["start": quietStart.v, "end": quietEnd.v]) }
+            }
+            flag("calendar", L("Add time blocks to Calendar", "Tambahkan blok waktu ke Calendar")) { on in on ? await CalendarBridge.requestAccess() : true }
+        }
+    }
+
+    private var workspaces: some View {
+        Section(L("Workspaces", "Workspace")) {
+            ForEach(store.workspaces.filter { $0.mode != "inbox" }) { w in
+                HStack {
+                    Text(verbatim: "\(w.name) (\(w.mode))")
+                    Spacer()
+                    Button(L("Archive", "Arsipkan")) { write("workspaces.archive", ["workspace_id": w.id, "expected_version": w.version]) }
+                }
+            }
+            HStack {
+                TextField(L("New workspace name", "Nama workspace baru"), text: $workspaceName.v)
+                Picker("", selection: $workspaceMode.v) {
+                    ForEach(["project", "personal", "custom"], id: \.self) { Text($0).tag($0) }
+                }.labelsHidden().frame(width: 120)
+                Button(L("Create", "Buat")) {
+                    Task {
+                        if await store.send("workspaces.create", ["name": workspaceName.v, "mode": workspaceMode.v, "timezone": store.string("timezone") ?? TimeZone.current.identifier]) { workspaceName.v = "" }
+                    }
+                }.disabled(workspaceName.v.isEmpty)
+            }
+        }
+    }
+
+    private var desktop: some View {
+        Section(L("Desktop widgets", "Widget desktop")) {
+            ForEach(WidgetKind.allCases) { kind in
+                Toggle(kind.title, isOn: Binding(get: { widgets.isShown(kind) }, set: { widgets.setShown(kind, $0) }))
+            }
+            ForEach(store.widgets.filter { $0.visible != 0 }) { w in
+                HStack {
+                    Text(verbatim: WidgetKind(rawValue: w.widgetType)?.title ?? L("Unknown widget (hidden)", "Widget tak dikenal (disembunyikan)"))
+                    Spacer()
+                    Toggle(L("Float on top", "Mengambang"), isOn: Binding(get: { w.mode == "floating" }, set: { widgets.update(w, mode: $0 ? "floating" : "desktop") }))
+                    Toggle(L("Lock", "Kunci"), isOn: Binding(get: { w.locked != 0 }, set: { widgets.update(w, locked: $0) }))
+                }
+            }
+            flag("widgets_all_spaces", L("Show widgets on all Spaces", "Tampilkan widget di semua Space"), true)
+            flag("island", L("Status island at the top of the screen", "Status island di atas layar"))
+            flag("island_fullscreen", L("Also over full-screen apps", "Juga di atas aplikasi layar penuh"))
+        }
+    }
+
+    private var runtime: some View {
+        Section(L("Workspace links to Herdr", "Tautan workspace ke Herdr")) {
+            Picker(L("Workspace", "Workspace"), selection: $linkWorkspace.v) {
+                ForEach(store.workspaces) { Text(verbatim: $0.name).tag($0.id) }
+            }.onChange(of: linkWorkspace.v) { Task { await load() } }
+            ForEach(links.v) { link in
+                HStack {
+                    Text(verbatim: "Herdr \(link.externalWorkspaceId)")
+                    Spacer()
+                    Button(L("Unlink", "Lepas")) { write("workspaces.unlink_runtime", ["link_id": link.id]) }
+                }
+            }
+            HStack {
+                Picker(L("Connection", "Koneksi"), selection: $connection.v) {
+                    Text("—").tag("")
+                    ForEach(runtimes.v) { Text(verbatim: $0.name).tag($0.id) }
+                }
+                TextField(L("Herdr workspace id (e.g. w1)", "ID workspace Herdr (mis. w1)"), text: $external.v)
+                Button(L("Link", "Tautkan")) {
+                    write("workspaces.link_runtime", ["workspace_id": linkWorkspace.v, "connection_id": connection.v, "external_workspace_id": external.v])
+                }.disabled(connection.v.isEmpty || external.v.isEmpty)
+            }
+            HStack {
+                TextField(L("Git repository folder for this workspace", "Folder repository Git untuk workspace ini"), text: $repo.v)
+                Button(L("Save", "Simpan")) {
+                    var value = store.settings["git"] as? [String: Any] ?? [:]
+                    value[linkWorkspace.v] = repo.v
+                    set("git", value)
+                }
+            }
+            Toggle(L("List GitHub pull requests with `gh` (contacts GitHub)", "Tampilkan pull request GitHub lewat `gh` (menghubungi GitHub)"), isOn: Binding(
+                get: { (store.settings["git"] as? [String: Any])?["github_prs"] as? Bool ?? false },
+                set: { on in
+                    var value = store.settings["git"] as? [String: Any] ?? [:]
+                    value["github_prs"] = on
+                    set("git", value)
+                }))
+        }
+    }
+
+    private var assistant: some View {
+        Section(L("Assistant", "Asisten")) {
+            Picker(L("Mode", "Mode"), selection: Binding(get: { store.string("assistant_mode") ?? "off" }, set: { set("assistant_mode", $0) })) {
+                Text(L("Off", "Mati")).tag("off")
+                Text(L("External PM (a coding agent session)", "PM eksternal (sesi coding agent)")).tag("external_pm")
+                Text(L("Internal (Anthropic API)", "Internal (API Anthropic)")).tag("internal")
+            }
+            if store.string("assistant_mode") == "external_pm" {
+                Picker(L("PM session", "Sesi PM"), selection: Binding(
+                    get: { (store.settings["pm_target"] as? [String: Any])?["agent_session_id"] as? String ?? "" },
+                    set: { id in
+                        if let agent = store.agents.first(where: { $0.id == id }) {
+                            set("pm_target", ["agent_session_id": agent.id, "fingerprint": agent.targetFingerprint])
+                        }
+                    })) {
+                    Text("—").tag("")
+                    ForEach(store.agents.filter(\.fresh)) { Text(verbatim: "\($0.displayName) — \($0.connectionName)").tag($0.id) }
+                }
+            }
+            if store.string("assistant_mode") == "internal" {
+                flag("assistant_allow_writes", L("May create and edit local tasks when you ask", "Boleh membuat dan mengubah tugas lokal saat diminta"))
+                HStack {
+                    TextField(L("Model (empty = claude-opus-5-6)", "Model (kosong = claude-opus-5-6)"), text: $model.v)
+                    Button(L("Save", "Simpan")) { set("assistant_provider", model.v.isEmpty ? NSNull() : ["model": model.v] as Any) }
+                }
+                HStack {
+                    SecureField(L("Anthropic API key (stored in Keychain)", "API key Anthropic (disimpan di Keychain)"), text: $apiKey.v)
+                    Button(L("Store", "Simpan")) {
+                        let key = apiKey.v
+                        apiKey.v = ""
+                        write("secrets.set", ["provider_key": key])
+                    }.disabled(apiKey.v.isEmpty)
+                    Button(L("Remove", "Hapus")) { write("secrets.delete", [:]) }
+                }
+                Text(L("Credential in use: \(credential.v). Usage is billed by Anthropic.", "Kredensial yang dipakai: \(credential.v). Pemakaian ditagih Anthropic.")).font(.caption)
+            }
+            Text(L("What the assistant remembers", "Yang diingat asisten")).font(.headline)
+            ForEach(memory.v) { m in
+                HStack {
+                    Text(verbatim: m.content)
+                    Spacer()
+                    Button(role: .destructive) { write("memory.delete", ["id": m.id]) } label: { Image(systemName: "trash") }
+                        .accessibilityLabel(L("Forget", "Lupakan"))
+                }
+            }
+            TextField(L("Add a preference or fact", "Tambah preferensi atau fakta"), text: $fact.v).onSubmit {
+                Task { if await store.send("memory.save", ["content": fact.v]) { fact.v = "" } }
+            }
+        }
+    }
+
+    private var safety: some View {
+        Section(L("Approvals", "Persetujuan")) {
+            flag("direct_approval", L("Approve agent requests from Alena (needs Touch ID or password each time)", "Setujui permintaan agent dari Alena (perlu Touch ID atau password tiap kali)")) { on in
+                guard on else { return true }
+                let key = OwnerKey(directory: store.directory)
+                guard OwnerKey.isSupported else {
+                    store.errorMessage = L("This Mac has no Secure Enclave. Direct approval stays off.", "Mac ini tidak punya Secure Enclave. Persetujuan langsung tetap mati.")
+                    return false
+                }
+                do {
+                    let publicKey = key.exists ? try key.publicKey() : try key.create()
+                    return await store.send("security.enroll_owner_key", ["public_key": publicKey])
+                } catch {
+                    store.errorMessage = error.localizedDescription
+                    return false
+                }
+            }
+        }
+    }
+
+    @StateObject private var erasing = Box(false)
+
+    private var data: some View {
+        Section(L("Data", "Data")) {
+            Text(verbatim: store.directory.path).font(.caption).textSelection(.enabled)
+            Button(L("Back up now", "Backup sekarang")) { write("backup.create", [:]) }
+            ForEach(backups.v.suffix(10), id: \.self) { path in
+                HStack {
+                    Text(verbatim: URL(fileURLWithPath: path).lastPathComponent).font(.caption)
+                    Spacer()
+                    Button(L("Restore…", "Pulihkan…")) {
+                        Task {
+                            if let preview = await store.raw("backup.restore_preview", ["path": path]),
+                               let text = try? JSONSerialization.data(withJSONObject: preview, options: .prettyPrinted) {
+                                restore.v = (path, String(decoding: text, as: UTF8.self))
+                            }
+                        }
+                    }
+                }
+            }
+            Button(L("Export my data…", "Ekspor data saya…")) {
+                Task {
+                    if let all = await store.raw("data.export"), let text = try? JSONSerialization.data(withJSONObject: all, options: [.prettyPrinted, .sortedKeys]) {
+                        export(text, "alena-export.json")
+                    }
+                }
+            }
+            Button(L("Delete all data…", "Hapus semua data…"), role: .destructive) { erasing.v = true }
+                .confirmationDialog(L("Delete every task, report and backup? This cannot be undone.", "Hapus semua tugas, laporan dan backup? Tidak bisa dibatalkan."), isPresented: $erasing.v) {
+                    Button(L("Delete everything", "Hapus semuanya"), role: .destructive) { write("data.delete", ["confirm": "DELETE"]) }
+                }
+            Button(L("Export diagnostics (no task content)…", "Ekspor diagnostik (tanpa isi tugas)…")) {
+                Task {
+                    if let all = await store.raw("system.diagnostics"), let text = try? JSONSerialization.data(withJSONObject: all, options: [.prettyPrinted, .sortedKeys]) {
+                        export(text, "alena-diagnostics.json")
+                    }
+                }
+            }
+        }
+    }
+
+    private func load() async {
+        quietStart.v = (store.settings["quiet_hours"] as? [String: String])?["start"] ?? quietStart.v
+        quietEnd.v = (store.settings["quiet_hours"] as? [String: String])?["end"] ?? quietEnd.v
+        model.v = (store.settings["assistant_provider"] as? [String: Any])?["model"] as? String ?? model.v
+        if linkWorkspace.v.isEmpty { linkWorkspace.v = store.inbox?.id ?? "" }
+        repo.v = (store.settings["git"] as? [String: Any])?[linkWorkspace.v] as? String ?? ""
+        backups.v = await store.raw("backup.list")?["items"] as? [String] ?? []
+        runtimes.v = await store.fetch(Page<Runtime>.self, "runtimes.list")?.items ?? []
+        links.v = await store.fetch(Page<RuntimeLink>.self, "workspaces.links", ["workspace_id": linkWorkspace.v])?.items ?? []
+        memory.v = await store.fetch(Page<MemoryFact>.self, "memory.list")?.items ?? []
+        if store.string("assistant_mode") == "internal" {
+            credential.v = await store.raw("secrets.status")?["credential_source"] as? String ?? "?"
+        }
+    }
+}

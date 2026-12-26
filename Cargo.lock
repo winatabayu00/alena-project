@@ -54,6 +54,7 @@ dependencies = [
  "getrandom 0.4.4",
  "hex",
  "jsonschema",
+ "libc",
  "p256",
  "serde",
  "serde_json",

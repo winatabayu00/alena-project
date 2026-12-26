@@ -462,6 +462,39 @@ async fn git(dir: &str, args: &[&str]) -> Result<String> {
     ))
 }
 
+async fn pull_requests(dir: &str) -> Result<Value> {
+    let run = tokio::process::Command::new("gh")
+        .args([
+            "pr",
+            "list",
+            "--limit",
+            "10",
+            "--json",
+            "number,title,state,url,isDraft",
+        ])
+        .current_dir(dir)
+        .env("GH_PROMPT_DISABLED", "1")
+        .kill_on_drop(true)
+        .output();
+    let out = tokio::time::timeout(std::time::Duration::from_secs(10), run)
+        .await
+        .map_err(|_| AppError::new(Code::AdapterUnavailable, "gh timed out"))?
+        .map_err(|_| {
+            AppError::new(
+                Code::AdapterUnavailable,
+                "gh is not installed for the daemon",
+            )
+        })?;
+    if !out.status.success() {
+        return Err(AppError::new(
+            Code::AdapterUnavailable,
+            "gh could not list pull requests",
+        ));
+    }
+    serde_json::from_slice(&out.stdout)
+        .map_err(|_| AppError::new(Code::AdapterUnavailable, "unexpected gh output"))
+}
+
 impl App {
     /// `git.status {workspace_id}` for folders the owner listed in the `git` setting.
     pub(crate) async fn git_status(&self, p: Value) -> Result<Value> {
@@ -510,8 +543,19 @@ impl App {
                 Some(json!({ "hash": f.next()?, "author": f.next()?, "at": f.next()?, "subject": f.next()? }))
             })
             .collect();
+        // Listing pull requests contacts GitHub through `gh`, so it is opt-in.
+        let pulls = if setting
+            .first()
+            .is_some_and(|r| r["value"]["github_prs"] == json!(true))
+        {
+            pull_requests(dir)
+                .await
+                .unwrap_or_else(|e| json!({ "error": e.message }))
+        } else {
+            Value::Null
+        };
         Ok(
-            json!({ "branch": branch, "changed_files": changed.len(), "commits": commits, "observed_at": domain::fmt_instant(Utc::now()) }),
+            json!({ "pull_requests": pulls, "branch": branch, "changed_files": changed.len(), "commits": commits, "observed_at": domain::fmt_instant(Utc::now()) }),
         )
     }
 }

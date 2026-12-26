@@ -1,0 +1,137 @@
+import AlenaKit
+import SwiftUI
+
+struct DecisionsScreen: View {
+    @EnvironmentObject var store: AppStore
+    @StateObject private var selected = Box<ApprovalSummary?>(nil)
+
+    var body: some View {
+        List {
+            Section(L("Waiting for you", "Menunggu Anda")) {
+                if store.pendingApprovals.isEmpty { EmptyHint(text: L("Nothing to decide.", "Tidak ada keputusan tertunda.")) }
+                ForEach(store.pendingApprovals) { row($0) }
+            }
+            if !store.proposals.isEmpty {
+                Section(L("Proposed assignments (nothing sent yet)", "Usulan penugasan (belum dikirim)")) {
+                    ForEach(store.proposals) { ProposalRow(proposal: $0) }
+                }
+            }
+            Section(L("History", "Riwayat")) { ForEach(store.approvals.filter { $0.status != "pending" }) { row($0) } }
+        }
+        .sheet(item: $selected.v) { DecisionSheet(id: $0.id).environmentObject(store) }
+    }
+
+    private func row(_ a: ApprovalSummary) -> some View {
+        Button { selected.v = a } label: {
+            HStack {
+                VStack(alignment: .leading) {
+                    Text(verbatim: a.question).lineLimit(2)
+                    Text(verbatim: "\(a.taskTitle ?? "") · \(a.kind) · \(a.risk) · \(a.status) · \(L("expires", "kedaluwarsa")) \(a.expiresAt)")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+            }
+        }.buttonStyle(.plain)
+    }
+}
+
+struct ProposalRow: View {
+    @EnvironmentObject var store: AppStore
+    let proposal: Proposal
+    @StateObject private var task = Box<TaskItem?>(nil)
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading) {
+                Text(verbatim: proposal.taskTitle)
+                Text(verbatim: proposal.prompt).font(.caption).lineLimit(2).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button(L("Review…", "Tinjau…")) { Task { task.v = await store.fetch(TaskItem.self, "tasks.get", ["task_id": proposal.taskId]) } }
+        }
+        .sheet(item: $task.v) { DispatchSheet(task: $0, proposal: proposal).environmentObject(store) }
+    }
+}
+
+struct DecisionSheet: View {
+    @EnvironmentObject var store: AppStore
+    @Environment(\.dismiss) private var dismiss
+    let id: String
+    @StateObject private var approval = Box<ApprovalDetail?>(nil)
+    @StateObject private var action = Box("")
+    @StateObject private var reason = Box("")
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let a = approval.v {
+                Text(verbatim: a.question).font(.title3).textSelection(.enabled)
+                Text(verbatim: "\(a.kind) · \(a.risk) · \(a.status) · \(a.source)").font(.caption)
+                Text(L("Exact action requested", "Aksi persis yang diminta")).font(.headline)
+                ScrollView { Text(verbatim: action.v).font(.body.monospaced()).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
+                    .frame(minHeight: 80, maxHeight: 200)
+                Text(verbatim: "target \(a.targetFingerprint.prefix(12)) · request \(a.requestFingerprint.prefix(12)) · \(L("expires", "kedaluwarsa")) \(a.expiresAt)")
+                    .font(.caption).foregroundStyle(.secondary)
+                if a.status == "pending" {
+                    TextField(L("Reason (optional)", "Alasan (opsional)"), text: $reason.v)
+                    let direct = a.canDirectRespond != 0 && store.flag("direct_approval")
+                    if !direct {
+                        Label(L("Approving from Alena is off for this request. Answer it in the agent's terminal, or reject here.", "Persetujuan dari Alena tidak aktif untuk permintaan ini. Jawab di terminal agent, atau tolak di sini."), systemImage: "terminal")
+                    }
+                    ForEach(a.options) { option in
+                        HStack {
+                            VStack(alignment: .leading) {
+                                Text(verbatim: option.label)
+                                Text(verbatim: option.meaning).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            // No button is a default action: approval is always a deliberate click.
+                            Button(L("Approve once", "Setujui sekali")) { decide(a, a.kind == "choice" ? "select" : "approve", option.id) }
+                                .disabled(!direct || !store.writable)
+                        }
+                    }
+                    Button(L("Reject", "Tolak"), role: .destructive) { decide(a, "reject", nil) }.disabled(!store.writable)
+                }
+            } else {
+                ProgressView()
+            }
+            if let error = store.errorMessage { Text(error).foregroundStyle(.red) }
+            HStack {
+                Spacer()
+                Button(L("Close without deciding", "Tutup tanpa memutuskan")) { dismiss() }.keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding()
+        .frame(minWidth: 520, minHeight: 380)
+        .task(id: store.revision) { await load() }
+    }
+
+    private func load() async {
+        guard let raw = await store.raw("approvals.get", ["approval_id": id]) else { return }
+        approval.v = try? decode(ApprovalDetail.self, from: JSONSerialization.data(withJSONObject: raw))
+        if let details = raw["action_details"],
+           let pretty = try? JSONSerialization.data(withJSONObject: details, options: [.prettyPrinted, .sortedKeys, .fragmentsAllowed]) {
+            action.v = String(decoding: pretty, as: UTF8.self)
+        }
+    }
+
+    private func decide(_ a: ApprovalDetail, _ decision: String, _ option: String?) {
+        let confirmation = UUID().uuidString
+        var params: [String: Any] = [
+            "approval_id": a.id, "expected_version": a.version, "fingerprint": a.requestFingerprint,
+            "decision": decision, "confirmation_id": confirmation,
+        ]
+        if let option { params["option_id"] = option }
+        if !reason.v.isEmpty { params["reason"] = reason.v }
+        if decision != "reject" {
+            let message = OwnerKey.message(id: a.id, fingerprint: a.requestFingerprint, version: a.version, decision: decision, option: option ?? "", confirmation: confirmation)
+            do {
+                params["signature"] = try OwnerKey(directory: store.directory).sign(message, reason: L("approve this agent request", "menyetujui permintaan agent ini"))
+            } catch {
+                store.errorMessage = L("Not approved: \(error.localizedDescription)", "Tidak disetujui: \(error.localizedDescription)")
+                return
+            }
+        }
+        Task { if await store.send("approvals.decide", params) { dismiss() } }
+    }
+}

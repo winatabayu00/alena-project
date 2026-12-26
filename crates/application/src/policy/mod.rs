@@ -104,6 +104,7 @@ const CLI_DENIED: &[&str] = &[
     "sync.configure",
     "secrets.set",
     "secrets.delete",
+    "attachments.add",
     "workspaces.unlink_runtime",
     "runs.enroll",
     "runs.reconcile",

@@ -1,0 +1,173 @@
+import Foundation
+import SwiftUI
+
+public enum ConnectionState: Equatable, Sendable {
+    case connecting, online, offline(String)
+}
+
+/// Single source of view state. It holds only what the daemon returned; a write
+/// becomes visible when the daemon confirms it.
+@MainActor
+public final class AppStore: ObservableObject {
+    @Published public private(set) var connection = ConnectionState.connecting
+    @Published public private(set) var workspaces: [Workspace] = []
+    @Published public private(set) var today = TaskList(items: [], completed: 0, total: 0, localDate: nil)
+    @Published public private(set) var agents: [Agent] = []
+    @Published public private(set) var approvals: [ApprovalSummary] = []
+    @Published public private(set) var runs: [Run] = []
+    @Published public private(set) var proposals: [Proposal] = []
+    @Published public private(set) var widgets: [WidgetInstance] = []
+    @Published public private(set) var focus: FocusSession?
+    @Published public private(set) var focusObserved = Date()
+    @Published public private(set) var settings: [String: Any] = [:]
+    /// Bumped after every refresh so detail views reload.
+    @Published public private(set) var revision = 0
+    @Published public var errorMessage: String?
+    @Published public private(set) var demo = false
+
+    public private(set) var directory: URL
+    private var rpc: RPCConnection
+    private var watcher: Task<Void, Never>?
+    private var pending: Task<Void, Never>?
+
+    public init() {
+        directory = DaemonControl.dataDirectory(demo: false)
+        rpc = RPCConnection(directory: directory)
+    }
+
+    public var pendingApprovals: [ApprovalSummary] { approvals.filter { $0.status == "pending" } }
+    public var inbox: Workspace? { workspaces.first { $0.mode == "inbox" } }
+    public func flag(_ key: String, default value: Bool = false) -> Bool { settings[key] as? Bool ?? value }
+    public func string(_ key: String) -> String? { settings[key] as? String }
+
+    public func start() {
+        watcher?.cancel()
+        let rpc = self.rpc
+        watcher = Task { [weak self] in
+            var delay = 0.3
+            var launched = false
+            while !Task.isCancelled {
+                do {
+                    let snapshot = try await rpc.call("snapshot.get")
+                    let seq = (try JSONSerialization.jsonObject(with: snapshot) as? [String: Any])?["seq"] as? Int ?? 0
+                    await self?.refresh()
+                    delay = 0.3
+                    let events = RPCConnection(directory: rpc.directory)
+                    try await events.watch(after: seq) { Task { @MainActor in self?.scheduleRefresh() } }
+                } catch {
+                    guard let self, !Task.isCancelled else { return }
+                    self.connection = .offline(error.localizedDescription)
+                    if !launched {
+                        launched = true
+                        try? DaemonControl.start(directory: self.directory)
+                    }
+                }
+                try? await Task.sleep(for: .seconds(delay))
+                delay = min(delay * 2, 10)
+            }
+        }
+    }
+
+    /// Demo data lives in its own directory and daemon, never in the real database.
+    public func setDemo(_ on: Bool) {
+        watcher?.cancel()
+        rpc.close()
+        demo = on
+        directory = DaemonControl.dataDirectory(demo: on)
+        rpc = RPCConnection(directory: directory)
+        workspaces = []
+        today = TaskList(items: [], completed: 0, total: 0, localDate: nil)
+        connection = .connecting
+        start()
+    }
+
+    public func scheduleRefresh() {
+        pending?.cancel()
+        pending = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(200))
+            if !Task.isCancelled { await self?.refresh() }
+        }
+    }
+
+    public func fetch<T: Decodable>(_ type: T.Type, _ method: String, _ params: [String: Any] = [:]) async -> T? {
+        do {
+            return try decode(T.self, from: try await rpc.call(method, params))
+        } catch {
+            report(error)
+            return nil
+        }
+    }
+
+    public func raw(_ method: String, _ params: [String: Any] = [:]) async -> [String: Any]? {
+        do {
+            return try JSONSerialization.jsonObject(with: try await rpc.call(method, params)) as? [String: Any]
+        } catch {
+            report(error)
+            return nil
+        }
+    }
+
+    /// Returns true only after the daemon acknowledged the write.
+    @discardableResult
+    public func send(_ method: String, _ params: [String: Any] = [:]) async -> Bool {
+        let ok = await raw(method, params) != nil
+        await refresh()
+        return ok
+    }
+
+    private func report(_ error: Error) {
+        if let rpcError = error as? RPCError, rpcError.code == "UNAVAILABLE" {
+            connection = .offline(rpcError.message)
+        } else {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func refresh() async {
+        do {
+            let rpc = self.rpc
+            func load<T: Decodable>(_ type: T.Type, _ method: String, _ params: [String: Any] = [:]) async throws -> T {
+                try decode(T.self, from: try await rpc.call(method, params))
+            }
+            workspaces = try await load(Page<Workspace>.self, "workspaces.list", ["limit": 200]).items
+            today = try await load(TaskList.self, "tasks.list", ["view": "today", "limit": 200])
+            agents = try await load(Page<Agent>.self, "agents.list").items
+            approvals = try await load(Page<ApprovalSummary>.self, "approvals.list", ["limit": 100]).items
+            runs = try await load(Page<Run>.self, "runs.list", ["limit": 100]).items
+            proposals = try await load(Page<Proposal>.self, "runs.proposals.list").items
+            widgets = try await load(Page<WidgetInstance>.self, "widgets.list").items
+            struct Focus: Decodable { let session: FocusSession? }
+            focus = try await load(Focus.self, "focus.get").session
+            focusObserved = Date()
+            let values = try JSONSerialization.jsonObject(with: try await rpc.call("settings.get")) as? [String: Any]
+            settings = values?["values"] as? [String: Any] ?? [:]
+            connection = .online
+            revision += 1
+        } catch {
+            report(error)
+        }
+    }
+
+    // MARK: Actions
+
+    public func toggle(_ task: TaskItem) async {
+        await send(task.isDone ? "tasks.reopen" : "tasks.complete", ["task_id": task.id, "expected_version": task.version])
+    }
+
+    @discardableResult
+    public func addTask(_ title: String, workspace: String?, today planToday: Bool, kind: String = "manual") async -> Bool {
+        guard let workspace = workspace ?? inbox?.id, !title.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
+        var params: [String: Any] = ["workspace_id": workspace, "title": title, "kind": kind]
+        if planToday, let date = today.localDate { params["plan_date"] = date }
+        return await send("tasks.create", params)
+    }
+
+    public func seedDemo() async {
+        guard demo, let inbox = inbox?.id, today.items.isEmpty else { return }
+        await send("workspaces.create", ["name": "Demo project", "mode": "project"])
+        let project = workspaces.first { $0.mode == "project" }?.id ?? inbox
+        for title in ["Read the demo checklist", "Try completing this task", "Open the Today widget"] {
+            await addTask(title, workspace: project, today: true)
+        }
+    }
+}

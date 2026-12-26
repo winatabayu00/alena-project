@@ -2,7 +2,9 @@
 
 mod approvals;
 mod assistant;
+mod attachments;
 pub mod auth;
+mod data;
 mod orchestrator;
 pub mod policy;
 mod productivity;
@@ -297,6 +299,12 @@ impl App {
         if !actor.kind.is_owner() && tools::by_method(method).is_some() {
             tools::validate(method, &params)?;
         }
+        match method {
+            "data.export" => return self.export_data().await,
+            "data.delete" => return self.delete_data(actor, params).await,
+            "system.diagnostics" => return self.diagnostics().await,
+            _ => {}
+        }
         if method == "git.status" {
             return self.git_status(params).await;
         }
@@ -433,6 +441,7 @@ impl App {
             "workspaces" => workspaces::handle(ctx, method, p).await,
             "runs" | "reviews" => runs::handle(self, ctx, method, p).await,
             "approvals" | "security" => approvals::handle(ctx, method, p).await,
+            "attachments" => attachments::handle(ctx, &self.data_dir, method, p).await,
             "notes" | "templates" | "library" | "focus" | "schedule" | "analytics" => {
                 productivity::handle(ctx, method, p).await
             }
