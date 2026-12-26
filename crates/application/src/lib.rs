@@ -5,6 +5,7 @@ mod assistant;
 mod attachments;
 pub mod auth;
 mod automation;
+pub mod brainstorm;
 mod data;
 mod orchestrator;
 pub mod policy;
@@ -68,6 +69,9 @@ pub struct App {
     pub(crate) owner_cli_hash: String,
     factory: std::sync::OnceLock<std::sync::Arc<dyn runtime::AdapterFactory>>,
     provider: std::sync::OnceLock<std::sync::Arc<dyn provider::AssistantProvider>>,
+    brainstormer: std::sync::OnceLock<std::sync::Arc<dyn brainstorm::Brainstormer>>,
+    /// Workspaces with a brainstorm turn in flight.
+    brainstorming: std::sync::Mutex<std::collections::HashSet<String>>,
     /// Connection generations that already have a sync loop.
     pub(crate) looping: std::sync::Mutex<std::collections::HashSet<String>>,
     pub(crate) adapters:
@@ -214,6 +218,8 @@ impl App {
             owner_cli_hash,
             factory: Default::default(),
             provider: Default::default(),
+            brainstormer: Default::default(),
+            brainstorming: Default::default(),
             looping: Default::default(),
             adapters: Default::default(),
             db: RwLock::new(db),
@@ -232,6 +238,10 @@ impl App {
 
     pub fn set_factory(&self, f: std::sync::Arc<dyn runtime::AdapterFactory>) {
         let _ = self.factory.set(f);
+    }
+
+    pub fn set_brainstormer(&self, b: std::sync::Arc<dyn brainstorm::Brainstormer>) {
+        let _ = self.brainstormer.set(b);
     }
 
     pub fn set_provider(&self, p: std::sync::Arc<dyn provider::AssistantProvider>) {
@@ -339,6 +349,13 @@ impl App {
             }
             policy::authorize(actor, method)?;
             return self.open_project(actor, params).await;
+        }
+        if method == "brainstorm.send" {
+            if let Some(o) = params.as_object_mut() {
+                o.remove("idempotency_key");
+            }
+            policy::authorize(actor, method)?;
+            return self.brainstorm(actor, params).await;
         }
         if method == "agents.screen" {
             if let Some(o) = params.as_object_mut() {
