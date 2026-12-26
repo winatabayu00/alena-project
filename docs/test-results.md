@@ -1,0 +1,81 @@
+# Test results
+
+Recorded 26 Dec 2026, branch `feat/implementation`. Machine: macOS 27.3 arm64, Rust 1.100.1, Swift 6.4.4, Xcode 27.3, Herdr 0.9.5.
+
+Run everything with `scripts/test.sh`.
+
+| Suite | Result |
+|---|---|
+| `cargo test --workspace` | 56 passed |
+| `swift test` (real `alenad`) | 5 passed |
+| XCUITest: onboarding, add, check, relaunch | 1 passed |
+| `scripts/smoke.py` (real Herdr, stand-in agent process) | passed |
+| CI, Linux | passed |
+| CI, macOS and Swift | passed; one earlier run failed because GitHub had no runner |
+
+Statuses: **Pass** = an automated test or recorded run shows it. **Partial** = only the named part is shown. **Not tested** and **Blocked** are not passes.
+
+## Acceptance (docs/11 §11.2 and the added QA41–QA45)
+| ID | Status | Evidence or gap |
+|---|---|---|
+| QA01 | Pass | XCUITest first run; `ai18` no model call. The network was not physically cut. |
+| QA02–QA03 | Pass | `core::qa01_03`, XCUITest relaunch |
+| QA04–QA06 | Pass | `agents::qa04_05`, `qa06` |
+| QA07–QA08 | Pass | `core::qa07`, `qa08` |
+| QA09 | Partial | `ipc::qa09` replay and future cursor; pruned-history gap not tested |
+| QA10 | Partial | offline and unverified protocol; missing Herdr install not tested |
+| QA11 | Not tested | two sessions with equal pane labels |
+| QA12 | Partial | snapshot refresh; a real `events_lost` not produced |
+| QA13–QA16 | Pass | `agents::qa13*`, `qa14_22`, `qa15_16`, `herdr::refusals*`; real Claude Code blocked target refused |
+| QA17 | Partial | stored fields tested; wording on screen not reviewed by a person |
+| QA18 | Pass | `agents::qa18_38` |
+| QA19 | Partial | changed fingerprint and ended run; expiry by time not tested |
+| QA20 | Not tested | target change between decision and delivery |
+| QA21 | Partial | second decision refused; no true concurrent race |
+| QA22–QA23 | Pass | `agents::qa14_22`, `qa23`; smoke consumes a decision once |
+| QA24 | Pass | `agents::qa17_24`; dialog parsing not built |
+| QA25 | Not tested | answered in the original terminal while shown |
+| QA26–QA28 | Pass | `ai::qa26`, `ai01_04_12_19`, `ai14_29` |
+| QA29 | Partial | `core::qa29_41`; DST change and reopened counts not tested |
+| QA30 | Pass | `core::qa30*` |
+| QA31 | Partial | damaged backup and upgrade; crash during migration not tested |
+| QA32–QA34 | Not tested | permission dialogs, multiple displays, Spaces, full screen: needs a person |
+| QA35 | Partial | controls have labels used by XCUITest; VoiceOver, reduce motion, contrast not checked |
+| QA36 | Partial | `.app` and `.dmg` built and launched from `dist`; install and uninstall not done |
+| QA37 | Blocked | no Apple Developer ID: not notarized |
+| QA38 | Partial | unsigned and wrong-key decisions refused with a software key; Secure Enclave with Touch ID not exercised. **Release blocker.** |
+| QA39 | Pass | `ipc::qa39` |
+| QA40 | Partial | services tested; Calendar permission, Git view and a real model call not tested |
+| QA41 | Partial | timezone change tested; Mac sleep not |
+| QA42 | Pass | `apps/daemon/tests/single.rs` |
+| QA43 | Partial | SQLite full error keeps data; UI message not checked |
+| QA44–QA45 | Pass | `core::qa44`, `ipc::socket_is_private*` |
+
+## AI cases (docs/13 §13.6)
+| Status | Cases |
+|---|---|
+| Pass | AI01, AI02, AI04–AI08, AI10–AI23, AI25–AI27, AI29, AI30 |
+| Partial | AI03 (replay deduplicated; ambiguous wording is model behavior), AI09 (AI roles denied; no chat or notification confirmation path exists) |
+| Not tested | AI24 policy/registry version mismatch (fails closed in code), AI28 (no progress percentage exists to fabricate) |
+
+All model behavior was scripted by a fake provider. No real model was called.
+
+## Real providers
+| Check | Status |
+|---|---|
+| Claude Code 2.1.358 detected through Herdr, `blocked` state, dispatch refused | Pass |
+| Claude Code receives a task and reports back | Blocked: its "trust this folder" prompt is the owner's decision |
+| Anthropic API assistant | Blocked: needs the owner's API key and incurs cost |
+
+## Performance (docs/11 §11.3), daemon only
+`python3 -I scripts/bench.py 60`, release build, 5100 tasks, 100 workspaces, no agents:
+
+| Metric | Measured | Goal |
+|---|---|---|
+| complete a task and read it back, p95 | 1.5 ms | ≤ 150 ms |
+| `snapshot.get`, p95 | 5.6 ms | none |
+| restart after kill to first snapshot | 275 ms | ≤ 5 s |
+| idle RSS after 60 s | 9.2 MiB | combined ≤ 200 MiB |
+| idle CPU after 60 s | 0.0% | combined < 2% |
+
+Not measured: app cold start, UI latency, app memory and CPU, 100k events, 10 agents, 10-minute idle.

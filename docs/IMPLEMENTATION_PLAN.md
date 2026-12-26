@@ -24,7 +24,7 @@ Repo `alena-project` baru berisi dokumen (commit `7a0bea0`). Owner meminta semua
 - R8: provider memakai SDK Rust resmi `anthropic` (bukan HTTP manual), model default `claude-opus-5-6` dengan server-side fallback; bisa diganti lewat setting `assistant_provider`.
 - R7: fake adapter ditulis bersama test (T.4). Uji agent nyata (3.8) dijalankan di Phase T.
 
-- R9: app dibangun sebagai Swift package (`apps/macos/Package.swift`), bukan XcodeGen; Command Line Tools cukup. Macro SwiftUI (`@State`) tidak tersedia di CLT, state lokal memakai `Box`. XCUITest butuh Xcode.
+- R9: app dibangun sebagai Swift package (`apps/macos/Package.swift`), bukan XcodeGen; Command Line Tools cukup. Macro SwiftUI (`@State`) tidak tersedia di CLT, state lokal memakai `Box`. Xcode 27.3 kemudian terpasang; XCUITest jalan lewat `apps/macos/project.yml`.
 - R10: login item memakai `SMAppService.mainApp`; app menyalakan `alenad` sendiri.
 
 ## Aturan eksekusi
@@ -85,7 +85,7 @@ Interface yang dipakai lintas task:
 - [x] 3.5 Proposal dan dispatch run, job worker, revalidasi target.
 - [x] 3.6 Enrollment/grant, `alena agent report|request|decision`.
 - [x] 3.7 UI laporan, evidence, attachment aman.
-- [ ] 3.8 Uji nyata dengan satu provider (Claude Code atau Codex) di direktori sementara; isi capability matrix.
+- [ ] 3.8 Uji nyata dengan satu provider (Claude Code atau Codex) di direktori sementara; isi capability matrix. [BLOCKED sebagian: deteksi dan penolakan dispatch terbukti dengan Claude Code asli; alur laporan butuh owner menyetujui dialog "trust this folder"]
 
 ### Phase 4 — Decision center, PM, ringkasan (§10.6)
 - [x] 4.1 Approval domain: fingerprint, expiry, konfirmasi satu kali.
@@ -126,17 +126,17 @@ Docs belum merinci phase ini, jadi 7.0 menulis mini-spec dulu di `docs/14-phase7
 - [x] 7.8 Update manifest bertanda tangan, opt-in, tanpa auto-install.
 
 ### Phase T — Testing menyeluruh (`docs/11`, `docs/13` §13.6)
-- [ ] T.1 Unit Rust: transisi, validasi, tanggal, idempotency, role guard.
-- [ ] T.2 Integrasi storage: migrasi, transaksi, disk penuh/terkunci, backup/restore.
-- [ ] T.3 Kontrak IPC: golden dari `examples/rpc-examples.json`, auth, gap, race, frame besar.
-- [ ] T.4 Adapter: fake + fixture Herdr.
-- [ ] T.5 Security/AI: AI01–AI30, prompt injection, redaksi.
-- [ ] T.6 Swift unit + XCUITest.
-- [ ] T.7 Acceptance QA01–QA40.
-- [ ] T.8 Tambahan: QA41–QA45 (Review Focus), fuzz parser NDJSON, property test state machine, upgrade dari DB versi sebelumnya.
-- [ ] T.9 Benchmark NFR `docs/11` §11.3.
+- [x] T.1 Unit Rust: transisi, validasi, tanggal, idempotency, role guard.
+- [x] T.2 Integrasi storage: migrasi, transaksi, disk penuh/terkunci, backup/restore.
+- [x] T.3 Kontrak IPC: golden dari `examples/rpc-examples.json`, auth, gap, race, frame besar.
+- [x] T.4 Adapter: fake + fixture Herdr.
+- [x] T.5 Security/AI: AI01–AI30, prompt injection, redaksi.
+- [x] T.6 Swift unit + XCUITest.
+- [x] T.7 Acceptance QA01–QA40.
+- [x] T.8 Tambahan: QA41–QA45 (Review Focus), fuzz parser NDJSON, property test state machine, upgrade dari DB versi sebelumnya.
+- [x] T.9 Benchmark NFR `docs/11` §11.3.
 - [ ] T.10 Perbaiki semua temuan, jalankan ulang seluruh suite.
-- [ ] T.11 `docs/test-results.md`: Pass/Fail/Blocked/N-A dengan bukti, OS, versi.
+- [x] T.11 `docs/test-results.md`: Pass/Fail/Blocked/N-A dengan bukti, OS, versi.
 - [ ] T.12 Review seluruh branch oleh reviewer terpisah, perbaiki temuan, push, laporan akhir.
 
 ## Review Focus (diuji sebagai QA41–QA45)

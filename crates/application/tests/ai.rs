@@ -412,7 +412,7 @@ async fn ai20_cleared_memory_and_conversations_stay_gone() {
 }
 
 #[tokio::test]
-async fn ai24_mismatched_grant_secret_is_shown_once() {
+async fn grant_secrets_are_shown_once_and_can_be_revoked() {
     let h = Harness::new().await;
     let w = h.workspace("Once").await;
     let params = json!({ "kind": "external_pm", "label": "pm", "workspace_ids": [w], "idempotency_key": "grant-key-0001" });
