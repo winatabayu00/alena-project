@@ -170,6 +170,7 @@ dependencies = [
  "alena-runtime-herdr",
  "alena-storage",
  "serde_json",
+ "tempfile",
  "tokio",
  "tracing",
  "tracing-subscriber",

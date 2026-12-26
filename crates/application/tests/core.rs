@@ -526,3 +526,38 @@ async fn owner_tokens_are_private_and_a_restart_keeps_them() {
         Code::AuthRequired
     );
 }
+
+#[tokio::test]
+async fn qa41_today_follows_the_viewer_timezone_without_duplicates() {
+    let h = Harness::new().await;
+    let w = h.workspace("Zones").await;
+    let zone: chrono_tz::Tz = "Pacific/Kiritimati".parse().unwrap();
+    let today_there = chrono::Utc::now()
+        .with_timezone(&zone)
+        .format("%Y-%m-%d")
+        .to_string();
+    h.ok(
+        "tasks.create",
+        json!({ "workspace_id": w, "title": "Planned", "plan_date": today_there }),
+    )
+    .await;
+    for tz in ["Pacific/Kiritimati", "Etc/GMT+12", "Asia/Jakarta"] {
+        let list = h
+            .ok("tasks.list", json!({ "view": "today", "timezone": tz }))
+            .await;
+        let all = h.ok("tasks.list", json!({ "workspace_id": w })).await;
+        assert!(items(&list).len() <= 1);
+        assert_eq!(
+            items(&all).len(),
+            1,
+            "changing zone never loses or copies a task"
+        );
+        if tz == "Pacific/Kiritimati" {
+            assert_eq!(items(&list).len(), 1);
+        }
+        if tz == "Etc/GMT+12" {
+            // 26 hours behind: the plan date is still in the future there.
+            assert_eq!(items(&list).len(), 0);
+        }
+    }
+}

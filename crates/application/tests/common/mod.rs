@@ -197,6 +197,12 @@ impl Harness {
         }
     }
 
+    pub async fn ok_as(&self, actor: &Actor, method: &str, params: Value) -> Value {
+        self.call(actor, method, params)
+            .await
+            .unwrap_or_else(|e| panic!("{method}: {e:?}"))
+    }
+
     pub async fn err(&self, actor: &Actor, method: &str, params: Value) -> Code {
         self.call(actor, method, params)
             .await

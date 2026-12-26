@@ -454,3 +454,61 @@ fn every_mutating_tool_accepts_an_idempotency_key() {
         }
     }
 }
+
+#[tokio::test]
+async fn qa26_ai23_a_pm_reply_returns_to_its_own_conversation() {
+    let h = Harness::new().await;
+    let w = h.workspace("PM").await;
+    let other = h.workspace("Elsewhere").await;
+    let target = h.connect(&w).await;
+    h.ok(
+        "settings.update",
+        json!({ "key": "assistant_mode", "value": "external_pm" }),
+    )
+    .await;
+    let message = json!({ "workspace_id": w, "message": "plan please", "target_session_id": target["id"], "target_fingerprint": target["target_fingerprint"] });
+    h.ok("assistant.message", message).await;
+    for _ in 0..50 {
+        h.app.tick().await.unwrap();
+        if !h.runtime.lock().unwrap().sent.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let prompt = h.runtime.lock().unwrap().sent[0].1.clone();
+    let after = |flag: &str| {
+        prompt
+            .split(flag)
+            .nth(1)
+            .unwrap()
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .to_string()
+    };
+    let (conversation, correlation) = (after("--conversation "), after("--correlation "));
+    h.ok("assistant.message", json!({ "workspace_id": other, "message": "switch", "target_session_id": target["id"], "target_fingerprint": target["target_fingerprint"] })).await;
+
+    let token = std::fs::read_to_string(
+        h.dir
+            .path()
+            .join("grants")
+            .join(format!("pm-{conversation}.token")),
+    )
+    .unwrap();
+    let bridge = h.app.authenticate(token.trim()).await.unwrap();
+    let wrong =
+        json!({ "conversation_id": conversation, "correlation_id": "unknown", "content": "x" });
+    assert_eq!(
+        h.err(&bridge, "assistant.reply", wrong).await,
+        Code::NotFound
+    );
+    h.ok_as(&bridge, "assistant.reply", json!({ "conversation_id": conversation, "correlation_id": correlation, "content": "here is the plan" })).await;
+    let got = h
+        .ok(
+            "conversations.get",
+            json!({ "conversation_id": conversation }),
+        )
+        .await;
+    assert!(got.to_string().contains("here is the plan"));
+}
