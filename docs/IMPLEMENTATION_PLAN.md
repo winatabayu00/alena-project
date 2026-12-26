@@ -85,7 +85,7 @@ Interface yang dipakai lintas task:
 - [x] 3.5 Proposal dan dispatch run, job worker, revalidasi target.
 - [x] 3.6 Enrollment/grant, `alena agent report|request|decision`.
 - [x] 3.7 UI laporan, evidence, attachment aman.
-- [ ] 3.8 Uji nyata dengan satu provider (Claude Code atau Codex) di direktori sementara; isi capability matrix. [BLOCKED sebagian: deteksi dan penolakan dispatch terbukti dengan Claude Code asli; alur laporan butuh owner menyetujui dialog "trust this folder"]
+- [x] 3.8 Uji nyata dengan satu provider (Claude Code atau Codex) di direktori sementara; isi capability matrix.
 
 ### Phase 4 — Decision center, PM, ringkasan (§10.6)
 - [x] 4.1 Approval domain: fingerprint, expiry, konfirmasi satu kali.

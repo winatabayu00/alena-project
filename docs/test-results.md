@@ -64,7 +64,7 @@ All model behavior was scripted by a fake provider. No real model was called.
 | Check | Status |
 |---|---|
 | Claude Code 2.1.358 detected through Herdr, `blocked` state, dispatch refused | Pass |
-| Claude Code receives a task and reports back | Blocked: its "trust this folder" prompt is the owner's decision |
+| Claude Code (Haiku) receives a task, sends progress and completion reports; task stops at `awaiting_review` | Pass, after the owner approved trusting a throwaway folder. Decision requests not exercised |
 | Anthropic API assistant | Blocked: needs the owner's API key and incurs cost |
 
 ## Performance (docs/11 §11.3), daemon only
