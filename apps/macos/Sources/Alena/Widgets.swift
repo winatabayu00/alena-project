@@ -40,6 +40,7 @@ struct DragHandle: NSViewRepresentable {
 }
 
 struct WidgetHost: View {
+    @EnvironmentObject var controller: WidgetController
     @EnvironmentObject var store: AppStore
     @StateObject private var hovering = Box(false)
     let kind: WidgetKind
@@ -53,6 +54,10 @@ struct WidgetHost: View {
                 Text(verbatim: kind.title).font(.headline)
                 Spacer()
                 ProjectMenu()
+                if !controller.project.isEmpty {
+                    Button(L("Brainstorm", "Brainstorm")) { controller.brainstorming = true }
+                        .accessibilityIdentifier("brainstorm-open")
+                }
                 trailing
                 if hovering.v {
                     Button(action: close) { Image(systemName: "xmark") }.buttonStyle(.plain)
@@ -127,6 +132,17 @@ final class WidgetController: NSObject, ObservableObject, NSWindowDelegate {
     @Published var project = UserDefaults.standard.string(forKey: "project") ?? "" {
         didSet { UserDefaults.standard.set(project, forKey: "project") }
     }
+    /// The brainstorm screen covers the widget while this is on.
+    @Published var brainstorming = false
+    private var talks: [String: Brainstorm] = [:]
+
+    func talk(_ project: String) -> Brainstorm {
+        if let talk = talks[project] { return talk }
+        let talk = Brainstorm()
+        talks[project] = talk
+        return talk
+    }
+
     /// Menu bar "hide all" leaves the saved layout untouched.
     @Published var hidden = false { didSet { sync() } }
 

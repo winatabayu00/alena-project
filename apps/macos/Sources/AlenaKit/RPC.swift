@@ -34,7 +34,7 @@ public final class RPCConnection: @unchecked Sendable {
 
     /// These can take seconds, so each gets its own connection and nothing queues behind it.
     static func isSlow(_ method: String) -> Bool {
-        ["backup.", "sync.", "data."].contains { method.hasPrefix($0) } || ["git.status", "update.check", "system.diagnostics"].contains(method)
+        ["backup.", "sync.", "data.", "brainstorm."].contains { method.hasPrefix($0) } || ["git.status", "update.check", "system.diagnostics"].contains(method)
     }
 
     /// Mutations get a fresh idempotency key. A lost response is reported, never resent.
