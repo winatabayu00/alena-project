@@ -310,7 +310,7 @@ impl App {
                 return self.portable(method, params).await
             }
             "update.check" => return self.check_update().await,
-            "data.export" => return self.export_data().await,
+            "data.export" => return self.export_data(&params).await,
             "data.delete" => return self.delete_data(actor, params).await,
             "system.diagnostics" => return self.diagnostics().await,
             _ => {}
@@ -466,7 +466,7 @@ impl App {
             "reports" => reports::handle(ctx, method, p).await,
             "tasks" | "subtasks" | "snapshot" | "events" => tasks::handle(ctx, method, p).await,
             "settings" | "widgets" => system::handle(ctx, method, p).await,
-            "grants" => auth::handle(ctx, method, p).await,
+            "grants" => auth::handle(ctx, &self.data_dir, method, p).await,
             _ => Err(AppError::new(
                 Code::UnsupportedCapability,
                 format!("unknown method {method}"),

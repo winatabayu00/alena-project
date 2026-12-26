@@ -85,6 +85,11 @@ final class WidgetPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
+/// A widget is rarely the key window, so its first click must already act.
+final class FirstClickView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for _: NSEvent?) -> Bool { true }
+}
+
 /// Only the header drags the window, so clicks in the content stay clicks.
 struct DragHandle: NSViewRepresentable {
     let locked: Bool
@@ -322,9 +327,13 @@ final class WidgetController: NSObject, ObservableObject, NSWindowDelegate {
                 var behavior: NSWindow.CollectionBehavior = [.ignoresCycle]
                 behavior.insert(store.flag("widgets_all_spaces", default: true) ? .canJoinAllSpaces : .moveToActiveSpace)
                 if w.mode != "floating" { behavior.insert(.stationary) }
+                #if DEBUG
+                // UI tests cannot click a desktop-level panel that other windows cover.
+                if ProcessInfo.processInfo.environment["ALENA_FLOAT_WIDGETS"] != nil { panel.level = .floating }
+                #endif
                 panel.collectionBehavior = behavior
                 let id = w.id
-                panel.contentView = NSHostingView(rootView: WidgetHost(kind: kind, locked: w.locked != 0) { [weak self] in
+                panel.contentView = FirstClickView(rootView: WidgetHost(kind: kind, locked: w.locked != 0) { [weak self] in
                     guard let self, let current = self.store.widgets.first(where: { $0.id == id }) else { return }
                     self.save(current, visible: false)
                 }.environmentObject(store).environmentObject(self))

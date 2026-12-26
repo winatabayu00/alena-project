@@ -24,7 +24,8 @@ struct SettingsScreen: View {
     @StateObject private var profile = Box("")
     @StateObject private var repoLoaded = Box("")
     @StateObject private var grants = Box<[[String: String]]>([])
-    @StateObject private var secret = Box("")
+    @StateObject private var mcpCommand = Box("")
+    @StateObject private var tokenDays = Box(1)
 
     var body: some View {
         Form {
@@ -80,7 +81,9 @@ struct SettingsScreen: View {
             flag("notifications", L("Notifications", "Notifikasi")) { on in on ? await Notifier.shared.requestPermission() : true }
             HStack {
                 TextField(L("Quiet from (HH:MM)", "Senyap dari (HH:MM)"), text: $quietStart.v)
+                    .accessibilityLabel(L("Quiet from (HH:MM)", "Senyap dari (HH:MM)"))
                 TextField(L("until (HH:MM)", "sampai (HH:MM)"), text: $quietEnd.v)
+                    .accessibilityLabel(L("until (HH:MM)", "sampai (HH:MM)"))
                 Button(L("Save", "Simpan")) { set("quiet_hours", ["start": quietStart.v, "end": quietEnd.v]) }
             }
             flag("calendar", L("Add time blocks to Calendar", "Tambahkan blok waktu ke Calendar")) { on in on ? await CalendarBridge.requestAccess() : true }
@@ -99,6 +102,7 @@ struct SettingsScreen: View {
             }
             HStack {
                 TextField(L("New workspace name", "Nama workspace baru"), text: $workspaceName.v)
+                    .accessibilityLabel(L("New workspace name", "Nama workspace baru"))
                 Picker("", selection: $workspaceMode.v) {
                     ForEach(["project", "personal"], id: \.self) { Text($0).tag($0) }
                 }.labelsHidden().frame(width: 120)
@@ -118,6 +122,7 @@ struct SettingsScreen: View {
             }
             HStack {
                 TextField(L("Layout profile (e.g. default, desk, travel)", "Profil tata letak (mis. default, meja, perjalanan)"), text: $profile.v)
+                    .accessibilityLabel(L("Layout profile (e.g. default, desk, travel)", "Profil tata letak (mis. default, meja, perjalanan)"))
                 Button(L("Use", "Pakai")) { set("layout_profile", profile.v.trimmingCharacters(in: .whitespaces)) }
                     .disabled(profile.v.trimmingCharacters(in: .whitespaces).isEmpty)
             }
@@ -156,6 +161,7 @@ struct SettingsScreen: View {
                     ForEach(runtimes.v) { Text(verbatim: $0.name).tag($0.id) }
                 }
                 TextField(L("Herdr workspace id (e.g. w1)", "ID workspace Herdr (mis. w1)"), text: $external.v)
+                    .accessibilityLabel(L("Herdr workspace id (e.g. w1)", "ID workspace Herdr (mis. w1)"))
                 Button(L("Link", "Tautkan")) {
                     write("workspaces.link_runtime", ["workspace_id": linkWorkspace.v, "connection_id": connection.v, "external_workspace_id": external.v])
                 }.disabled(connection.v.isEmpty || external.v.isEmpty)
@@ -166,12 +172,14 @@ struct SettingsScreen: View {
                     Text(L("tmux (view only)", "tmux (lihat saja)")).tag("tmux")
                 }
                 TextField(L("Folder or socket path", "Path folder atau socket"), text: $otherPath.v)
+                    .accessibilityLabel(L("Folder or socket path", "Path folder atau socket"))
                 Button(L("Connect", "Hubungkan")) {
                     write("runtimes.connect", ["kind": otherKind.v, "name": otherKind.v, "endpoint": otherPath.v])
                 }.disabled(!otherPath.v.hasPrefix("/"))
             }
             HStack {
                 TextField(L("Git repository folder for this workspace", "Folder repository Git untuk workspace ini"), text: $repo.v)
+                    .accessibilityLabel(L("Git repository folder for this workspace", "Folder repository Git untuk workspace ini"))
                 Button(L("Save", "Simpan")) {
                     var value = store.settings["git"] as? [String: Any] ?? [:]
                     value[linkWorkspace.v] = repo.v
@@ -211,10 +219,12 @@ struct SettingsScreen: View {
                 flag("assistant_allow_writes", L("May create and edit local tasks when you ask", "Boleh membuat dan mengubah tugas lokal saat diminta"))
                 HStack {
                     TextField(L("Model (empty = claude-opus-5-6)", "Model (kosong = claude-opus-5-6)"), text: $model.v)
+                        .accessibilityLabel(L("Model (empty = claude-opus-5-6)", "Model (kosong = claude-opus-5-6)"))
                     Button(L("Save", "Simpan")) { set("assistant_provider", model.v.isEmpty ? NSNull() : ["model": model.v] as Any) }
                 }
                 HStack {
                     SecureField(L("Anthropic API key (stored in Keychain)", "API key Anthropic (disimpan di Keychain)"), text: $apiKey.v)
+                        .accessibilityLabel(L("Anthropic API key (stored in Keychain)", "API key Anthropic (disimpan di Keychain)"))
                     Button(L("Store", "Simpan")) {
                         let key = apiKey.v
                         apiKey.v = ""
@@ -232,15 +242,26 @@ struct SettingsScreen: View {
                     Button(L("Revoke", "Cabut")) { write("grants.revoke", ["grant_id": grant["id"] ?? ""]) }
                 }
             }
-            Button(L("Create a 24-hour token for the workspace chosen above", "Buat token 24 jam untuk workspace yang dipilih di atas")) {
+            Picker(L("Token lifetime", "Masa berlaku token"), selection: $tokenDays.v) {
+                Text(L("1 day", "1 hari")).tag(1)
+                Text(L("7 days", "7 hari")).tag(7)
+                Text(L("30 days", "30 hari")).tag(30)
+            }
+            Button(L("Create a token for the workspace chosen above", "Buat token untuk workspace yang dipilih di atas")) {
                 Task {
-                    secret.v = await store.raw("grants.create", ["kind": "external_pm", "label": "PM client", "workspace_ids": [linkWorkspace.v]])?["secret"] as? String ?? ""
+                    let grant = await store.raw("grants.create", ["kind": "external_pm", "label": "PM client", "workspace_ids": [linkWorkspace.v], "ttl_hours": tokenDays.v * 24])
+                    mcpCommand.v = grant?["mcp_command"] as? String ?? ""
+                    await load()
                 }
             }.disabled(linkWorkspace.v.isEmpty)
-            if !secret.v.isEmpty {
-                Text(L("Shown once. Give it to the client as ALENA_TOKEN:", "Hanya tampil sekali. Berikan ke klien sebagai ALENA_TOKEN:")).font(.caption)
-                Text(verbatim: secret.v).font(.caption.monospaced()).textSelection(.enabled)
-                Button(L("Hide", "Sembunyikan")) { secret.v = "" }
+            if !mcpCommand.v.isEmpty {
+                Text(L("To connect Claude Code, run this in your terminal. The token stays in a private file.", "Untuk menghubungkan Claude Code, jalankan ini di terminal Anda. Token disimpan di file privat.")).font(.caption)
+                Text(verbatim: mcpCommand.v).font(.caption.monospaced()).textSelection(.enabled)
+                Button(L("Copy command", "Salin perintah")) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(mcpCommand.v, forType: .string)
+                }
+                Button(L("Hide", "Sembunyikan")) { mcpCommand.v = "" }
             }
             Text(L("What the assistant remembers", "Yang diingat asisten")).font(.headline)
             ForEach(memory.v) { m in
@@ -254,6 +275,7 @@ struct SettingsScreen: View {
             TextField(L("Add a preference or fact", "Tambah preferensi atau fakta"), text: $fact.v).onSubmit {
                 Task { if await store.send("memory.save", ["content": fact.v]) { fact.v = "" } }
             }
+            .accessibilityLabel(L("Add a preference or fact", "Tambah preferensi atau fakta"))
         }
     }
 
@@ -297,13 +319,7 @@ struct SettingsScreen: View {
                     }
                 }
             }
-            Button(L("Export my data…", "Ekspor data saya…")) {
-                Task {
-                    if let all = await store.raw("data.export"), let text = try? JSONSerialization.data(withJSONObject: all, options: [.prettyPrinted, .sortedKeys]) {
-                        export(text, "alena-export.json")
-                    }
-                }
-            }
+            Button(L("Export my data…", "Ekspor data saya…")) { exportData() }
             Button(L("Delete all data…", "Hapus semua data…"), role: .destructive) { erasing.v = true }
                 .confirmationDialog(L("Delete every task, report and backup? This cannot be undone.", "Hapus semua tugas, laporan dan backup? Tidak bisa dibatalkan."), isPresented: $erasing.v) {
                     Button(L("Delete everything", "Hapus semuanya"), role: .destructive) { write("data.delete", ["confirm": "DELETE"]) }
@@ -315,6 +331,18 @@ struct SettingsScreen: View {
                     }
                 }
             }
+        }
+    }
+
+    private func exportData() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "alena-export.json"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        // Written beside the old file and swapped in, so a failure keeps the old one.
+        let temporary = url.deletingLastPathComponent().appendingPathComponent(".alena-\(UUID().uuidString).tmp")
+        Task {
+            guard await store.raw("data.export", ["path": temporary.path]) != nil else { return }
+            do { _ = try FileManager.default.replaceItemAt(url, withItemAt: temporary) } catch { store.errorMessage = error.localizedDescription }
         }
     }
 
@@ -351,6 +379,7 @@ struct RenameField: View {
 
     var body: some View {
         TextField(L("Name", "Nama"), text: $name.v)
+            .accessibilityLabel(L("Name", "Nama"))
             .labelsHidden()
             .onAppear { name.v = workspace.name }
             .onSubmit {

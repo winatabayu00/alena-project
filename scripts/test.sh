@@ -1,5 +1,5 @@
 #!/bin/sh
-# Every automated check. UI tests need Xcode and drive the real app for about 20 seconds.
+# Every automated check. UI tests need Xcode and drive the real app for about 3 minutes; do not use the mouse meanwhile.
 set -eu
 cd "$(dirname "$0")/.."
 cargo fmt --all -- --check

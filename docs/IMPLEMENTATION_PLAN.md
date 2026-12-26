@@ -57,7 +57,7 @@ Interface yang dipakai lintas task:
 - [x] 0.4 Spike window desktop borderless + menu bar. (T00.3, `docs/08` §8.3, §8.7)
 - [x] 0.5 Spike socket, lock, login item, dan autentikasi owner UI; tulis ADR. Kalau tidak terbukti aman, direct approval tetap nonaktif. (T00.4, `docs/09` §9.2)
 - [x] 0.6 Probe Herdr read-only di named session terisolasi; fixture tersanitasi di `tests/fixtures/herdr/`. (T00.5, `docs/06` §6.1)
-- [x] 0.7 CI `.github/workflows/ci.yml` (Linux + macOS). (T00.6)
+- [x] 0.7 CI dihapus atas keputusan owner (26 Des 2026). Gate sekarang `scripts/test.sh` lokal. (T00.6)
 
 ### Phase 1 — Core lokal (§10.3)
 - [x] 1.1 `crates/domain`: entity, state machine task/run/approval, error stabil. (`docs/04` §4.1–4.4)

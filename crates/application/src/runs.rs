@@ -281,9 +281,10 @@ async fn dispatch_cmd(app: &App, ctx: &mut Ctx<'_>, p: Value) -> Result<Value> {
     let mut text = prompt;
     if p.enroll {
         enroll(app, ctx, &run_id).await?;
+        let cli = crate::auth::shell_quote(&crate::auth::cli_path());
         text.push_str(&format!(
-            "\n\n---\nAlena run {run_id} (task {}). Report with:\n  alena agent report --run {run_id} --seq 1 --kind progress --summary \"...\"\n\
-             Finish with --kind completion --outcome success|partial|failure|unknown. Ask decisions with `alena agent request --run {run_id} --request-file FILE`.\n\
+            "\n\n---\nAlena run {run_id} (task {}). Report with:\n  {cli} agent report --run {run_id} --seq 1 --kind progress --summary \"...\"\n\
+             Finish with --kind completion --outcome success|partial|failure|unknown. Ask decisions with `{cli} agent request --run {run_id} --request-file FILE`.\n\
              A report never completes the task; the owner reviews it.",
             p.task_id
         ));

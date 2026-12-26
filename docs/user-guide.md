@@ -19,6 +19,16 @@ Choose starter widgets or **Try the demo**. The demo uses a separate data folder
 - **Decisions**: agent requests appear here. Approving needs Touch ID or your password and must be enabled in Settings. Otherwise answer in the agent's own terminal.
 - **Assistant**: off by default. *External PM* sends to a coding-agent session you pick. *Internal* uses the Anthropic API with your key, billed by Anthropic. The default model keeps data for 30 days, and server-side model fallback is enabled, so a declined request may be answered by another Claude model.
 
+## Connect Claude Code
+Two independent links. Use either or both.
+
+- **Alena sends work to Claude** (Herdr): run Claude Code in a Herdr pane, connect the session under Settings, link it to a workspace, then dispatch. The prompt tells Claude which `alena` binary to report with.
+- **Claude reads and writes Alena** (MCP): in Settings, choose a workspace and a lifetime, create a token, and run the printed `claude mcp add alena …` command in the project folder where you want it. Add `--scope user` after `add` for every project. If the name already exists, run `claude mcp remove alena` first.
+
+Through MCP, Claude can list workspaces, tasks and agents, create and edit tasks, propose a dispatch, list approval requests and read the daily report. It cannot approve anything or dispatch by itself.
+
+The token is in a file only your account can read, under `grants/` in the data folder. Programs running as you can read it. **Revoke** in Settings ends the access and deletes the file.
+
 ## Data
 Everything is in `~/Library/Application Support/Alena`. Settings offers backup, restore, export, encrypted export, folder sync and erase. Daily backups keep the last seven.
 
@@ -41,6 +51,6 @@ Everything is in `~/Library/Application Support/Alena`. Settings offers backup, 
 Turn off "Open at login", quit all, delete the app, then delete the data folder if you no longer need it. The API key is in Keychain under `app.alena.anthropic`.
 
 ## What backups contain
-Backups, encrypted exports and folder sync contain the database only. Attached files are **not** included: after "Delete all data", or on another Mac, attachment entries point to files that are not there. Copy the `attachments` folder yourself if you need them.
+Backups, encrypted exports and folder sync contain the database **and** attached files. Restoring puts missing files back; it never overwrites one that is there. Encrypted copies are limited to 512 MiB.
 
 Restoring keeps this Mac's approval key, revokes agent and client tokens, and closes pending requests.

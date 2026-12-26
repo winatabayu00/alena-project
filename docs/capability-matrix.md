@@ -15,4 +15,4 @@ Recorded 2026-12-26. Only observed facts.
 | Codex CLI | 0.179.0 |
 | tmux | not installed; adapter parser covered by fixtures only |
 | Linux | daemon and CLI checked in CI only |
-| Claude Code via Herdr | detected and `blocked` state read; dispatch refused while blocked. Dispatch, progress and completion reports verified; decision request not exercised |
+| Claude Code via Herdr | detected and `blocked` state read; dispatch refused while blocked. Dispatch, progress and completion reports verified; decision request not exercised. As an MCP client: connects and lists workspaces and tasks |

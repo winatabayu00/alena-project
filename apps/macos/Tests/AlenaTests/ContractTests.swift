@@ -40,6 +40,46 @@ final class ContractTests: XCTestCase {
 
     private struct Ack: Decodable { let id: String }
 
+    /// A slow request (key derivation here) must not hold back the rest of the app.
+    func testASlowCallDoesNotDelayAQuickOne() async throws {
+        _ = try await rpc.call("snapshot.get")
+        let order = Order()
+        let sealed = home.appendingPathComponent("slow.enc").path
+        let client = rpc!
+        async let slow: Void = {
+            _ = try await client.call("backup.export_encrypted", ["path": sealed, "passphrase": "correct horse battery"])
+            await order.add("slow")
+        }()
+        try await Task.sleep(for: .milliseconds(20))
+        _ = try await client.call("snapshot.get")
+        await order.add("quick")
+        try await slow
+        let finished = await order.items
+        XCTAssertEqual(finished, ["quick", "slow"])
+    }
+
+    /// The command the Settings screen prints must really start an MCP server with those rights.
+    func testThePrintedMcpCommandListsTools() async throws {
+        let workspace = try await get(Ack.self, "workspaces.create", ["name": "Mcp", "mode": "project", "timezone": "Asia/Jakarta"]).id
+        let grant = try await rpc.call("grants.create", ["kind": "external_pm", "label": "t", "workspace_ids": [workspace]])
+        let command = try XCTUnwrap((JSONSerialization.jsonObject(with: grant) as? [String: Any])?["mcp_command"] as? String)
+        // Everything after `--` is what Claude Code would execute.
+        let server = try XCTUnwrap(command.components(separatedBy: " -- ").last)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", "exec \(server)"]
+        process.environment = ["ALENA_HOME": home.path, "HOME": NSHomeDirectory()]
+        let input = Pipe(), output = Pipe()
+        (process.standardInput, process.standardOutput) = (input, output)
+        try process.run()
+        input.fileHandleForWriting.write(Data((#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"# + "\n").utf8))
+        input.fileHandleForWriting.closeFile()
+        let reply = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
+        XCTAssertTrue(reply.contains("tasks_create"), reply)
+        XCTAssertFalse(reply.contains("runs_report"), "a PM token is not an agent's run token")
+    }
+
     func testEveryScreenDecodesRealResponses() async throws {
         let workspace = try await get(Ack.self, "workspaces.create", ["name": "Swift", "mode": "project", "timezone": "Asia/Jakarta"]).id
         let task = try await get(Ack.self, "tasks.create", ["workspace_id": workspace, "title": "Decode me", "plan_date": "2026-01-01"]).id
@@ -117,4 +157,9 @@ final class ContractTests: XCTestCase {
         XCTAssertFalse(isQuiet(night, now: clock("12:00")))
         XCTAssertFalse(isQuiet(nil, now: clock("23:30")))
     }
+}
+
+private actor Order {
+    var items: [String] = []
+    func add(_ item: String) { items.append(item) }
 }

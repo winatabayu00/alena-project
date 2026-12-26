@@ -44,4 +44,94 @@ final class FlowTests: XCTestCase {
         XCTAssertFalse(app.buttons["Start"].exists, "onboarding does not repeat")
         app.terminate()
     }
+
+    private func mainWindow(_ app: XCUIApplication) -> XCUIElement {
+        app.windows.matching(NSPredicate(format: "identifier BEGINSWITH 'main'")).firstMatch
+    }
+
+    private func onboard(_ app: XCUIApplication) {
+        app.launch()
+        let start = app.buttons["Start"]
+        XCTAssertTrue(start.waitForExistence(timeout: 20), "onboarding")
+        start.click()
+    }
+
+    func testTheTodayWidgetCheckboxCompletesATask() throws {
+        let app = try app()
+        app.launchEnvironment["ALENA_FLOAT_WIDGETS"] = "1"
+        onboard(app)
+        let main = mainWindow(app)
+        let field = main.textFields["Add a task…"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.click()
+        field.typeText("Tick in widget\n")
+        XCTAssertTrue(main.buttons["Complete Tick in widget"].waitForExistence(timeout: 10))
+        // Leave only the widgets, so the click cannot land on the main window.
+        app.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(main.waitForNonExistence(timeout: 10))
+        let inWidget = app.buttons["Complete Tick in widget"].firstMatch
+        XCTAssertTrue(inWidget.waitForExistence(timeout: 10), "the widget shows the task")
+        inWidget.click()
+        XCTAssertTrue(app.buttons["Reopen Tick in widget"].firstMatch.waitForExistence(timeout: 10))
+        app.terminate()
+    }
+
+    func testSettingsScreensAddedAfterReview() throws {
+        let app = try app()
+        onboard(app)
+        let main = mainWindow(app)
+        main.staticTexts["Settings"].firstMatch.click()
+
+        // Rename needs a workspace of its own.
+        let name = main.textFields["New workspace name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 10))
+        name.click()
+        name.typeText("Before")
+        main.buttons["Create"].click()
+        let rename = main.textFields.matching(NSPredicate(format: "value == 'Before'")).firstMatch
+        XCTAssertTrue(rename.waitForExistence(timeout: 10))
+        rename.doubleClick()
+        app.typeKey("a", modifierFlags: .command)
+        app.typeText("After\n")
+        XCTAssertTrue(main.outlines.staticTexts["After"].waitForExistence(timeout: 10), "sidebar shows the new name")
+
+        let token = main.buttons["Create a token for the workspace chosen above"]
+        scroll(main, to: token)
+        token.click()
+        let command = main.staticTexts.matching(NSPredicate(format: "value BEGINSWITH 'claude mcp add alena'")).firstMatch
+        XCTAssertTrue(command.waitForExistence(timeout: 10), "ready-to-copy command")
+        main.buttons["Revoke"].firstMatch.click()
+        XCTAssertTrue(main.buttons["Revoke"].firstMatch.waitForNonExistence(timeout: 10))
+
+        let rule = main.textFields["Rule name"]
+        scroll(main, to: rule)
+        rule.click()
+        rule.typeText("Follow up")
+        let title = main.textFields["Title"]
+        scroll(main, to: title)
+        title.click()
+        title.typeText("Check it")
+        let save = main.buttons["Save rule (off)"]
+        scroll(main, to: save)
+        save.click()
+        let enabled = main.descendants(matching: .any).matching(identifier: "rule-enabled").firstMatch
+        if !enabled.waitForExistence(timeout: 10) { print("TREE\n" + main.debugDescription) }
+        XCTAssertTrue(enabled.exists)
+        scroll(main, to: enabled)
+        enabled.click()
+        expectation(for: NSPredicate(format: "value == 1"), evaluatedWith: enabled)
+        waitForExpectations(timeout: 10)
+        app.terminate()
+    }
+
+    private func scroll(_ window: XCUIElement, to element: XCUIElement) {
+        let form = window.scrollViews.element(boundBy: window.scrollViews.count - 1)
+        // Well inside the visible part: a field at the very edge does not take focus.
+        for _ in 0..<40 where !element.isHittable || element.frame.maxY > form.frame.maxY - 80 {
+            let before = element.frame.maxY
+            form.scroll(byDeltaX: 0, deltaY: -120)
+            if element.isHittable && element.frame.maxY == before { break }
+        }
+        XCTAssertTrue(element.isHittable, "\(element) is reachable")
+    }
 }
