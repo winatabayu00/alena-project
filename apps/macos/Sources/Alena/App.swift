@@ -92,18 +92,11 @@ struct WorkspaceFooter: View {
 struct Onboarding: View {
     @EnvironmentObject var store: AppStore
     @EnvironmentObject var widgets: WidgetController
-    @StateObject private var starter = Box<Set<String>>(["today", "workspace", "assistant", "agents", "activity"])
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(L("Welcome to Alena", "Selamat datang di Alena")).font(.title)
             Text(L("Your tasks stay on this Mac. Agents, AI and notifications are optional and off until you turn them on.", "Tugas Anda tersimpan di Mac ini. Agent, AI dan notifikasi bersifat opsional dan mati sampai Anda aktifkan."))
-            Text(L("Starter desktop widgets", "Widget desktop awal")).font(.headline)
-            ForEach([WidgetKind.today, .workspace, .assistant, .agents, .activity]) { kind in
-                Toggle(kind.title, isOn: Binding(get: { starter.v.contains(kind.rawValue) }, set: { on in
-                    if on { starter.v.insert(kind.rawValue) } else { starter.v.remove(kind.rawValue) }
-                }))
-            }
             HStack {
                 Button(L("Try the demo", "Coba demo")) {
                     store.setDemo(true)
@@ -114,7 +107,7 @@ struct Onboarding: View {
                 }
                 Spacer()
                 Button(L("Start", "Mulai")) {
-                    widgets.arrange(starter.v.compactMap { WidgetKind(rawValue: $0) })
+                    widgets.arrange(WidgetKind.allCases)
                     Task {
                         await store.send("settings.update", ["key": "timezone", "value": TimeZone.current.identifier])
                         await store.send("settings.update", ["key": "onboarded", "value": true])
@@ -196,19 +189,17 @@ final class AppModel {
 
     private func apply() {
         widgets.sync()
-        island.sync(store: store, below: widgets.navigationHeight) { [weak self] in self?.showMain() }
+        island.sync(store: store) { [weak self] in self?.showMain() }
         Notifier.shared.attention(store.pendingApprovals, enabled: store.flag("notifications"), quiet: isQuiet(store.settings["quiet_hours"]))
     }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_: Notification) {
-        // One UI instance: a second launch activates the first and exits.
-        if let id = Bundle.main.bundleIdentifier,
-           let other = NSRunningApplication.runningApplications(withBundleIdentifier: id).first(where: { $0 != .current }) {
-            other.activate()
-            NSApp.terminate(nil)
-            return
+        // One UI instance: a second launch, of any copy, activates the first and exits.
+        if !DaemonControl.claimInstance(in: DaemonControl.dataDirectory(demo: false)) {
+            NSWorkspace.shared.runningApplications.first { $0.localizedName == "Alena" && $0 != .current }?.activate()
+            exit(0)
         }
         NSApp.setActivationPolicy(.regular)
         MainActor.assumeIsolated { AppModel.shared.start() }
@@ -216,7 +207,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let path = ProcessInfo.processInfo.environment["ALENA_SNAPSHOT"] {
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(3))
-                AppModel.shared.widgets.arrange([.today, .workspace, .assistant, .agents, .activity])
+                AppModel.shared.widgets.arrange(WidgetKind.allCases)
                 try? await Task.sleep(for: .seconds(3))
                 AppModel.shared.widgets.snapshot(to: URL(fileURLWithPath: path))
                 NSApp.terminate(nil)

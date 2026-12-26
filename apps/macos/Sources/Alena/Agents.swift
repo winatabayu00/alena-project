@@ -199,7 +199,7 @@ struct AgentsScreen: View {
                         Spacer()
                         AgentStateLabel(agent: agent)
                         Button(L("Open pane", "Buka pane")) {
-                            Task { await store.send("agents.open_origin", ["target_session_id": agent.id]) }
+                            Task { await store.openTerminal(agent.id) }
                         }.disabled(agent.connectionStatus != "online")
                     }
                 }

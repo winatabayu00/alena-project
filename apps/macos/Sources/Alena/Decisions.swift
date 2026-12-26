@@ -99,7 +99,7 @@ struct DecisionSheet: View {
             if let error = store.errorMessage { Text(error).foregroundStyle(.red) }
             HStack {
                 if let target = approval.v?.agentSessionId {
-                    Button(L("Open terminal", "Buka terminal")) { Task { await store.send("agents.open_origin", ["target_session_id": target]) } }
+                    Button(L("Open terminal", "Buka terminal")) { Task { await store.openTerminal(target) } }
                 }
                 Spacer()
                 Button(L("Close without deciding", "Tutup tanpa memutuskan")) { dismiss() }.keyboardShortcut(.cancelAction)

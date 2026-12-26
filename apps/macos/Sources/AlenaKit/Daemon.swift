@@ -16,6 +16,16 @@ public enum DaemonControl {
         return [override, bundled].compactMap { $0 }.first { FileManager.default.isExecutableFile(atPath: $0.path) }
     }
 
+    /// One app per data folder, whichever copy of the bundle it is. The lock lives as long as the process.
+    public static func claimInstance(in directory: URL) -> Bool {
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let fd = open(directory.appendingPathComponent("ui.lock").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+        if fd < 0 { return true }  // the daemon reports an unusable folder itself
+        if flock(fd, LOCK_EX | LOCK_NB) == 0 { return true }
+        close(fd)
+        return false
+    }
+
     /// Start the per-user daemon. A second instance exits by itself on the lock.
     public static func start(directory: URL) throws {
         guard let executable else { throw RPCError(code: "UNAVAILABLE", message: "alenad was not found") }

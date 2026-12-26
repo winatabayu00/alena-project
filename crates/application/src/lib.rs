@@ -333,6 +333,13 @@ impl App {
             }
             return self.open_origin(params).await;
         }
+        if method == "agents.screen" {
+            if let Some(o) = params.as_object_mut() {
+                o.remove("idempotency_key");
+            }
+            policy::authorize(actor, method)?;
+            return self.screen(params).await;
+        }
         if method == "system.health" {
             return self.health(actor).await;
         }

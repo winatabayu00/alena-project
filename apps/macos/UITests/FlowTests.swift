@@ -56,23 +56,25 @@ final class FlowTests: XCTestCase {
         start.click()
     }
 
-    func testTheTodayWidgetCheckboxCompletesATask() throws {
+    func testTheWidgetCheckboxCompletesATask() throws {
         let app = try app()
         app.launchEnvironment["ALENA_FLOAT_WIDGETS"] = "1"
         onboard(app)
-        let main = mainWindow(app)
-        let field = main.textFields["Add a task…"].firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        // The floating test widget covers the main window, so everything happens inside it.
+        let widget = app.descendants(matching: .any).matching(identifier: "widget-assistant").firstMatch
+        XCTAssertTrue(widget.waitForExistence(timeout: 10))
+        // The app remembers the last menu.
+        let plan = app.buttons["nav-plan"]
+        XCTAssertTrue(plan.waitForExistence(timeout: 10))
+        plan.click()
+        let field = widget.textFields["Add a task…"].firstMatch
         field.click()
         field.typeText("Tick in widget\n")
-        XCTAssertTrue(main.buttons["Complete Tick in widget"].waitForExistence(timeout: 10))
-        // Leave only the widgets, so the click cannot land on the main window.
-        app.typeKey("w", modifierFlags: .command)
-        XCTAssertTrue(main.waitForNonExistence(timeout: 10))
-        let inWidget = app.buttons["Complete Tick in widget"].firstMatch
-        XCTAssertTrue(inWidget.waitForExistence(timeout: 10), "the widget shows the task")
-        inWidget.click()
-        XCTAssertTrue(app.buttons["Reopen Tick in widget"].firstMatch.waitForExistence(timeout: 10))
+        let complete = widget.buttons["Complete Tick in widget"].firstMatch
+        XCTAssertTrue(complete.waitForExistence(timeout: 10), "the widget shows the task")
+        // XCUITest calls a List row under the hidden views "not hittable"; a real click there works.
+        complete.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        XCTAssertTrue(widget.buttons["Reopen Tick in widget"].firstMatch.waitForExistence(timeout: 10))
         app.terminate()
     }
 
@@ -128,19 +130,20 @@ final class FlowTests: XCTestCase {
         let app = try app()
         app.launchEnvironment["ALENA_FLOAT_WIDGETS"] = "1"
         onboard(app)
-        // Floating test widgets cover the main window, so work in the Today widget only.
-        let main = mainWindow(app)
-        app.typeKey("w", modifierFlags: .command)
-        XCTAssertTrue(main.waitForNonExistence(timeout: 10))
-        let today = app.descendants(matching: .any).matching(identifier: "widget-today").firstMatch
-        XCTAssertTrue(today.waitForExistence(timeout: 10))
-        let agent = today.checkBoxes["Agent"]
+        // The floating test widget covers the main window, so everything happens inside it.
+        let widget = app.descendants(matching: .any).matching(identifier: "widget-assistant").firstMatch
+        XCTAssertTrue(widget.waitForExistence(timeout: 10))
+        // The app remembers the last menu.
+        let plan = app.buttons["nav-plan"]
+        XCTAssertTrue(plan.waitForExistence(timeout: 10))
+        plan.click()
+        let agent = widget.checkBoxes["Agent"].firstMatch
         agent.click()
         XCTAssertEqual(agent.value as? Int, 1, "the task goes to an agent")
-        let field = today.textFields["Add a task…"]
+        let field = widget.textFields["Add a task…"].firstMatch
         field.click()
         field.typeText("Hand me over\n")
-        XCTAssertTrue(today.buttons["Complete Hand me over"].waitForExistence(timeout: 10))
+        XCTAssertTrue(widget.buttons["Complete Hand me over"].waitForExistence(timeout: 10))
 
         for route in ["plan", "delegate", "monitor", "approve", "review", "report"] {
             XCTAssertTrue(app.buttons["nav-\(route)"].waitForExistence(timeout: 10), "\(route) is always there")

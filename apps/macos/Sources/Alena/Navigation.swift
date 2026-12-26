@@ -32,19 +32,15 @@ enum Route: String, CaseIterable, Identifiable {
     }
 }
 
+/// Six cards in one row at the top of the widget.
 struct NavigationBar: View {
     @EnvironmentObject var store: AppStore
     @EnvironmentObject var widgets: WidgetController
 
     var body: some View {
-        GeometryReader { box in
-            let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: box.size.height > 100 ? 3 : 6)
-            LazyVGrid(columns: columns, spacing: 12) {
-                ForEach(Route.allCases) { card($0) }
-            }
+        HStack(spacing: 8) {
+            ForEach(Route.allCases) { card($0) }
         }
-        .foregroundStyle(Theme.text)
-        .environment(\.colorScheme, .dark)
     }
 
     /// Counted from what the daemon returned, nothing invented.
@@ -60,18 +56,17 @@ struct NavigationBar: View {
         let active = widgets.route == route
         let count = badge(route)
         return Button { widgets.open(route) } label: {
-            HStack(spacing: 10) {
+            VStack(spacing: 3) {
                 Image(systemName: route.icon).font(.title3).foregroundStyle(active ? Theme.mint : Theme.muted)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: route.title).font(.headline)
-                    Text(verbatim: route.hint).font(.caption).foregroundStyle(Theme.muted).lineLimit(1)
-                }
-                Spacer(minLength: 0)
-                if count > 0 { Pill(text: "\(count)", background: Theme.attentionBackground, foreground: Theme.attentionText) }
+                Text(verbatim: route.title).font(.headline)
+                Text(verbatim: route.hint).font(.caption2).foregroundStyle(Theme.muted).multilineTextAlignment(.center).lineLimit(2)
             }
-            .padding(.horizontal, 12).frame(maxWidth: .infinity).frame(height: 72)
-            .background(active ? Theme.elevated : Theme.panel, in: RoundedRectangle(cornerRadius: Theme.insetRadius))
+            .padding(.horizontal, 4).frame(maxWidth: .infinity).frame(height: 84)
+            .background(Theme.elevated.opacity(active ? 0.9 : 0.3), in: RoundedRectangle(cornerRadius: Theme.insetRadius))
             .overlay(RoundedRectangle(cornerRadius: Theme.insetRadius).stroke(active ? Theme.mint : Theme.border, lineWidth: active ? 1.5 : 1))
+            .overlay(alignment: .topTrailing) {
+                if count > 0 { Pill(text: "\(count)", background: Theme.attentionBackground, foreground: Theme.attentionText).padding(4) }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

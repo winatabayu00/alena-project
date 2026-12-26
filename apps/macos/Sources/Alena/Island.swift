@@ -48,12 +48,7 @@ final class IslandController {
     private var panel: NSPanel?
     private var overFullscreen = false
 
-    /// Height of the navigation bar above the pill, zero when the workspace is hidden.
-    private var below: CGFloat = 0
-
-    func sync(store: AppStore, below: CGFloat, open: @escaping () -> Void) {
-        let moved = self.below != below
-        self.below = below
+    func sync(store: AppStore, open: @escaping () -> Void) {
         guard store.flag("island") else {
             panel?.orderOut(nil)
             panel = nil
@@ -61,7 +56,6 @@ final class IslandController {
         }
         let fullscreen = store.flag("island_fullscreen")
         if panel != nil, overFullscreen == fullscreen {
-            if moved { place(expanded: (panel?.frame.height ?? 0) > 44) }
             return
         }
         overFullscreen = fullscreen
@@ -83,7 +77,7 @@ final class IslandController {
     private func place(expanded: Bool) {
         guard let panel, let screen = NSScreen.main else { return }
         let size = expanded ? NSSize(width: 420, height: 230) : NSSize(width: 420, height: 44)
-        let top = screen.visibleFrame.maxY - (below > 0 ? below + 16 : 4)
+        let top = screen.visibleFrame.maxY - 4
         panel.setFrame(NSRect(x: screen.frame.midX - size.width / 2, y: top - size.height, width: size.width, height: size.height), display: true)
     }
 }

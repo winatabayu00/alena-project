@@ -40,7 +40,8 @@
         "workspaces.unlink_runtime",
         "workspaces.links",
         "agents.get",
-        "agents.open_origin"
+        "agents.open_origin",
+        "agents.screen"
       ]
     },
     {
