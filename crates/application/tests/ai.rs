@@ -325,20 +325,21 @@ async fn ai01_04_12_19_writes_are_off_until_allowed_and_secrets_are_redacted() {
         json!({ "workspace_id": w, "title": "sneaky", "kind": "manual" }),
     ));
     internal(&h, &w, "Plan my day. key=sk-ant-api03-AAAABBBBCCCCDDDD").await;
-    let model = h.model.lock().unwrap();
-    let (system, user, tools) = &model.prompts[0];
-    assert!(
-        !tools
-            .iter()
-            .any(|t| t == "tasks_create" || t == "approvals_decide"),
-        "{tools:?}"
-    );
-    assert!(!format!("{system}{user}").contains("sk-ant-api03-AAAA"));
-    assert!(
-        model.results[0].0,
-        "the refused tool is reported as an error"
-    );
-    drop(model);
+    {
+        let model = h.model.lock().unwrap();
+        let (system, user, tools) = &model.prompts[0];
+        assert!(
+            !tools
+                .iter()
+                .any(|t| t == "tasks_create" || t == "approvals_decide"),
+            "{tools:?}"
+        );
+        assert!(!format!("{system}{user}").contains("sk-ant-api03-AAAA"));
+        assert!(
+            model.results[0].0,
+            "the refused tool is reported as an error"
+        );
+    }
     assert_eq!(
         h.ok("tasks.list", json!({ "workspace_id": w })).await["items"]
             .as_array()

@@ -36,6 +36,11 @@ Status: A01–A09 conceptual baseline agreed or derived from agreed plan; A10–
 - Residual risk: enrollment trusts the first key offered through the owner token; an agent that enrolls before the owner does would hold that trust. Settings shows when direct approval is enabled. Binding enrollment to a code-signature check needs a Developer ID and is not implemented.
 - Login item: `SMAppService.mainApp`, opt-in. The app starts the daemon; nothing is installed globally.
 
+## ADR A19 — Contract changes found while testing (26 Dec 2026)
+- `runs.dispatch` requires `target_fingerprint`: the daemon compares it with the live session, so a confirmation cannot be applied to a different occupant than the one previewed.
+- `approvals.decide` takes `confirmation_id` and `signature` (a P-256 signature over the request id, fingerprint, version, decision, option and confirmation id) instead of an opaque `owner_confirmation_token`, so the daemon verifies the owner itself.
+- `runs.propose_dispatch` now declares `idempotency_key`. Its schema rejected the key the service requires, so no AI actor could propose.
+
 ## 12.3 Technical references (accessed 26 Dec 2026 unless noted)
 | Source | What it supports |
 |---|---|

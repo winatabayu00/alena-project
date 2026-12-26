@@ -109,6 +109,7 @@ dependencies = [
  "alena-protocol",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "tracing",
 ]
@@ -129,6 +130,7 @@ dependencies = [
  "alena-domain",
  "async-trait",
  "chrono",
+ "tempfile",
  "tokio",
 ]
 
@@ -140,6 +142,7 @@ dependencies = [
  "alena-domain",
  "async-trait",
  "serde_json",
+ "tempfile",
  "tokio",
 ]
 
@@ -150,6 +153,8 @@ dependencies = [
  "alena-domain",
  "chrono",
  "sqlx",
+ "tempfile",
+ "tokio",
  "tracing",
 ]
 
