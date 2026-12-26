@@ -21,6 +21,10 @@ struct SettingsScreen: View {
     @StateObject private var repo = Box("")
     @StateObject private var quietStart = Box("")
     @StateObject private var quietEnd = Box("")
+    @StateObject private var profile = Box("")
+    @StateObject private var repoLoaded = Box("")
+    @StateObject private var grants = Box<[[String: String]]>([])
+    @StateObject private var secret = Box("")
 
     var body: some View {
         Form {
@@ -60,7 +64,7 @@ struct SettingsScreen: View {
         Section(L("General", "Umum")) {
             Picker(L("Language", "Bahasa"), selection: Binding(get: { store.string("locale") ?? "" }, set: { code in
                 UserDefaults.standard.set(code.isEmpty ? nil : code, forKey: "locale")
-                set("locale", code)
+                set("locale", code.isEmpty ? NSNull() : code as Any)
             })) {
                 Text(L("System", "Sistem")).tag("")
                 Text("English").tag("en")
@@ -87,7 +91,8 @@ struct SettingsScreen: View {
         Section(L("Workspaces", "Workspace")) {
             ForEach(store.workspaces.filter { $0.mode != "inbox" }) { w in
                 HStack {
-                    Text(verbatim: "\(w.name) (\(w.mode))")
+                    RenameField(workspace: w)
+                    Text(verbatim: w.mode).foregroundStyle(.secondary)
                     Spacer()
                     Button(L("Archive", "Arsipkan")) { write("workspaces.archive", ["workspace_id": w.id, "expected_version": w.version]) }
                 }
@@ -95,7 +100,7 @@ struct SettingsScreen: View {
             HStack {
                 TextField(L("New workspace name", "Nama workspace baru"), text: $workspaceName.v)
                 Picker("", selection: $workspaceMode.v) {
-                    ForEach(["project", "personal", "custom"], id: \.self) { Text($0).tag($0) }
+                    ForEach(["project", "personal"], id: \.self) { Text($0).tag($0) }
                 }.labelsHidden().frame(width: 120)
                 Button(L("Create", "Buat")) {
                     Task {
@@ -111,7 +116,12 @@ struct SettingsScreen: View {
             ForEach(WidgetKind.allCases) { kind in
                 Toggle(kind.title, isOn: Binding(get: { widgets.isShown(kind) }, set: { widgets.setShown(kind, $0) }))
             }
-            ForEach(store.widgets.filter { $0.visible != 0 }) { w in
+            HStack {
+                TextField(L("Layout profile (e.g. default, desk, travel)", "Profil tata letak (mis. default, meja, perjalanan)"), text: $profile.v)
+                Button(L("Use", "Pakai")) { set("layout_profile", profile.v.trimmingCharacters(in: .whitespaces)) }
+                    .disabled(profile.v.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            ForEach(widgets.instances.filter { $0.visible != 0 }) { w in
                 HStack {
                     Text(verbatim: WidgetKind(rawValue: w.widgetType)?.title ?? L("Unknown widget (hidden)", "Widget tak dikenal (disembunyikan)"))
                     Spacer()
@@ -214,6 +224,24 @@ struct SettingsScreen: View {
                 }
                 Text(L("Credential in use: \(credential.v). Usage is billed by Anthropic.", "Kredensial yang dipakai: \(credential.v). Pemakaian ditagih Anthropic.")).font(.caption)
             }
+            Text(L("Access for external PM and MCP clients", "Akses untuk klien PM eksternal dan MCP")).font(.headline)
+            ForEach(grants.v, id: \.self) { grant in
+                HStack {
+                    Text(verbatim: grant["text"] ?? "").font(.caption)
+                    Spacer()
+                    Button(L("Revoke", "Cabut")) { write("grants.revoke", ["grant_id": grant["id"] ?? ""]) }
+                }
+            }
+            Button(L("Create a 24-hour token for the workspace chosen above", "Buat token 24 jam untuk workspace yang dipilih di atas")) {
+                Task {
+                    secret.v = await store.raw("grants.create", ["kind": "external_pm", "label": "PM client", "workspace_ids": [linkWorkspace.v]])?["secret"] as? String ?? ""
+                }
+            }.disabled(linkWorkspace.v.isEmpty)
+            if !secret.v.isEmpty {
+                Text(L("Shown once. Give it to the client as ALENA_TOKEN:", "Hanya tampil sekali. Berikan ke klien sebagai ALENA_TOKEN:")).font(.caption)
+                Text(verbatim: secret.v).font(.caption.monospaced()).textSelection(.enabled)
+                Button(L("Hide", "Sembunyikan")) { secret.v = "" }
+            }
             Text(L("What the assistant remembers", "Yang diingat asisten")).font(.headline)
             ForEach(memory.v) { m in
                 HStack {
@@ -295,7 +323,16 @@ struct SettingsScreen: View {
         quietEnd.v = (store.settings["quiet_hours"] as? [String: String])?["end"] ?? quietEnd.v
         model.v = (store.settings["assistant_provider"] as? [String: Any])?["model"] as? String ?? model.v
         if linkWorkspace.v.isEmpty { linkWorkspace.v = store.inbox?.id ?? "" }
-        repo.v = (store.settings["git"] as? [String: Any])?[linkWorkspace.v] as? String ?? ""
+        // Reload the folder field only when the workspace changes, so typing is not wiped.
+        if repoLoaded.v != linkWorkspace.v {
+            repoLoaded.v = linkWorkspace.v
+            repo.v = (store.settings["git"] as? [String: Any])?[linkWorkspace.v] as? String ?? ""
+        }
+        if profile.v.isEmpty { profile.v = store.string("layout_profile") ?? "default" }
+        let listed = await store.raw("grants.list")?["items"] as? [[String: Any]] ?? []
+        grants.v = listed.filter { $0["revoked_at"] is NSNull }.map { row in
+            ["id": row["id"] as? String ?? "", "text": "\(row["label"] as? String ?? "") · \(row["kind"] as? String ?? "") · \(row["expires_at"] as? String ?? "")"]
+        }
         backups.v = await store.raw("backup.list")?["items"] as? [String] ?? []
         runtimes.v = await store.fetch(Page<Runtime>.self, "runtimes.list")?.items ?? []
         links.v = await store.fetch(Page<RuntimeLink>.self, "workspaces.links", ["workspace_id": linkWorkspace.v])?.items ?? []
@@ -303,5 +340,25 @@ struct SettingsScreen: View {
         if store.string("assistant_mode") == "internal" {
             credential.v = await store.raw("secrets.status")?["credential_source"] as? String ?? "?"
         }
+    }
+}
+
+/// Rename in place; the daemon decides whether the name is accepted.
+struct RenameField: View {
+    @EnvironmentObject var store: AppStore
+    let workspace: Workspace
+    @StateObject private var name = Box("")
+
+    var body: some View {
+        TextField(L("Name", "Nama"), text: $name.v)
+            .labelsHidden()
+            .onAppear { name.v = workspace.name }
+            .onSubmit {
+                Task {
+                    if !(await store.send("workspaces.update", ["workspace_id": workspace.id, "expected_version": workspace.version, "patch": ["name": name.v]])) {
+                        name.v = workspace.name
+                    }
+                }
+            }
     }
 }

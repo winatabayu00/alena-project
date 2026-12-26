@@ -6,7 +6,7 @@ Run everything with `scripts/test.sh`.
 
 | Suite | Result |
 |---|---|
-| `cargo test --workspace` | 56 passed |
+| `cargo test --workspace` | 68 passed |
 | `swift test` (real `alenad`) | 5 passed |
 | XCUITest: onboarding, add, check, relaunch | 1 passed |
 | `scripts/smoke.py` (real Herdr, stand-in agent process) | passed |
@@ -91,3 +91,13 @@ macOS 27.3, dark, widgets rendered offscreen from the app's own panels and compa
 | Keyboard, VoiceOver, Reduce Motion, contrast, second display | Not checked: needs a person |
 
 Deviations: SF Symbol `bird` stands in for the brand mark; the Today widget keeps a quick-add field; agent pills use Alena's state names.
+
+## Independent review
+A separate reviewer examined the branch and reported 2 critical, 15 important and several minor findings. Core findings were reproduced as failing tests (`crates/application/tests/review.rs`) and then fixed. Swift findings are fixed by code and a build; they have no automated test.
+
+Still open:
+- Attachments are not part of backups or sync (documented in the user guide).
+- `data.export` larger than about 9 MB fails in the app.
+- One serial connection carries all app calls, so a slow `git.status` or encrypted export delays others.
+- Touch ID, display unplug and notification clicks were not exercised on a real device.
+- A widget's own checkbox is not covered by XCUITest; the test drives the main window.

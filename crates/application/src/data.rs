@@ -1,6 +1,7 @@
 //! Owner data export, erasure and content-free diagnostics (docs/09).
 
 use crate::sql::{all, count};
+use crate::sql::{exec, opt};
 use crate::{new_id, Actor, App};
 use alena_domain::{fmt_instant, redact, AppError, Code, Result};
 use alena_storage::{self as storage, db_err, io_err, Db};
@@ -96,6 +97,16 @@ impl App {
         {
             let mut db = self.db.write().await;
             let live = db.path.clone();
+            // Kept so that erasing data does not let someone else become the approver.
+            let owner_key = {
+                let mut c = db.pool.acquire().await.map_err(db_err)?;
+                opt(
+                    &mut c,
+                    "SELECT value_json FROM settings WHERE key='owner_key'",
+                    &[],
+                )
+                .await?
+            };
             db.close().await;
             let name = live
                 .file_stem()
@@ -118,6 +129,15 @@ impl App {
                 }
             }
             *db = Db::open(&live).await?;
+            if let Some(row) = owner_key {
+                let mut c = db.pool.acquire().await.map_err(db_err)?;
+                exec(
+                    &mut c,
+                    "INSERT INTO settings(key,value_json,version,updated_at) VALUES('owner_key',?,1,?)",
+                    &[json!(row["value"].to_string()), json!(fmt_instant(Utc::now()))],
+                )
+                .await?;
+            }
         }
         self.adapters.write().await.clear();
         self.ensure_inbox().await?;

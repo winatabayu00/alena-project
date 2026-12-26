@@ -39,3 +39,8 @@ Everything is in `~/Library/Application Support/Alena`. Settings offers backup, 
 
 ## Uninstall
 Turn off "Open at login", quit all, delete the app, then delete the data folder if you no longer need it. The API key is in Keychain under `app.alena.anthropic`.
+
+## What backups contain
+Backups, encrypted exports and folder sync contain the database only. Attached files are **not** included: after "Delete all data", or on another Mac, attachment entries point to files that are not there. Copy the `attachments` folder yourself if you need them.
+
+Restoring keeps this Mac's approval key, revokes agent and client tokens, and closes pending requests.

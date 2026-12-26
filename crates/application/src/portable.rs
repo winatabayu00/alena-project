@@ -138,6 +138,11 @@ impl App {
                 let target = folder.join("alena-sync.enc");
                 let staged = folder.join(format!(".alena-sync-{}", new_id()));
                 write_new(&staged, &sealed)?;
+                // Another device may have written the current copy; keep one step back.
+                if target.exists() {
+                    std::fs::rename(&target, folder.join("alena-sync.previous.enc"))
+                        .map_err(io_err)?;
+                }
                 std::fs::rename(&staged, &target).map_err(io_err)?;
                 Ok(json!({ "path": target, "pushed_at": fmt_instant(Utc::now()) }))
             }

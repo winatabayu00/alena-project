@@ -52,6 +52,7 @@ public final class AppStore: ObservableObject {
                     let seq = (try JSONSerialization.jsonObject(with: snapshot) as? [String: Any])?["seq"] as? Int ?? 0
                     await self?.refresh()
                     delay = 0.3
+                    launched = false
                     let events = RPCConnection(directory: rpc.directory)
                     try await events.watch(after: seq) { Task { @MainActor in self?.scheduleRefresh() } }
                 } catch {

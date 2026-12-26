@@ -196,7 +196,11 @@ final class WidgetController: NSObject, ObservableObject, NSWindowDelegate {
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
     }
 
-    func isShown(_ kind: WidgetKind) -> Bool { store.widgets.contains { $0.widgetType == kind.rawValue && $0.visible != 0 } }
+    var profile: String { store.string("layout_profile") ?? "default" }
+    /// Widgets of the chosen layout profile.
+    var instances: [WidgetInstance] { store.widgets.filter { ($0.layoutProfile ?? "default") == profile } }
+
+    func isShown(_ kind: WidgetKind) -> Bool { instances.contains { $0.widgetType == kind.rawValue && $0.visible != 0 } }
 
     /// Put the given widgets where the reference has them, creating the ones not there yet.
     func arrange(_ kinds: [WidgetKind]) {
@@ -205,7 +209,7 @@ final class WidgetController: NSObject, ObservableObject, NSWindowDelegate {
         for kind in kinds {
             guard let r = layout[kind] else { continue }
             let frame = WidgetFrame(x: r.minX, y: r.minY, w: r.width, h: r.height)
-            if let existing = store.widgets.first(where: { $0.widgetType == kind.rawValue }) {
+            if let existing = instances.first(where: { $0.widgetType == kind.rawValue }) {
                 save(existing, visible: true, frame: frame, display: screen.displayUUID)
             } else {
                 create(kind, frame: frame)
@@ -237,19 +241,19 @@ final class WidgetController: NSObject, ObservableObject, NSWindowDelegate {
     #endif
 
     func resetLayout() {
-        arrange(store.widgets.filter { $0.visible != 0 }.compactMap { WidgetKind(rawValue: $0.widgetType) })
+        arrange(instances.filter { $0.visible != 0 }.compactMap { WidgetKind(rawValue: $0.widgetType) })
     }
 
     private func create(_ kind: WidgetKind, frame: WidgetFrame) {
         let params: [String: Any] = [
-            "widget_type": kind.rawValue, "visible": true, "locked": false, "mode": "desktop",
+            "widget_type": kind.rawValue, "layout_profile": profile, "visible": true, "locked": false, "mode": "desktop",
             "display_ref": NSScreen.main?.displayUUID ?? "", "frame": ["x": frame.x, "y": frame.y, "w": frame.w, "h": frame.h], "config": [:] as [String: Any],
         ]
         Task { await store.send("widgets.upsert", params) }
     }
 
     func setShown(_ kind: WidgetKind, _ shown: Bool) {
-        if let existing = store.widgets.first(where: { $0.widgetType == kind.rawValue }) {
+        if let existing = instances.first(where: { $0.widgetType == kind.rawValue }) {
             save(existing, visible: shown)
         } else if shown, let screen = NSScreen.main ?? NSScreen.screens.first {
             let area = screen.visibleFrame
@@ -267,7 +271,7 @@ final class WidgetController: NSObject, ObservableObject, NSWindowDelegate {
     private func save(_ w: WidgetInstance, visible: Bool? = nil, mode: String? = nil, locked: Bool? = nil, frame: WidgetFrame? = nil, display: String? = nil) {
         let f = frame ?? w.frame
         var params: [String: Any] = [
-            "id": w.id, "widget_type": w.widgetType, "visible": visible ?? (w.visible != 0), "locked": locked ?? (w.locked != 0),
+            "id": w.id, "widget_type": w.widgetType, "layout_profile": w.layoutProfile ?? "default", "visible": visible ?? (w.visible != 0), "locked": locked ?? (w.locked != 0),
             "mode": mode ?? w.mode, "display_ref": display ?? w.displayRef ?? "",
             "frame": ["x": f.x, "y": f.y, "w": f.w, "h": f.h], "config": [:] as [String: Any], "expected_version": w.version,
         ]
@@ -289,7 +293,7 @@ final class WidgetController: NSObject, ObservableObject, NSWindowDelegate {
     }
 
     func sync() {
-        let wanted = hidden ? [] : store.widgets.filter { $0.visible != 0 && WidgetKind(rawValue: $0.widgetType) != nil }
+        let wanted = hidden ? [] : instances.filter { $0.visible != 0 && WidgetKind(rawValue: $0.widgetType) != nil }
         for (id, panel) in panels where !wanted.contains(where: { $0.id == id }) {
             panel.delegate = nil
             panel.orderOut(nil)
@@ -336,12 +340,15 @@ final class WidgetController: NSObject, ObservableObject, NSWindowDelegate {
         for w in store.widgets where panels[w.id] != nil { panels[w.id]?.setFrame(visibleRect(w), display: true) }
     }
 
-    nonisolated func windowDidMove(_ note: Notification) { geometryChanged(note) }
+    /// Only a drag is the owner moving a widget; the system moving it (a display unplugged) is not saved.
+    nonisolated func windowDidMove(_ note: Notification) {
+        if NSEvent.pressedMouseButtons != 0 { geometryChanged(note) }
+    }
     nonisolated func windowDidEndLiveResize(_ note: Notification) { geometryChanged(note) }
 
     private nonisolated func geometryChanged(_ note: Notification) {
         MainActor.assumeIsolated {
-            guard let panel = note.object as? NSPanel, let id = panel.identifier?.rawValue, NSEvent.pressedMouseButtons != 0 || panel.inLiveResize == false else { return }
+            guard let panel = note.object as? NSPanel, let id = panel.identifier?.rawValue else { return }
             saving[id]?.cancel()
             saving[id] = Task { [weak self] in
                 // Debounce: one write after the drag settles.

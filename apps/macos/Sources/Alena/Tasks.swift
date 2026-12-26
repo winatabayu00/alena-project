@@ -114,9 +114,17 @@ struct TaskListScreen: View {
 
     private func load() async {
         guard scope != .today, let workspace else { return }
-        var params: [String: Any] = ["workspace_id": workspace, "limit": 500]
+        var params: [String: Any] = ["workspace_id": workspace, "limit": 200]
         if !query.v.isEmpty { params["q"] = query.v }
-        list.v = await store.fetch(TaskList.self, "tasks.list", params)
+        var items: [TaskItem] = []
+        // shortcut: loads at most 2000 rows; page the list when a workspace grows past that.
+        for _ in 0..<10 {
+            guard let page = await store.fetch(TaskList.self, "tasks.list", params) else { return }
+            items += page.items
+            guard let next = page.nextCursor else { break }
+            params["cursor"] = next
+        }
+        list.v = TaskList(items: items, completed: nil, total: nil, localDate: nil)
     }
 }
 
@@ -140,6 +148,26 @@ struct TaskEditor: View {
         _priority = StateObject(wrappedValue: Box(task.priority))
         _plan = StateObject(wrappedValue: Box(task.planDate ?? ""))
         _due = StateObject(wrappedValue: Box(task.dueDate ?? ""))
+        _dueTime = StateObject(wrappedValue: Box(Self.local(task.dueAt)))
+        _base = StateObject(wrappedValue: Box(task))
+    }
+
+    @StateObject private var dueTime: Box<String>
+    /// What the form was filled from. Saving sends only what differs from it, against its version.
+    @StateObject private var base: Box<TaskItem>
+
+    private static let format: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd HH:mm"
+        return f
+    }()
+
+    private static func local(_ instant: String?) -> String {
+        guard let instant else { return "" }
+        let parser = ISO8601DateFormatter()
+        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return parser.date(from: instant).map { format.string(from: $0) } ?? instant
     }
 
     /// The newest copy, so version checks use what the daemon last reported.
@@ -155,6 +183,12 @@ struct TaskEditor: View {
             }
             TextField(L("Plan date (YYYY-MM-DD)", "Tanggal rencana (YYYY-MM-DD)"), text: $plan.v)
             TextField(L("Due date (YYYY-MM-DD)", "Tenggat (YYYY-MM-DD)"), text: $due.v)
+            TextField(L("Or due date and time (YYYY-MM-DD HH:MM)", "Atau tenggat dan jam (YYYY-MM-DD HH:MM)"), text: $dueTime.v)
+            Picker(L("Workspace", "Workspace"), selection: Binding(get: { current.workspaceId }, set: { to in
+                write("tasks.move", ["task_id": task.id, "expected_version": current.version, "workspace_id": to])
+            })) {
+                ForEach(store.workspaces) { Text(verbatim: $0.name).tag($0.id) }
+            }
             LabeledContent(L("Status", "Status"), value: statusText(current.status))
 
             Section(L("Checklist", "Daftar periksa")) {
@@ -208,6 +242,11 @@ struct TaskEditor: View {
     private func load() async {
         detail.v = await store.fetch(TaskDetail.self, "tasks.get", ["task_id": task.id])
         latest.v = await store.fetch(TaskItem.self, "tasks.get", ["task_id": task.id])
+        // Someone else changing unrelated things (status, checklist) must not block saving.
+        if let new = latest.v, new.title == base.v.title, new.description == base.v.description,
+           new.priority == base.v.priority, new.planDate == base.v.planDate, new.dueDate == base.v.dueDate, new.dueAt == base.v.dueAt {
+            base.v = new
+        }
     }
 
     private func write(_ method: String, _ params: [String: Any]) {
@@ -219,9 +258,27 @@ struct TaskEditor: View {
     }
 
     private func save() {
-        var patch: [String: Any] = ["title": title.v, "description": notes.v, "priority": priority.v]
-        patch["plan_date"] = plan.v.isEmpty ? NSNull() : plan.v as Any
-        patch["due_date"] = due.v.isEmpty ? NSNull() : due.v as Any
-        write("tasks.update", ["task_id": task.id, "expected_version": current.version, "patch": patch])
+        let old = base.v
+        var patch: [String: Any] = [:]
+        if title.v != old.title { patch["title"] = title.v }
+        if notes.v != old.description { patch["description"] = notes.v }
+        if priority.v != old.priority { patch["priority"] = priority.v }
+        if plan.v != (old.planDate ?? "") { patch["plan_date"] = plan.v.isEmpty ? NSNull() : plan.v as Any }
+        if due.v != (old.dueDate ?? "") { patch["due_date"] = due.v.isEmpty ? NSNull() : due.v as Any }
+        if dueTime.v != Self.local(old.dueAt) {
+            if dueTime.v.isEmpty {
+                patch["due_at"] = NSNull()
+            } else if let date = Self.format.date(from: dueTime.v) {
+                patch["due_at"] = ISO8601DateFormatter().string(from: date)
+                patch["due_date"] = NSNull()
+            } else {
+                store.errorMessage = L("Write the due time as YYYY-MM-DD HH:MM.", "Tulis tenggat sebagai YYYY-MM-DD HH:MM.")
+                return
+            }
+        }
+        if patch.isEmpty { return dismiss() }
+        Task {
+            if await store.send("tasks.update", ["task_id": task.id, "expected_version": old.version, "patch": patch]) { dismiss() }
+        }
     }
 }

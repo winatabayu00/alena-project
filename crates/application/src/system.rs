@@ -13,7 +13,10 @@ use std::path::PathBuf;
 fn check_setting(key: &str, v: &Value) -> Result<()> {
     let ok = match key {
         "timezone" => v.as_str().is_some_and(|s| domain::timezone(s).is_ok()),
-        "locale" => matches!(v.as_str(), Some("id" | "en")),
+        "locale" => v.is_null() || matches!(v.as_str(), Some("id" | "en")),
+        "layout_profile" => v
+            .as_str()
+            .is_some_and(|s| (1..=40).contains(&s.chars().count())),
         "assistant_mode" => matches!(v.as_str(), Some("off" | "external_pm" | "internal")),
         "assistant_allow_writes"
         | "direct_approval"
@@ -364,6 +367,43 @@ impl App {
         let excess = autos.len().saturating_sub(keep as usize);
         for old in autos.into_iter().take(excess) {
             let _ = std::fs::remove_file(old);
+        }
+        // Decrypted imports do not stay around once there has been time to restore them.
+        let week = std::time::Duration::from_secs(7 * 24 * 3600);
+        for entry in std::fs::read_dir(self.backup_dir())
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let imported = entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("alena-imported-");
+            let stale = entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .is_ok_and(|t| t.elapsed().is_ok_and(|age| age > week));
+            if imported && stale {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+        // Files whose row is gone (a deleted conversation) are removed.
+        let kept: std::collections::HashSet<String> =
+            all(&mut c, "SELECT managed_rel_path FROM attachments", &[])
+                .await?
+                .iter()
+                .map(|r| r.s("managed_rel_path").to_string())
+                .collect();
+        for entry in std::fs::read_dir(self.data_dir.join("attachments"))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            if entry.path().is_file()
+                && !kept.contains(entry.file_name().to_string_lossy().as_ref())
+            {
+                let _ = std::fs::remove_file(entry.path());
+            }
         }
         let now = Utc::now();
         exec(

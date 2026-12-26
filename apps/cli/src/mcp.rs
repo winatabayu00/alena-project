@@ -11,6 +11,8 @@ const VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
 pub async fn serve(token_file: &str) -> Result<(), ClientError> {
     let token = super::read_bounded(token_file, 128)?;
     let mut client = Client::connect(&alena_ipc::data_dir(), token.trim(), "mcp").await?;
+    // Set after a lost connection; the next request dials again. Nothing is resent.
+    let mut lost = false;
     let mut input = BufReader::new(tokio::io::stdin());
     let mut output = tokio::io::stdout();
     let io = |e: std::io::Error| ClientError::Unavailable(e.to_string());
@@ -23,6 +25,12 @@ pub async fn serve(token_file: &str) -> Result<(), ClientError> {
         let Some(id) = message.get("id").cloned() else {
             continue;
         };
+        if lost {
+            if let Ok(fresh) = Client::connect(&alena_ipc::data_dir(), token.trim(), "mcp").await {
+                client = fresh;
+                lost = false;
+            }
+        }
         let reply = match message["method"].as_str().unwrap_or_default() {
             "initialize" => {
                 let asked = message["params"]["protocolVersion"].as_str().unwrap_or_default();
@@ -34,7 +42,7 @@ pub async fn serve(token_file: &str) -> Result<(), ClientError> {
                 }))
             }
             "ping" => Ok(json!({})),
-            "tools/list" => client.call("tools.list", json!({})).await.map(|r| {
+            "tools/list" => client.call("tools.list", json!({})).await.inspect_err(|e| lost = !matches!(e, ClientError::Rpc(_))).map(|r| {
                 let tools: Vec<Value> = r["items"]
                     .as_array()
                     .into_iter()
@@ -48,7 +56,10 @@ pub async fn serve(token_file: &str) -> Result<(), ClientError> {
                 match client.call("tools.call", params).await {
                     Ok(out) => Ok(json!({ "content": [{ "type": "text", "text": out.to_string() }], "isError": false })),
                     // Tool failures are results, so the model sees the real outcome.
-                    Err(e) => Ok(json!({ "content": [{ "type": "text", "text": e.to_string() }], "isError": true })),
+                    Err(e) => {
+                        lost = !matches!(e, ClientError::Rpc(_));
+                        Ok(json!({ "content": [{ "type": "text", "text": e.to_string() }], "isError": true }))
+                    }
                 }
             }
             other => {

@@ -95,8 +95,9 @@ struct RunInspector: View {
                         ForEach(Array((report.evidence.tests ?? []).enumerated()), id: \.offset) { _, test in
                             Label("\(test.name ?? test.command ?? "test"): \(test.status ?? "?") (\(L("agent-reported", "klaim agent")))", systemImage: "testtube.2").font(.caption)
                         }
-                        ForEach(report.evidence.changedFiles ?? [], id: \.self) { Text(verbatim: $0).font(.caption.monospaced()) }
-                        ForEach(report.evidence.links ?? [], id: \.self) { Text(verbatim: $0).font(.caption).textSelection(.enabled) }
+                        ForEach(report.evidence.changedPaths ?? [], id: \.self) { Text(verbatim: $0).font(.caption.monospaced()) }
+                        // Shown as text: an agent-supplied link is never opened automatically.
+                        if let url = report.evidence.prUrl { Text(verbatim: url).font(.caption).textSelection(.enabled) }
                         ForEach(report.limitations, id: \.self) { Label($0, systemImage: "exclamationmark.circle").font(.caption) }
                         AttachmentList(reportID: report.id)
                     }
@@ -108,6 +109,14 @@ struct RunInspector: View {
                 HStack {
                     Button(L("Accept and complete", "Terima dan selesaikan")) { review("accept", report) }
                     Button(L("Request changes", "Minta revisi")) { review("revise", report) }
+                }.disabled(!store.writable)
+            }
+            if run.deliveryState == "unknown" {
+                Text(L("The send may or may not have arrived. Check the agent's terminal, then record what you saw. Nothing is sent again.", "Pengiriman mungkin sampai, mungkin tidak. Periksa terminal agent, lalu catat hasilnya. Tidak ada yang dikirim ulang."))
+                    .font(.caption)
+                HStack {
+                    Button(L("It arrived", "Sampai")) { reconcile("sent") }
+                    Button(L("It did not arrive", "Tidak sampai")) { reconcile("lost") }
                 }.disabled(!store.writable)
             }
             if let error = store.errorMessage { Text(error).foregroundStyle(.red) }
@@ -125,6 +134,10 @@ struct RunInspector: View {
         .padding()
         .frame(minWidth: 560, minHeight: 460)
         .task(id: store.revision) { detail.v = await store.fetch(RunDetail.self, "runs.get", ["run_id": run.id]) }
+    }
+
+    private func reconcile(_ outcome: String) {
+        Task { if await store.send("runs.reconcile", ["run_id": run.id, "outcome": outcome, "reason": "checked in the terminal by the owner"]) { dismiss() } }
     }
 
     private func review(_ decision: String, _ report: String) {

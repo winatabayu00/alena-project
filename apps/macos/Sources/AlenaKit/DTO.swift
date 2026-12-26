@@ -20,6 +20,7 @@ public struct TaskItem: Decodable, Identifiable, Hashable, Sendable {
     public let status: String
     public let waitingReason: String?
     public let priority: String
+    public let dueAt: String?
     public let planDate: String?
     public let dueDate: String?
     public let version: Int
@@ -36,6 +37,10 @@ public struct TaskList: Decodable, Sendable {
     public let completed: Int?
     public let total: Int?
     public let localDate: String?
+    public let nextCursor: String?
+    public init(items: [TaskItem], completed: Int?, total: Int?, localDate: String?) {
+        (self.items, self.completed, self.total, self.localDate, nextCursor) = (items, completed, total, localDate, nil)
+    }
 }
 
 public struct Subtask: Decodable, Identifiable, Sendable {
@@ -83,8 +88,8 @@ public struct Evidence: Decodable, Sendable {
         public let status: String?
     }
     public let tests: [Test]?
-    public let changedFiles: [String]?
-    public let links: [String]?
+    public let changedPaths: [String]?
+    public let prUrl: String?
 }
 
 public struct RunDetail: Decodable, Sendable {
@@ -139,6 +144,7 @@ public struct ApprovalSummary: Decodable, Identifiable, Sendable {
 }
 
 public struct ApprovalDetail: Decodable, Identifiable, Sendable {
+    public let agentSessionId: String?
     public struct Option: Decodable, Identifiable, Sendable {
         public let id: String
         public let label: String
@@ -247,6 +253,7 @@ public struct WidgetInstance: Decodable, Identifiable, Sendable {
     public var locked: Int
     public var mode: String
     public let displayRef: String?
+    public let layoutProfile: String?
     public var frame: WidgetFrame
     public let version: Int
 }
@@ -293,4 +300,5 @@ public struct AutomationRule: Decodable, Identifiable, Sendable {
     public let triggerEvent: String
     public let enabled: Int
     public let lastError: String?
+    public let version: Int?
 }

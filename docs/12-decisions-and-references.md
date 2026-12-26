@@ -34,6 +34,7 @@ Status: A01–A09 conceptual baseline agreed or derived from agreed plan; A10–
 - Owner tokens are files readable by the owner's own processes, so a token alone cannot prove a human acted. A coding agent running as the same user could read it.
 - Therefore approve/select additionally require a P-256 signature from a Secure Enclave key created with `.userPresence` (Touch ID or password). Direct approval is off by default. Reject needs no signature because it only narrows.
 - Residual risk: enrollment trusts the first key offered through the owner token; an agent that enrolls before the owner does would hold that trust. Settings shows when direct approval is enabled. Binding enrollment to a code-signature check needs a Developer ID and is not implemented.
+- The owner key lives in the database. Restore and erase keep this Mac's key and `direct_approval`; a backup file never supplies them. A process running as the owner can still edit `alena.db` directly: nothing in the database can defend against that, and only a key pinned outside it (which needs a signed app) would.
 - Login item: `SMAppService.mainApp`, opt-in. The app starts the daemon; nothing is installed globally.
 
 ## ADR A19 — Contract changes found while testing (26 Dec 2026)

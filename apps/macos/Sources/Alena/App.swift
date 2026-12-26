@@ -8,6 +8,7 @@ enum SidebarItem: Hashable {
 
 struct MainView: View {
     @EnvironmentObject var store: AppStore
+    @Environment(\.openWindow) private var openWindow
     @StateObject private var selection = Box<SidebarItem?>(.today)
 
     var body: some View {
@@ -45,6 +46,8 @@ struct MainView: View {
         .frame(minWidth: 820, minHeight: 520)
         .tint(accent)
         .preferredColorScheme(.dark)
+        .onAppear { AppModel.shared.openMainWindow = { openWindow(id: "main") } }
+        .onReceive(NotificationCenter.default.publisher(for: .alenaShowDecisions)) { _ in selection.v = .decisions }
     }
 
     @ViewBuilder private var detail: some View {
@@ -125,6 +128,10 @@ struct Onboarding: View {
     }
 }
 
+extension Notification.Name {
+    static let alenaShowDecisions = Notification.Name("alena.decisions")
+}
+
 struct MenuContent: View {
     @EnvironmentObject var store: AppStore
     @EnvironmentObject var widgets: WidgetController
@@ -173,12 +180,23 @@ final class AppModel {
 
     func start() {
         observer = store.$revision.receive(on: RunLoop.main).sink { [weak self] _ in self?.apply() }
+        Notifier.shared.activate { [weak self] in
+            self?.showMain()
+            NotificationCenter.default.post(name: .alenaShowDecisions, object: nil)
+        }
         store.start()
+    }
+
+    /// Captured from the main window at launch; it still works after that window is closed.
+    var openMainWindow: (() -> Void)?
+    func showMain() {
+        openMainWindow?()
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     private func apply() {
         widgets.sync()
-        island.sync(store: store) { NSApp.activate(ignoringOtherApps: true) }
+        island.sync(store: store) { [weak self] in self?.showMain() }
         Notifier.shared.attention(store.pendingApprovals, enabled: store.flag("notifications"), quiet: isQuiet(store.settings["quiet_hours"]))
     }
 }
@@ -219,6 +237,7 @@ struct AlenaApp: App {
         Window("Alena", id: "main") {
             MainView().environmentObject(model.store).environmentObject(model.widgets)
         }
+        // A custom label view here stopped the main window from appearing, so keep the plain form.
         MenuBarExtra("Alena", systemImage: "checklist") {
             MenuContent().environmentObject(model.store).environmentObject(model.widgets)
         }

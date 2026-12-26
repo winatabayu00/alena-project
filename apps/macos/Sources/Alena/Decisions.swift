@@ -61,6 +61,7 @@ struct DecisionSheet: View {
     @StateObject private var approval = Box<ApprovalDetail?>(nil)
     @StateObject private var action = Box("")
     @StateObject private var reason = Box("")
+    @StateObject private var signing = Box(false)
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -87,7 +88,7 @@ struct DecisionSheet: View {
                             Spacer()
                             // No button is a default action: approval is always a deliberate click.
                             Button(L("Approve once", "Setujui sekali")) { decide(a, a.kind == "choice" ? "select" : "approve", option.id) }
-                                .disabled(!direct || !store.writable)
+                                .disabled(!direct || !store.writable || signing.v)
                         }
                     }
                     Button(L("Reject", "Tolak"), role: .destructive) { decide(a, "reject", nil) }.disabled(!store.writable)
@@ -97,6 +98,9 @@ struct DecisionSheet: View {
             }
             if let error = store.errorMessage { Text(error).foregroundStyle(.red) }
             HStack {
+                if let target = approval.v?.agentSessionId {
+                    Button(L("Open terminal", "Buka terminal")) { Task { await store.send("agents.open_origin", ["target_session_id": target]) } }
+                }
                 Spacer()
                 Button(L("Close without deciding", "Tutup tanpa memutuskan")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
@@ -123,15 +127,24 @@ struct DecisionSheet: View {
         ]
         if let option { params["option_id"] = option }
         if !reason.v.isEmpty { params["reason"] = reason.v }
-        if decision != "reject" {
-            let message = OwnerKey.message(id: a.id, fingerprint: a.requestFingerprint, version: a.version, decision: decision, option: option ?? "", confirmation: confirmation)
-            do {
-                params["signature"] = try OwnerKey(directory: store.directory).sign(message, reason: L("approve this agent request", "menyetujui permintaan agent ini"))
-            } catch {
-                store.errorMessage = L("Not approved: \(error.localizedDescription)", "Tidak disetujui: \(error.localizedDescription)")
-                return
+        let message = OwnerKey.message(id: a.id, fingerprint: a.requestFingerprint, version: a.version, decision: decision, option: option ?? "", confirmation: confirmation)
+        let directory = store.directory
+        let reasonText = L("approve this agent request", "menyetujui permintaan agent ini")
+        let base = params
+        signing.v = true
+        Task {
+            defer { signing.v = false }
+            var params = base
+            if decision != "reject" {
+                do {
+                    // The Touch ID prompt blocks its caller, so it must not be the main thread.
+                    params["signature"] = try await Task.detached { try OwnerKey(directory: directory).sign(message, reason: reasonText) }.value
+                } catch {
+                    store.errorMessage = L("Not approved: \(error.localizedDescription)", "Tidak disetujui: \(error.localizedDescription)")
+                    return
+                }
             }
+            if await store.send("approvals.decide", params) { dismiss() }
         }
-        Task { if await store.send("approvals.decide", params) { dismiss() } }
     }
 }

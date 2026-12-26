@@ -515,6 +515,12 @@ impl App {
             &[],
         )
         .await?;
+        exec(
+            &mut c,
+            "UPDATE messages SET status='failed' WHERE status='queued' AND id IN (SELECT message_id FROM jobs WHERE state='unknown')",
+            &[],
+        )
+        .await?;
         Ok(())
     }
 }

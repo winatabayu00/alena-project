@@ -11,6 +11,12 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     var available: Bool { Bundle.main.bundleIdentifier != nil && Bundle.main.bundleURL.pathExtension == "app" }
     var open: (() -> Void)?
 
+    /// Clicks are delivered only if the delegate is set at launch.
+    func activate(open: @escaping () -> Void) {
+        self.open = open
+        if available { UNUserNotificationCenter.current().delegate = self }
+    }
+
     func requestPermission() async -> Bool {
         guard available else { return false }
         let center = UNUserNotificationCenter.current()
@@ -20,9 +26,11 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     /// Generic text only: nothing sensitive reaches the lock screen.
     func attention(_ approvals: [ApprovalSummary], enabled: Bool, quiet: Bool) {
+        // Requests arriving in quiet hours stay unseen and are announced when the hours end.
+        if quiet { return }
         let fresh = approvals.filter { !seen.contains($0.id) }
         seen.formUnion(fresh.map(\.id))
-        guard available, enabled, !quiet else { return }
+        guard available, enabled else { return }
         for approval in fresh {
             let content = UNMutableNotificationContent()
             content.title = "Alena"

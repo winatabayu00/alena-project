@@ -426,7 +426,9 @@ async fn report(ctx: &mut Ctx<'_>, p: Value) -> Result<Value> {
         (ReportKind::Progress, _) if pending > 0 => ("blocked", None, None),
         (ReportKind::Progress, _) => (
             "running",
-            (waiting || task.s("status") == "todo").then_some(TaskEvent::RunStarted),
+            // The owner's pause outlasts whatever the agent says.
+            ((waiting && task.s("waiting_reason") != "paused") || task.s("status") == "todo")
+                .then_some(TaskEvent::RunStarted),
             None,
         ),
         (ReportKind::Block, _) => (

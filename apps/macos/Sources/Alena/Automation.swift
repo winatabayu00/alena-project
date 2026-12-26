@@ -23,6 +23,8 @@ struct AutomationSection: View {
                         Text(verbatim: rule.enabled != 0 ? L("On", "Aktif") : (rule.lastError ?? L("Off", "Mati"))).font(.caption)
                     }
                     Spacer()
+                    Toggle(L("On", "Aktif"), isOn: Binding(get: { rule.enabled != 0 }, set: { on in enable(rule, on) }))
+                        .toggleStyle(.switch).labelsHidden().accessibilityLabel(L("Rule enabled", "Aturan aktif"))
                     Button(L("Dry run", "Uji coba")) {
                         Task {
                             let result = await store.raw("automation.preview", ["id": rule.id])
@@ -58,6 +60,16 @@ struct AutomationSection: View {
         .task(id: store.revision) {
             if workspace.v.isEmpty { workspace.v = store.inbox?.id ?? "" }
             rules.v = await store.fetch(Page<AutomationRule>.self, "automation.list")?.items ?? []
+        }
+    }
+
+    private func enable(_ rule: AutomationRule, _ on: Bool) {
+        Task {
+            // Send the stored rule back unchanged apart from the switch.
+            guard let list = await store.raw("automation.list")?["items"] as? [[String: Any]],
+                  let stored = list.first(where: { $0["id"] as? String == rule.id }),
+                  let action = stored["action"] else { return }
+            await store.send("automation.save", ["id": rule.id, "name": rule.name, "workspace_id": rule.workspaceId, "trigger_event": rule.triggerEvent, "action": action, "enabled": on])
         }
     }
 
@@ -127,9 +139,18 @@ struct PortableSection: View {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "alena-backup.enc"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        // The daemon never overwrites; the save panel already confirmed replacing.
-        try? FileManager.default.removeItem(at: url)
-        pull("backup.export_encrypted", ["path": url.path])
+        // The daemon never overwrites, so write beside the old file and swap when complete.
+        let temporary = url.deletingLastPathComponent().appendingPathComponent(".alena-\(UUID().uuidString).tmp")
+        let secret = passphrase.v
+        Task {
+            guard await store.raw("backup.export_encrypted", ["path": temporary.path, "passphrase": secret]) != nil else { return }
+            do {
+                _ = try FileManager.default.replaceItemAt(url, withItemAt: temporary)
+                message.v = L("Done.", "Selesai.")
+            } catch {
+                store.errorMessage = error.localizedDescription
+            }
+        }
     }
 
     private func choose(directory: Bool) -> String? {

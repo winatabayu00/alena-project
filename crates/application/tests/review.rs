@@ -289,3 +289,58 @@ async fn repository_config_cannot_run_programs_through_git_status() {
         .await;
     assert!(!marker.exists(), "git ran a repository-configured program");
 }
+
+/// Minor: a report from the agent does not undo the owner's pause.
+#[tokio::test]
+async fn agent_progress_leaves_a_paused_task_paused() {
+    let h = Harness::new().await;
+    let w = h.workspace("P").await;
+    let (task, run, bridge) = h.dispatch(&w).await;
+    let version = h.get_task(&task).await["version"].clone();
+    h.ok(
+        "tasks.pause",
+        json!({ "task_id": task, "expected_version": version }),
+    )
+    .await;
+    h.ok_as(
+        &bridge,
+        "runs.report",
+        json!({ "run_id": run, "seq": 1, "kind": "progress", "summary": "still going" }),
+    )
+    .await;
+    assert_eq!(h.get_task(&task).await["status"], "waiting");
+}
+
+/// Minor: a second push keeps the copy it replaces.
+#[tokio::test]
+async fn sync_push_keeps_the_previous_copy() {
+    let h = Harness::new().await;
+    let folder = h.dir.path().join("sync");
+    std::fs::create_dir(&folder).unwrap();
+    let push = json!({ "folder": folder, "passphrase": "correct horse battery" });
+    h.ok("sync.push", push.clone()).await;
+    let first = std::fs::read(folder.join("alena-sync.enc")).unwrap();
+    h.ok("sync.push", push).await;
+    assert_eq!(
+        std::fs::read(folder.join("alena-sync.previous.enc")).unwrap(),
+        first
+    );
+}
+
+/// C1: erasing data must not let a new key be enrolled without the old one.
+#[tokio::test]
+async fn erasing_keeps_the_owner_key() {
+    let h = Harness::new().await;
+    h.owner_key().await;
+    h.ok("data.delete", json!({ "confirm": "DELETE" })).await;
+    let other = SigningKey::from_slice(&[9u8; 32]).unwrap();
+    assert_eq!(
+        h.err(
+            &h.ui,
+            "security.enroll_owner_key",
+            json!({ "public_key": public(&other) })
+        )
+        .await,
+        Code::Forbidden
+    );
+}
