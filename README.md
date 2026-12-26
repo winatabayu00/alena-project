@@ -68,3 +68,4 @@ Project belum ada di repository yang terverifikasi pada saat dokumen dibuat. Jan
 - [Adapter SDK](docs/adapter-sdk.md)
 - [Phase 7 scope](docs/14-phase7-spec.md)
 - [Implementation status](docs/IMPLEMENTATION_PLAN.md)
+- [UI design blueprint (normative for visuals)](docs/design/ui-blueprint/UI_DESIGN_SPEC.md)

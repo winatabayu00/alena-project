@@ -1,4 +1,6 @@
 # 08 — Native macOS application
+
+> Visual direction, layout and tokens: [design/ui-blueprint](design/ui-blueprint/UI_DESIGN_SPEC.md) (owner-selected, 26 Dec 2026). It supersedes any other visual description here; state, approval and service rules in this document and the AI governance docs still apply.
 ## 8.1 Framework responsibilities
 - SwiftUI: navigation, lists, forms, settings, widgets content, accessibility, text and state bindings.
 - AppKit: NSApplication lifecycle, NSWindow/NSPanel, hosting views, status item/menu, focus/activation, window level, collectionBehavior, monitor events, custom island.
