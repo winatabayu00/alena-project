@@ -10,10 +10,10 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     static let shared = Notifier()
     private var seen: Set<String> = []
     var available: Bool { Bundle.main.bundleIdentifier != nil && Bundle.main.bundleURL.pathExtension == "app" }
-    var open: (() -> Void)?
+    var open: ((Notice.Screen) -> Void)?
 
     /// Clicks are delivered only if the delegate is set at launch.
-    func activate(open: @escaping () -> Void) {
+    func activate(open: @escaping (Notice.Screen) -> Void) {
         self.open = open
         if available { UNUserNotificationCenter.current().delegate = self }
     }
@@ -25,24 +25,47 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         return (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
     }
 
-    /// Generic text only: nothing sensitive reaches the lock screen.
-    func attention(_ approvals: [ApprovalSummary], enabled: Bool, quiet: Bool) {
-        // Requests arriving in quiet hours stay unseen and are announced when the hours end.
+    /// Generic text only: nothing sensitive reaches the lock screen. A click opens a screen and decides nothing.
+    func attention(_ notices: [Notice], enabled: Bool, quiet: Bool) {
+        // What arrives in quiet hours stays unseen and is announced when the hours end.
         if quiet { return }
-        let fresh = approvals.filter { !seen.contains($0.id) }
-        seen.formUnion(fresh.map(\.id))
+        let fresh = notices.filter { !seen.contains($0.id) }
+        // Forget what is resolved, so an agent that gets blocked again is announced again.
+        seen = Set(notices.map(\.id))
         guard available, enabled else { return }
-        for approval in fresh {
+        for notice in fresh {
             let content = UNMutableNotificationContent()
             content.title = "Alena"
-            content.body = L("A decision is waiting for you.", "Ada keputusan yang menunggu Anda.")
-            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: approval.id, content: content, trigger: nil))
+            content.body = notice.body
+            content.userInfo = ["screen": notice.screen.rawValue]
+            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: notice.id, content: content, trigger: nil))
         }
     }
 
-    nonisolated func userNotificationCenter(_: UNUserNotificationCenter, didReceive _: UNNotificationResponse) async {
-        await MainActor.run { open?() }
+    nonisolated func userNotificationCenter(_: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        let screen = (response.notification.request.content.userInfo["screen"] as? String).flatMap(Notice.Screen.init)
+        await MainActor.run { open?(screen ?? .decisions) }
     }
+}
+
+/// Something that waits for the owner.
+/// shortcut: a click opens the screen that lists it, not the item's own sheet.
+struct Notice: Equatable {
+    enum Screen: String { case decisions, agents }
+    let id: String
+    let body: String
+    let screen: Screen
+}
+
+@MainActor
+func attentionNotices(approvals: [ApprovalSummary], runs: [Run], agents: [Agent]) -> [Notice] {
+    approvals.map { Notice(id: $0.id, body: L("A decision is waiting for you.", "Ada keputusan yang menunggu Anda."), screen: .decisions) }
+        + runs.filter { $0.taskStatus == "awaiting_review" }.compactMap { run in
+            run.latestReportId.map { Notice(id: "review-\($0)", body: L("Work is waiting for your review.", "Ada pekerjaan yang menunggu review Anda."), screen: .agents) }
+        }
+        + agents.filter { $0.observedState == "blocked" && $0.fresh }.map {
+            Notice(id: "blocked-\($0.targetFingerprint)", body: L("An agent is blocked and may need you.", "Ada agent yang terhambat dan mungkin membutuhkan Anda."), screen: .agents)
+        }
 }
 
 /// `{"start":"22:00","end":"07:00"}`, possibly spanning midnight.

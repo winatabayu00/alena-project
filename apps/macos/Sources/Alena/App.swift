@@ -47,7 +47,7 @@ struct MainView: View {
         .tint(accent)
         .preferredColorScheme(.dark)
         .onAppear { AppModel.shared.openMainWindow = { openWindow(id: "main") } }
-        .onReceive(NotificationCenter.default.publisher(for: .alenaShowDecisions)) { _ in selection.v = .decisions }
+        .onReceive(NotificationCenter.default.publisher(for: .alenaShowScreen)) { selection.v = $0.object as? SidebarItem }
     }
 
     @ViewBuilder private var detail: some View {
@@ -122,7 +122,7 @@ struct Onboarding: View {
 }
 
 extension Notification.Name {
-    static let alenaShowDecisions = Notification.Name("alena.decisions")
+    static let alenaShowScreen = Notification.Name("alena.screen")
 }
 
 struct MenuContent: View {
@@ -173,9 +173,9 @@ final class AppModel {
 
     func start() {
         observer = store.$revision.receive(on: RunLoop.main).sink { [weak self] _ in self?.apply() }
-        Notifier.shared.activate { [weak self] in
+        Notifier.shared.activate { [weak self] screen in
             self?.showMain()
-            NotificationCenter.default.post(name: .alenaShowDecisions, object: nil)
+            NotificationCenter.default.post(name: .alenaShowScreen, object: screen == .agents ? SidebarItem.agents : SidebarItem.decisions)
         }
         store.start()
     }
@@ -190,7 +190,7 @@ final class AppModel {
     private func apply() {
         widgets.sync()
         island.sync(store: store) { [weak self] in self?.showMain() }
-        Notifier.shared.attention(store.pendingApprovals, enabled: store.flag("notifications"), quiet: isQuiet(store.settings["quiet_hours"]))
+        Notifier.shared.attention(attentionNotices(approvals: store.pendingApprovals, runs: store.runs, agents: store.agents), enabled: store.flag("notifications"), quiet: isQuiet(store.settings["quiet_hours"]))
     }
 }
 

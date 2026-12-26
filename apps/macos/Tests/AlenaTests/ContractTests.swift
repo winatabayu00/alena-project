@@ -162,4 +162,16 @@ final class ContractTests: XCTestCase {
 private actor Order {
     var items: [String] = []
     func add(_ item: String) { items.append(item) }
+
+    @MainActor
+    func testNoticesNameWhatWaitsWithoutItsContent() throws {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let run = try decoder.decode(Run.self, from: Data(#"{"id":"r","task_id":"t","state":"reported","version":1,"task_title":"SECRET","task_status":"awaiting_review","latest_report_id":"p1"}"#.utf8))
+        let notices = attentionNotices(approvals: [], runs: [run], agents: [])
+        XCTAssertEqual(notices.map(\.id), ["review-p1"])
+        XCTAssertEqual(notices.first?.screen, .agents)
+        XCTAssertFalse(notices.first?.body.contains("SECRET") ?? true)
+    }
+
 }

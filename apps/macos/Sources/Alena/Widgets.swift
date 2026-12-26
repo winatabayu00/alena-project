@@ -93,7 +93,21 @@ struct WidgetHost: View {
     @ViewBuilder private var content: some View {
         VStack(spacing: 0) {
             NavigationBar().padding([.horizontal, .top], 12)
-            AssistantWidget()
+            GeometryReader { space in
+                let wide = space.size.width >= threeColumnWidth
+                // The centre keeps its place in the tree, so drafts survive resizing.
+                HStack(spacing: 0) {
+                    if wide {
+                        LeftColumn().frame(width: 290)
+                        Theme.separator.frame(width: 1)
+                    }
+                    AssistantWidget().frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if wide {
+                        Theme.separator.frame(width: 1)
+                        RightColumn().frame(width: 290)
+                    }
+                }
+            }
         }
     }
 }
