@@ -5,7 +5,6 @@ members = ["crates/*", "apps/daemon", "apps/cli"]
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-license = "UNLICENSED"
 
 [workspace.dependencies]
 alena-domain = { path = "crates/domain" }
@@ -13,3 +12,4 @@ alena-storage = { path = "crates/storage" }
 alena-application = { path = "crates/application" }
 alena-protocol = { path = "crates/protocol" }
 alena-ipc = { path = "crates/ipc" }
+alena-runtime-herdr = { path = "crates/runtime-herdr" }

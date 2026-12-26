@@ -374,7 +374,17 @@ pub async fn create(ctx: &mut Ctx<'_>, p: Value) -> Result<Value> {
         json!({}),
     )
     .await?;
-    Ok(ctx.ack(&id, 1))
+    result(ctx, &id, 1).await
+}
+
+/// Ack plus the fields every task tool is documented to return.
+async fn result(ctx: &mut Ctx<'_>, id: &str, version: i64) -> Result<Value> {
+    let t = find(ctx, id).await?;
+    let mut out = ctx.ack(id, version);
+    for k in ["workspace_id", "title", "status"] {
+        out[k] = t[k].clone();
+    }
+    Ok(out)
 }
 
 async fn update(ctx: &mut Ctx<'_>, p: Value) -> Result<Value> {
@@ -474,7 +484,7 @@ async fn act(ctx: &mut Ctx<'_>, method: &str, p: Value) -> Result<Value> {
         }
         "tasks.cancel" => {
             // Local queued work is dropped; external processes are never killed.
-            crate::runs_cancel_for_task(ctx, &p.task_id).await?;
+            crate::runs::cancel_for_task(ctx, &p.task_id).await?;
             TaskEvent::Cancel
         }
         "tasks.complete" => {

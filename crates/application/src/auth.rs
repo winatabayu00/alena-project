@@ -43,6 +43,24 @@ pub(crate) fn load_or_create_token(dir: &Path, name: &str) -> Result<String> {
     Ok(secret)
 }
 
+/// Private (0600) credential file under `grants/`, replacing any previous one.
+pub(crate) fn write_grant_file(dir: &Path, name: &str, secret: &str) -> Result<String> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let dir = dir.join("grants");
+    std::fs::create_dir_all(&dir).map_err(io_err)?;
+    let path = dir.join(name);
+    let _ = std::fs::remove_file(&path);
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)
+        .and_then(|mut f| f.write_all(secret.as_bytes()))
+        .map_err(io_err)?;
+    Ok(path.display().to_string())
+}
+
 fn denied() -> AppError {
     AppError::new(
         Code::AuthRequired,

@@ -182,7 +182,9 @@ pub fn transition(
     let manual = kind == TaskKind::Manual;
     let to = match (from, event) {
         (S::Todo, E::Start) if manual => (S::InProgress, None),
-        (S::Todo, E::Dispatch) if !manual => (S::Waiting, Some(WaitingReason::Dispatch)),
+        (S::Todo | S::Waiting, E::Dispatch) if !manual => {
+            (S::Waiting, Some(WaitingReason::Dispatch))
+        }
         (S::Waiting | S::InProgress, E::RunStarted) if !manual => (S::InProgress, None),
         (S::InProgress | S::Waiting, E::Block(r)) => (S::Waiting, Some(r)),
         (S::Waiting, E::Resume) => (S::InProgress, None),
@@ -272,4 +274,69 @@ pub fn day_bounds(day: NaiveDate, tz: Tz) -> (DateTime<Utc>, DateTime<Utc>) {
             .unwrap_or_else(|| d.and_hms_opt(0, 0, 0).unwrap_or_default().and_utc())
     };
     (start(day), start(day.succ_opt().unwrap_or(day)))
+}
+
+/// Mask credential-shaped strings before text leaves the machine or enters diagnostics.
+pub fn redact(text: &str) -> String {
+    const PREFIXES: &[&str] = &[
+        "sk-",
+        "ghp_",
+        "gho_",
+        "github_pat_",
+        "xoxb-",
+        "xoxp-",
+        "AKIA",
+        "AIza",
+        "eyJ",
+    ];
+    const ASSIGN: &[&str] = &[
+        "password",
+        "passwd",
+        "secret",
+        "token",
+        "api_key",
+        "apikey",
+        "authorization",
+    ];
+    let mut private_key = false;
+    text.split('\n')
+        .map(|line| {
+            if line.contains("-----BEGIN") && line.contains("PRIVATE KEY") {
+                private_key = true;
+            }
+            if private_key {
+                private_key = !(line.contains("-----END") && line.contains("PRIVATE KEY"));
+                return "[REDACTED]".to_string();
+            }
+            let mut hide_next = false;
+            line.split(' ')
+                .map(|word| {
+                    let lower = word.to_lowercase();
+                    let secret_shaped = PREFIXES
+                        .iter()
+                        .any(|p| word.find(p).is_some_and(|i| word.len() - i >= 16));
+                    let assignment = ASSIGN.iter().any(|k| {
+                        lower
+                            .split_once(['=', ':'])
+                            .is_some_and(|(l, r)| l.contains(k) && !r.is_empty())
+                    });
+                    let hide = secret_shaped || assignment || (hide_next && !word.is_empty());
+                    if !word.is_empty() {
+                        hide_next = lower == "bearer"
+                            || ASSIGN.iter().any(|k| {
+                                lower.ends_with(&format!("{k}:"))
+                                    || lower.ends_with(&format!("{k}="))
+                            });
+                    }
+                    if hide {
+                        "[REDACTED]".to_string()
+                    } else {
+                        word.to_string()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }

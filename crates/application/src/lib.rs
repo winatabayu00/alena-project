@@ -1,10 +1,16 @@
 //! Use cases. `App::execute` is the only write path for UI, CLI, MCP and assistant.
 
+mod approvals;
+mod assistant;
 pub mod auth;
 pub mod policy;
+mod reports;
+mod runs;
+pub mod runtime;
 pub mod sql;
 mod system;
 mod tasks;
+pub mod tools;
 mod workspaces;
 
 pub use policy::ActorKind;
@@ -52,6 +58,41 @@ pub struct App {
     epoch: RwLock<String>,
     pub(crate) owner_ui_hash: String,
     pub(crate) owner_cli_hash: String,
+    factory: std::sync::OnceLock<std::sync::Arc<dyn runtime::AdapterFactory>>,
+    pub(crate) adapters:
+        RwLock<std::collections::HashMap<String, std::sync::Arc<dyn runtime::RuntimeAdapter>>>,
+}
+
+/// A locked write transaction for daemon-initiated changes.
+pub(crate) struct Tx<'a> {
+    app: &'a App,
+    actor: &'a Actor,
+    tx: sqlx::Transaction<'static, sqlx::Sqlite>,
+    last_seq: i64,
+    _write: tokio::sync::MutexGuard<'a, ()>,
+}
+
+impl Tx<'_> {
+    pub(crate) fn ctx(&mut self) -> Ctx<'_> {
+        Ctx {
+            actor: self.actor,
+            now: Utc::now(),
+            tx: &mut self.tx,
+            correlation: new_id(),
+            last_seq: 0,
+        }
+    }
+    pub(crate) async fn commit(mut self) -> Result<()> {
+        self.last_seq = sql::count(
+            &mut self.tx,
+            "SELECT COALESCE(MAX(seq),0) FROM domain_events",
+            &[],
+        )
+        .await?;
+        self.tx.commit().await.map_err(db_err)?;
+        let _ = self.app.events.send(self.last_seq);
+        Ok(())
+    }
 }
 
 /// One command in one transaction.
@@ -134,7 +175,15 @@ fn is_mutation(method: &str) -> bool {
     let verb = method.rsplit('.').next().unwrap_or_default();
     !matches!(
         verb,
-        "list" | "get" | "daily" | "health" | "discover" | "preview" | "status" | "search"
+        "list"
+            | "links"
+            | "get"
+            | "daily"
+            | "health"
+            | "discover"
+            | "preview"
+            | "status"
+            | "search"
     )
 }
 
@@ -152,6 +201,8 @@ impl App {
         let app = App {
             owner_ui_hash,
             owner_cli_hash,
+            factory: Default::default(),
+            adapters: Default::default(),
             db: RwLock::new(db),
             data_dir,
             write: Mutex::new(()),
@@ -166,18 +217,66 @@ impl App {
         self.epoch.read().await.clone()
     }
 
+    pub fn set_factory(&self, f: std::sync::Arc<dyn runtime::AdapterFactory>) {
+        let _ = self.factory.set(f);
+    }
+
+    pub(crate) fn factory(&self) -> Option<std::sync::Arc<dyn runtime::AdapterFactory>> {
+        self.factory.get().cloned()
+    }
+
+    pub(crate) async fn begin<'a>(&'a self, actor: &'a Actor) -> Result<Tx<'a>> {
+        let write = self.write.lock().await;
+        let tx = self.db.read().await.pool.begin().await.map_err(db_err)?;
+        Ok(Tx {
+            app: self,
+            actor,
+            tx,
+            last_seq: 0,
+            _write: write,
+        })
+    }
+
+    /// Read-only query outside a command (daemon internals).
+    pub(crate) async fn query(&self, sql: &str, args: &[Value]) -> Result<Vec<Value>> {
+        let mut c = self.db.read().await.pool.acquire().await.map_err(db_err)?;
+        sql::all(&mut c, sql, args).await
+    }
+
+    pub(crate) async fn read_as(
+        &self,
+        actor: &Actor,
+        method: &str,
+        params: Value,
+    ) -> Result<Value> {
+        self.read(actor, method, params).await
+    }
+
     pub async fn execute(&self, actor: &Actor, method: &str, mut params: Value) -> Result<Value> {
+        if method == "tools.list" {
+            return Ok(json!({ "items": tools::list_for(actor) }));
+        }
+        if method == "tools.call" {
+            return self.call_tool(actor, params).await;
+        }
         policy::authorize(actor, method)?;
+        if !actor.kind.is_owner() && tools::by_method(method).is_some() {
+            tools::validate(method, &params)?;
+        }
         if method.starts_with("backup.") {
             if let Some(o) = params.as_object_mut() {
                 o.remove("idempotency_key");
             }
             return self.backup_method(actor, method, params).await;
         }
+        if method == "agents.open_origin" {
+            return self.open_origin(params).await;
+        }
         if method == "system.health" {
             return self.health(actor).await;
         }
-        if is_mutation(method) {
+        let shaped = !actor.kind.is_owner();
+        let out = if is_mutation(method) {
             let key = params
                 .as_object_mut()
                 .and_then(|o| o.remove("idempotency_key"))
@@ -187,7 +286,27 @@ impl App {
             self.mutate(actor, method, &key, params).await
         } else {
             self.read(actor, method, params).await
+        }?;
+        Ok(if shaped {
+            tools::shape(method, out)
+        } else {
+            out
+        })
+    }
+
+    /// Daemon heartbeat: expiry, connection supervision and queued sends.
+    pub async fn tick(self: &std::sync::Arc<Self>) -> Result<()> {
+        let actor = Actor::owner(ActorKind::OwnerUi);
+        let due = self
+            .query("SELECT COUNT(*) AS n FROM approval_requests WHERE status='pending' AND expires_at<=?", &[json!(fmt_instant(Utc::now()))])
+            .await?;
+        if due.first().is_some_and(|r| r.i("n") > 0) {
+            let mut tx = self.begin(&actor).await?;
+            approvals::expire(&mut tx.ctx()).await?;
+            tx.commit().await?;
         }
+        self.supervise_runtimes().await?;
+        self.run_jobs().await
     }
 
     async fn read(&self, actor: &Actor, method: &str, params: Value) -> Result<Value> {
@@ -267,7 +386,15 @@ impl App {
 
     async fn dispatch(&self, ctx: &mut Ctx<'_>, method: &str, p: Value) -> Result<Value> {
         match method.split('.').next().unwrap_or_default() {
+            "runtimes" | "agents" => runtime::handle(self, ctx, method, p).await,
+            "workspaces" if method.contains("runtime") || method == "workspaces.links" => {
+                runtime::handle(self, ctx, method, p).await
+            }
             "workspaces" => workspaces::handle(ctx, method, p).await,
+            "runs" | "reviews" => runs::handle(self, ctx, method, p).await,
+            "approvals" | "security" => approvals::handle(ctx, method, p).await,
+            "assistant" | "conversations" => assistant::handle(self, ctx, method, p).await,
+            "reports" => reports::handle(ctx, method, p).await,
             "tasks" | "subtasks" | "snapshot" | "events" => tasks::handle(ctx, method, p).await,
             "settings" | "widgets" => system::handle(ctx, method, p).await,
             "grants" => auth::handle(ctx, method, p).await,
@@ -306,11 +433,6 @@ impl App {
         .await?;
         Ok(())
     }
-}
-
-/// Filled in by the run slice (Phase 3).
-pub(crate) async fn runs_cancel_for_task(_ctx: &mut Ctx<'_>, _task_id: &str) -> Result<()> {
-    Ok(())
 }
 
 impl App {

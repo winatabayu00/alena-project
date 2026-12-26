@@ -80,7 +80,12 @@ fn list(v: &Value) -> Vec<&str> {
 }
 
 /// Reads an enrolled agent may make about its own run, beyond registry tools.
-const BRIDGE_EXTRA: &[&str] = &["system.health", "runs.get", "approvals.get"];
+const BRIDGE_EXTRA: &[&str] = &[
+    "system.health",
+    "runs.get",
+    "approvals.get",
+    "approvals.consume",
+];
 
 /// Owner CLI never gets owner-confirmation methods.
 const CLI_DENIED: &[&str] = &[
@@ -98,6 +103,10 @@ const CLI_DENIED: &[&str] = &[
     "automation.enable",
     "sync.configure",
     "secrets.set",
+    "workspaces.unlink_runtime",
+    "runs.enroll",
+    "runs.reconcile",
+    "grants.create",
 ];
 
 pub fn authorize(actor: &Actor, method: &str) -> Result<()> {
@@ -105,13 +114,13 @@ pub fn authorize(actor: &Actor, method: &str) -> Result<()> {
         // Bridge-only writes are never performed under an owner identity.
         ActorKind::OwnerUi => !matches!(
             method,
-            "runs.report" | "approvals.request" | "assistant.reply"
+            "runs.report" | "approvals.request" | "approvals.consume" | "assistant.reply"
         ),
         ActorKind::OwnerCli => {
             !CLI_DENIED.contains(&method)
                 && !matches!(
                     method,
-                    "runs.report" | "approvals.request" | "assistant.reply"
+                    "runs.report" | "approvals.request" | "approvals.consume" | "assistant.reply"
                 )
         }
         kind => {
