@@ -14,6 +14,7 @@ Choose starter widgets or **Try the demo**. The demo uses a separate data folder
 
 ## Daily use
 - **Today / Inbox / Workspaces**: add, check off and edit tasks. Agent "idle" or "done" never completes a task; you review the report.
+- **Write to an agent**: the bottom of the assistant widget. Run `herdr`, start `claude` inside it, press *Connect Herdr*, type and press *Send*. The text goes into that terminal; the reply appears in the widget when the agent runs the `pm reply` command it was given. Sending switches the assistant mode to *External PM*.
 - **Six menus** above the widgets: Plan, Delegate, Monitor, Approve, Review, Report. Each only changes what the assistant widget shows; nothing is sent or approved by opening one. Choose *Reset layout* if widgets saved earlier sit under the bar.
 - **Widgets**: turn on in Settings. Drag by the header. Lock or float each one.
 - **Agents**: connect a Herdr session, a file inbox or tmux, link it to a workspace, then dispatch with a confirmation.
