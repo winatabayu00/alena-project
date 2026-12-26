@@ -103,7 +103,15 @@ impl App {
         let plain = PathBuf::from(self.create_backup("sealing").await?);
         let bytes = std::fs::read(&plain).map_err(io_err);
         let _ = std::fs::remove_file(&plain);
-        seal(pass, &bytes?)
+        let bytes = bytes?;
+        // Never write a copy that could not be imported again.
+        if bytes.len() as u64 > MAX_ENCRYPTED - 1024 {
+            return Err(AppError::new(
+                Code::RequiresUserAction,
+                "Data and attachments exceed the 512 MiB limit for encrypted copies",
+            ));
+        }
+        seal(pass, &bytes)
     }
 
     /// Decrypt into the private backup folder; the normal restore flow takes it from there.

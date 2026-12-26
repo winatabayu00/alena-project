@@ -7,6 +7,7 @@ use alena_storage::{self as storage, db_err, io_err, Db};
 use chrono::{Duration, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use sqlx::Connection;
 use std::path::PathBuf;
 
 /// Preference keys the owner may change, each with its validator.
@@ -296,7 +297,8 @@ impl App {
                     )
                     .await?
                 };
-                let prepared = prepare_restore(&source, &candidate, &trust).await;
+                let files = self.data_dir.join("attachments");
+                let prepared = prepare_restore(&source, &candidate, &trust, &files).await;
                 if let Err(e) = prepared {
                     remove_database(&candidate);
                     return Err(e);
@@ -321,6 +323,10 @@ impl App {
         let path = dir.join(format!("alena-{label}-{stamp}.db"));
         let db = self.db.read().await;
         db.backup_to(&path).await?;
+        if let Err(e) = embed_attachments(&path, &self.data_dir.join("attachments")).await {
+            remove_database(&path);
+            return Err(e);
+        }
         Ok(path.display().to_string())
     }
 
@@ -438,6 +444,7 @@ async fn prepare_restore(
     source: &std::path::Path,
     candidate: &std::path::Path,
     trust: &[Value],
+    files: &std::path::Path,
 ) -> Result<()> {
     remove_database(candidate);
     std::fs::copy(source, candidate).map_err(io_err)?;
@@ -478,8 +485,100 @@ async fn prepare_restore(
         .await?;
     }
     exec(&mut c, "UPDATE approval_requests SET status='stale', closed_at=?, updated_at=? WHERE status='pending'", &[now.clone(), now]).await?;
+    extract_attachments(&mut c, files).await?;
     exec(&mut c, "PRAGMA wal_checkpoint(TRUNCATE)", &[]).await?;
     drop(c);
     db.close().await;
+    Ok(())
+}
+
+/// Attached files ride inside the backup database, so every copy (manual, daily, encrypted,
+/// synced) is one self-contained file.
+/// shortcut: each backup holds its own copy of every attachment; deduplicate if disk use matters.
+async fn embed_attachments(backup: &std::path::Path, files: &std::path::Path) -> Result<()> {
+    let options = sqlx::sqlite::SqliteConnectOptions::new().filename(backup);
+    let mut c = sqlx::SqliteConnection::connect_with(&options)
+        .await
+        .map_err(db_err)?;
+    let rows = all(&mut c, "SELECT managed_rel_path FROM attachments", &[]).await?;
+    if !rows.is_empty() {
+        exec(
+            &mut c,
+            "CREATE TABLE backup_files(rel_path TEXT PRIMARY KEY, bytes BLOB NOT NULL)",
+            &[],
+        )
+        .await?;
+        for row in &rows {
+            let name = row.s("managed_rel_path");
+            // A file already missing on disk cannot be saved; the rest still are.
+            let Ok(bytes) = std::fs::read(files.join(name)) else {
+                continue;
+            };
+            sqlx::query("INSERT OR IGNORE INTO backup_files VALUES(?,?)")
+                .bind(name)
+                .bind(bytes)
+                .execute(&mut c)
+                .await
+                .map_err(db_err)?;
+        }
+    }
+    c.close().await.map_err(db_err)
+}
+
+/// Only a bare file name may come out of a backup.
+fn plain_name(name: &str) -> bool {
+    std::path::Path::new(name)
+        .file_name()
+        .and_then(|n| n.to_str())
+        == Some(name)
+}
+
+async fn extract_attachments(
+    c: &mut sqlx::SqliteConnection,
+    files: &std::path::Path,
+) -> Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    // Attachment rows are later joined onto the folder to reveal or delete files.
+    for row in all(c, "SELECT id, managed_rel_path FROM attachments", &[]).await? {
+        if !plain_name(row.s("managed_rel_path")) {
+            exec(
+                c,
+                "DELETE FROM attachments WHERE id=?",
+                &[row["id"].clone()],
+            )
+            .await?;
+        }
+    }
+    let present = all(
+        c,
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='backup_files'",
+        &[],
+    )
+    .await?;
+    if present.is_empty() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(files).map_err(io_err)?;
+    for row in all(c, "SELECT rel_path FROM backup_files", &[]).await? {
+        let name = row.s("rel_path");
+        if !plain_name(name) || files.join(name).exists() {
+            continue;
+        }
+        let bytes: Vec<u8> = sqlx::query_scalar("SELECT bytes FROM backup_files WHERE rel_path=?")
+            .bind(name)
+            .fetch_one(&mut *c)
+            .await
+            .map_err(db_err)?;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(files.join(name))
+            .and_then(|mut f| f.write_all(&bytes))
+            .map_err(io_err)?;
+    }
+    exec(c, "DROP TABLE backup_files", &[]).await?;
+    exec(c, "VACUUM", &[]).await?;
     Ok(())
 }

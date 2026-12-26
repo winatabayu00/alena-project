@@ -310,7 +310,7 @@ impl App {
                 return self.portable(method, params).await
             }
             "update.check" => return self.check_update().await,
-            "data.export" => return self.export_data().await,
+            "data.export" => return self.export_data(&params).await,
             "data.delete" => return self.delete_data(actor, params).await,
             "system.diagnostics" => return self.diagnostics().await,
             _ => {}

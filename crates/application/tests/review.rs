@@ -344,3 +344,100 @@ async fn erasing_keeps_the_owner_key() {
         Code::Forbidden
     );
 }
+
+async fn attach(h: &Harness, content: &str) -> (String, std::path::PathBuf) {
+    let w = h.workspace("A").await;
+    let (_, run, bridge) = h.dispatch(&w).await;
+    h.ok_as(&bridge, "runs.report", json!({ "run_id": run, "seq": 1, "kind": "completion", "outcome": "success", "summary": "done" })).await;
+    let report = h.ok("runs.get", json!({ "run_id": run })).await["reports"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let source = h.dir.path().join("evidence.txt");
+    std::fs::write(&source, content).unwrap();
+    h.ok(
+        "attachments.add",
+        json!({ "report_id": report, "path": source }),
+    )
+    .await;
+    let stored = h
+        .ok("attachments.list", json!({ "report_id": report }))
+        .await["items"][0]["path"]
+        .as_str()
+        .unwrap()
+        .into();
+    (report, stored)
+}
+
+#[tokio::test]
+async fn attachments_travel_with_backups_and_encrypted_copies() {
+    let h = Harness::new().await;
+    let (report, stored) = attach(&h, "proof").await;
+    let backup = h.ok("backup.create", json!({})).await["path"].clone();
+    let sealed = h.dir.path().join("out.enc");
+    let pass = "correct horse battery";
+    h.ok(
+        "backup.export_encrypted",
+        json!({ "path": sealed, "passphrase": pass }),
+    )
+    .await;
+
+    std::fs::remove_file(&stored).unwrap();
+    restore(&h, &backup).await;
+    assert_eq!(std::fs::read_to_string(&stored).unwrap(), "proof");
+
+    // Another machine gets the file too.
+    let other = Harness::new().await;
+    let imported = other
+        .ok(
+            "backup.import_encrypted",
+            json!({ "path": sealed, "passphrase": pass }),
+        )
+        .await["path"]
+        .clone();
+    restore(&other, &imported).await;
+    let list = other
+        .ok("attachments.list", json!({ "report_id": report }))
+        .await;
+    assert_eq!(
+        std::fs::read_to_string(list["items"][0]["path"].as_str().unwrap()).unwrap(),
+        "proof"
+    );
+}
+
+/// A backup file is untrusted: its names must not reach outside the attachment folder.
+#[tokio::test]
+async fn a_backup_cannot_write_or_point_outside_the_attachment_folder() {
+    let h = Harness::new().await;
+    let (report, _) = attach(&h, "proof").await;
+    let backup = h.ok("backup.create", json!({})).await["path"].clone();
+    let sql = "UPDATE attachments SET managed_rel_path='../escaped'; UPDATE backup_files SET rel_path='../escaped'";
+    assert!(std::process::Command::new("sqlite3")
+        .args([backup.as_str().unwrap(), sql])
+        .status()
+        .unwrap()
+        .success());
+    restore(&h, &backup).await;
+    assert!(!h.dir.path().join("escaped").exists());
+    let list = h
+        .ok("attachments.list", json!({ "report_id": report }))
+        .await;
+    assert_eq!(list["items"], json!([]));
+}
+
+#[tokio::test]
+async fn export_to_a_file_has_no_response_size_limit() {
+    let h = Harness::new().await;
+    let w = h.workspace("Big").await;
+    h.task(&w, "one", "manual").await;
+    let target = h.dir.path().join("export.json");
+    let out = h.ok("data.export", json!({ "path": target })).await;
+    assert!(out.get("tables").is_none());
+    assert!(std::fs::read_to_string(&target)
+        .unwrap()
+        .contains("alena-export-1"));
+    // Never overwrites.
+    h.call(&h.ui, "data.export", json!({ "path": target }))
+        .await
+        .expect_err("exists");
+}

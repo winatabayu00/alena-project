@@ -7,6 +7,8 @@ use alena_domain::{fmt_instant, redact, AppError, Code, Result};
 use alena_storage::{self as storage, db_err, io_err, Db};
 use chrono::Utc;
 use serde_json::{json, Map, Value};
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
 
 /// Owner content only. Credentials, grant hashes and job payloads are never exported.
 const EXPORTED: &[&str] = &[
@@ -28,7 +30,8 @@ const EXPORTED: &[&str] = &[
 ];
 
 impl App {
-    pub(crate) async fn export_data(&self) -> Result<Value> {
+    /// With `path`, the export is written there and nothing large crosses the socket.
+    pub(crate) async fn export_data(&self, p: &Value) -> Result<Value> {
         let db = self.db.read().await;
         let mut tx = db.pool.begin().await.map_err(db_err)?;
         let mut tables = Map::new();
@@ -45,9 +48,24 @@ impl App {
         )
         .await?;
         tables.insert("settings".into(), json!(settings));
-        Ok(
-            json!({ "format": "alena-export-1", "exported_at": fmt_instant(Utc::now()), "tables": tables }),
-        )
+        let export = json!({ "format": "alena-export-1", "exported_at": fmt_instant(Utc::now()), "tables": tables });
+        let Some(path) = p["path"].as_str() else {
+            return Ok(export);
+        };
+        let path = std::path::Path::new(path);
+        if !path.is_absolute() {
+            return Err(AppError::bad("path must be absolute"));
+        }
+        let text =
+            serde_json::to_vec_pretty(&export).map_err(|_| AppError::bad("export failed"))?;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)
+            .and_then(|mut f| f.write_all(&text))
+            .map_err(io_err)?;
+        Ok(json!({ "path": path, "bytes": text.len() }))
     }
 
     /// Counts and states only, so it can be attached to a bug report.

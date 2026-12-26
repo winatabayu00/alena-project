@@ -297,13 +297,7 @@ struct SettingsScreen: View {
                     }
                 }
             }
-            Button(L("Export my data…", "Ekspor data saya…")) {
-                Task {
-                    if let all = await store.raw("data.export"), let text = try? JSONSerialization.data(withJSONObject: all, options: [.prettyPrinted, .sortedKeys]) {
-                        export(text, "alena-export.json")
-                    }
-                }
-            }
+            Button(L("Export my data…", "Ekspor data saya…")) { exportData() }
             Button(L("Delete all data…", "Hapus semua data…"), role: .destructive) { erasing.v = true }
                 .confirmationDialog(L("Delete every task, report and backup? This cannot be undone.", "Hapus semua tugas, laporan dan backup? Tidak bisa dibatalkan."), isPresented: $erasing.v) {
                     Button(L("Delete everything", "Hapus semuanya"), role: .destructive) { write("data.delete", ["confirm": "DELETE"]) }
@@ -315,6 +309,18 @@ struct SettingsScreen: View {
                     }
                 }
             }
+        }
+    }
+
+    private func exportData() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "alena-export.json"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        // Written beside the old file and swapped in, so a failure keeps the old one.
+        let temporary = url.deletingLastPathComponent().appendingPathComponent(".alena-\(UUID().uuidString).tmp")
+        Task {
+            guard await store.raw("data.export", ["path": temporary.path]) != nil else { return }
+            do { _ = try FileManager.default.replaceItemAt(url, withItemAt: temporary) } catch { store.errorMessage = error.localizedDescription }
         }
     }
 
