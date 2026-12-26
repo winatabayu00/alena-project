@@ -135,9 +135,9 @@ Docs belum merinci phase ini, jadi 7.0 menulis mini-spec dulu di `docs/14-phase7
 - [x] T.7 Acceptance QA01–QA40.
 - [x] T.8 Tambahan: QA41–QA45 (Review Focus), fuzz parser NDJSON, property test state machine, upgrade dari DB versi sebelumnya.
 - [x] T.9 Benchmark NFR `docs/11` §11.3.
-- [ ] T.10 Perbaiki semua temuan, jalankan ulang seluruh suite.
+- [x] T.10 Perbaiki semua temuan, jalankan ulang seluruh suite.
 - [x] T.11 `docs/test-results.md`: Pass/Fail/Blocked/N-A dengan bukti, OS, versi.
-- [ ] T.12 Review seluruh branch oleh reviewer terpisah, perbaiki temuan, push, laporan akhir.
+- [x] T.12 Review seluruh branch oleh reviewer terpisah, perbaiki temuan, push, laporan akhir.
 
 ## Review Focus (diuji sebagai QA41–QA45)
 1. Mac sleep melewati tengah malam atau timezone berubah: Today dan overdue dihitung ulang tanpa menggandakan atau menghilangkan task.
@@ -172,3 +172,5 @@ Lalu jalankan app dan CLI end-to-end: buat task, centang, restart daemon, cek te
 - [x] U.3 Komposisi default tiga kolom + reset layout; status pill.
 - [x] U.4 Main window dan menu bar memakai token yang sama.
 - [x] U.5 Screenshot dibandingkan dengan referensi; checklist visual dicatat di `docs/test-results.md`.
+
+Review akhir: temuan Critical/Important sudah diperbaiki; sisa yang ditunda ada di `docs/test-results.md` (Still open).
