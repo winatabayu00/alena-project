@@ -26,8 +26,9 @@ struct AgentChat: View {
                             .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
                     }
                     .defaultScrollAnchor(.bottom)
-                    .frame(height: 180).padding(8)
+                    .frame(height: 160).padding(8)
                     .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
+                    .help(L("Read only. Answer prompts in the terminal.", "Hanya dibaca. Jawab prompt di terminal."))
                     .accessibilityLabel(L("Screen of \(agent.displayName)", "Layar \(agent.displayName)"))
                 }
                 if let last = messages.v.last {
@@ -39,8 +40,8 @@ struct AgentChat: View {
                     .buttonStyle(.plain)
                 }
                 if agent.observedState == "blocked" {
-                    Button(L("The agent is waiting for you: open terminal", "Agent menunggu Anda: buka terminal")) {
-                        Task { await store.send("agents.open_origin", ["target_session_id": agent.id]) }
+                    Button(L("Answer it in the terminal: open", "Jawab di terminal: buka")) {
+                        Task { await store.openTerminal(agent.id) }
                     }
                 }
                 HStack {

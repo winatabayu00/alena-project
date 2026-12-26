@@ -114,6 +114,7 @@ public struct Agent: Decodable, Identifiable, Hashable, Sendable {
 
 public struct Runtime: Decodable, Identifiable, Sendable {
     public let id: String
+    public let kind: String
     public let name: String
     public let status: String
     public let protocolVersion: String?

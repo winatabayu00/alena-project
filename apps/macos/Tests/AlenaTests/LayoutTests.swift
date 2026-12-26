@@ -1,25 +1,36 @@
 import XCTest
 
 @testable import Alena
+@testable import AlenaKit
 
-/// Blueprint 1.1: the six-menu bar and the status pill keep their room above the widgets.
+/// One widget: on screen, below the status pill, wide enough for the six menus.
 final class LayoutTests: XCTestCase {
-    func testTheNavigationBarSitsAboveEveryWidget() {
-        // Wide, narrow (two rows of menus) and short screens.
-        for area in [NSRect(x: 0, y: 0, width: 1440, height: 875), NSRect(x: 0, y: 0, width: 800, height: 900), NSRect(x: -1280, y: 30, width: 1280, height: 690)] {
-            let bar = navigationFrame(in: area)
-            XCTAssertTrue(area.contains(bar), "\(bar) in \(area)")
+    func testTheWidgetFitsTheScreen() {
+        for area in [NSRect(x: 0, y: 0, width: 1440, height: 875), NSRect(x: -1280, y: 30, width: 1280, height: 690)] {
             for pill in [true, false] {
-                for (kind, frame) in defaultLayout(in: area, pill: pill) {
-                    XCTAssertLessThanOrEqual(frame.maxY, bar.minY - (pill ? 44 : 0), "\(kind) stays below the bar (pill \(pill)) in \(area)")
-                    XCTAssertGreaterThanOrEqual(frame.minY, area.minY, "\(kind) stays on screen in \(area)")
-                }
+                let frame = defaultFrame(in: area, pill: pill)
+                XCTAssertTrue(area.contains(frame), "\(frame) in \(area)")
+                XCTAssertLessThanOrEqual(frame.maxY, area.maxY - (pill ? 48 : 0))
+                XCTAssertGreaterThanOrEqual(frame.width, WidgetKind.assistant.minSize.width)
+                XCTAssertGreaterThanOrEqual(frame.height, WidgetKind.assistant.minSize.height)
             }
         }
     }
+}
 
-    func testNarrowScreensWrapTheMenusOntoTwoRows() {
-        XCTAssertEqual(navigationFrame(in: NSRect(x: 0, y: 0, width: 1440, height: 875)).height, 72)
-        XCTAssertEqual(navigationFrame(in: NSRect(x: 0, y: 0, width: 800, height: 900)).height, 156)
+final class TerminalTests: XCTestCase {
+    func testTheAttachScriptNamesTheSessionAndRefusesShellText() {
+        XCTAssertEqual(herdrAttachScript(session: "default"), "#!/bin/zsh -l\nexec herdr\n")
+        XCTAssertEqual(herdrAttachScript(session: "alena-smoke"), "#!/bin/zsh -l\nexec herdr --session alena-smoke\n")
+        XCTAssertNil(herdrAttachScript(session: "x; rm -rf ~"))
+        XCTAssertNil(herdrAttachScript(session: ""))
+    }
+}
+
+final class InstanceTests: XCTestCase {
+    func testOnlyOneAppPerDataFolder() {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        XCTAssertTrue(DaemonControl.claimInstance(in: folder))
+        XCTAssertFalse(DaemonControl.claimInstance(in: folder))
     }
 }

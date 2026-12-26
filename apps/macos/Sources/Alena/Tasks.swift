@@ -20,6 +20,9 @@ struct TaskRow: View {
             } label: {
                 Image(systemName: task.isDone ? "checkmark.square.fill" : task.isManual ? "square" : "person.crop.square")
                     .foregroundStyle(task.isDone ? accent : .secondary)
+                    .font(.title3)
+                    // A 12-point glyph is too small to hit.
+                    .frame(width: 24, height: 24).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(busy.v || !store.writable || task.status == "cancelled")

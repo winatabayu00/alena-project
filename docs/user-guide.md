@@ -15,7 +15,9 @@ Choose starter widgets or **Try the demo**. The demo uses a separate data folder
 ## Daily use
 - **Today / Inbox / Workspaces**: add, check off and edit tasks. Agent "idle" or "done" never completes a task; you review the report.
 - **Write to an agent**: the bottom of the assistant widget. Run `herdr`, start `claude` inside it, press *Connect Herdr*, type and press *Send*. The text goes into that terminal; the widget shows the agent's recent screen, refreshed every two seconds and never stored. Permission prompts are answered in the terminal. Sending switches the assistant mode to *External PM*.
-- **Six menus** above the widgets: Plan, Delegate, Monitor, Approve, Review, Report. Each only changes what the assistant widget shows; nothing is sent or approved by opening one. Choose *Reset layout* if widgets saved earlier sit under the bar.
+- **One widget**: the six menus, the current view and the message box are in a single translucent window.
+- **Switch project**: the *To* picker under the message box lists every live agent by its project folder. To add a project, open a new Herdr workspace in that folder and start `claude` there. Only one Alena app runs per data folder.
+- **Six menus** at the top of the widget: Plan, Delegate, Monitor, Approve, Review, Report. Each only changes the view below; nothing is sent or approved by opening one.
 - **Widgets**: turn on in Settings. Drag by the header. Lock or float each one.
 - **Agents**: connect a Herdr session, a file inbox or tmux, link it to a workspace, then dispatch with a confirmation.
 - **Decisions**: agent requests appear here. Approving needs Touch ID or your password and must be enabled in Settings. Otherwise answer in the agent's own terminal.

@@ -15,7 +15,7 @@ enum Theme {
     static let statusPill = hex(0x071215), track = hex(0x314D53)
 
     static let widgetRadius: CGFloat = 20, insetRadius: CGFloat = 14, buttonRadius: CGFloat = 11
-    static let gap: CGFloat = 20, outerMargin: CGFloat = 24, sideWidth: CGFloat = 300, assistantWidth: CGFloat = 450
+    static let gap: CGFloat = 20, outerMargin: CGFloat = 24
     static let backdrop = LinearGradient(colors: [backgroundStart, backgroundMiddle, backgroundEnd], startPoint: .topLeading, endPoint: .bottomTrailing)
 }
 

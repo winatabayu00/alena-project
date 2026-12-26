@@ -666,10 +666,15 @@ impl App {
                 &[json!(id), json!(name), json!(a.pane_id), json!(key), json!(generation)],
             )
             .await?;
-            let display = a
-                .name
-                .clone()
-                .unwrap_or_else(|| format!("{} {}", a.agent, a.pane_id));
+            let folder = a
+                .cwd
+                .as_deref()
+                .and_then(|c| std::path::Path::new(c).file_name())
+                .map(|f| f.to_string_lossy().into_owned());
+            let display = a.name.clone().unwrap_or_else(|| match &folder {
+                Some(folder) => format!("{} · {folder} ({})", a.agent, a.pane_id),
+                None => format!("{} {}", a.agent, a.pane_id),
+            });
             let meta = json!({ "external_workspace_id": a.external_workspace_id, "cwd": a.cwd, "session_ref": session_ref })
                 .to_string();
             let session = match prior {

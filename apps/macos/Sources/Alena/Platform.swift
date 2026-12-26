@@ -1,3 +1,4 @@
+import AppKit
 import AlenaKit
 import EventKit
 import ServiceManagement
@@ -85,6 +86,33 @@ enum CalendarBridge {
             return nil
         } catch {
             return error.localizedDescription
+        }
+    }
+}
+
+/// A script that attaches a terminal to a Herdr session; nil for a name a shell could misread.
+func herdrAttachScript(session: String) -> String? {
+    guard session.range(of: "^[A-Za-z0-9._-]+$", options: .regularExpression) != nil else { return nil }
+    return "#!/bin/zsh -l\nexec herdr\(session == "default" ? "" : " --session \(session)")\n"
+}
+
+extension AppStore {
+    /// Focus the agent's pane, then bring up a terminal that shows it.
+    @MainActor
+    func openTerminal(_ agentId: String) async {
+        guard await send("agents.open_origin", ["target_session_id": agentId]),
+            let name = agents.first(where: { $0.id == agentId })?.connectionName,
+            await fetch(Page<Runtime>.self, "runtimes.list")?.items.first(where: { $0.name == name })?.kind == "herdr",
+            let script = herdrAttachScript(session: name)
+        else { return }
+        // shortcut: opens a new window even if one is already attached; Herdr has no "who is attached" query we use.
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("alena-attach-\(name).command")
+        do {
+            try script.write(to: file, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+            NSWorkspace.shared.open(file)
+        } catch {
+            NSLog("Alena could not open a terminal: \(error.localizedDescription)")
         }
     }
 }
