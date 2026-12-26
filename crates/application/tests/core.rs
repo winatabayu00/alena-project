@@ -17,21 +17,41 @@ async fn qa01_03_manual_checklist_survives_restart_and_reopen() {
     let w = h.workspace("Personal").await;
     let id = h.task(&w, "Review notes", "manual").await;
     let v = h.get_task(&id).await["version"].clone();
-    h.ok("tasks.complete", json!({ "task_id": id, "expected_version": v })).await;
+    h.ok(
+        "tasks.complete",
+        json!({ "task_id": id, "expected_version": v }),
+    )
+    .await;
     drop(h.app);
 
     let app = open(h.dir.path(), &h.runtime, &h.model).await;
-    let t = app.execute(&h.ui, "tasks.get", json!({ "task_id": id })).await.unwrap();
+    let t = app
+        .execute(&h.ui, "tasks.get", json!({ "task_id": id }))
+        .await
+        .unwrap();
     assert_eq!(t["status"], "completed");
     let reopened = app
-        .execute(&h.ui, "tasks.reopen", json!({ "task_id": id, "expected_version": t["version"], "idempotency_key": key() }))
+        .execute(
+            &h.ui,
+            "tasks.reopen",
+            json!({ "task_id": id, "expected_version": t["version"], "idempotency_key": key() }),
+        )
         .await
         .unwrap();
     assert!(reopened["event_seq"].as_i64().unwrap() > 0);
-    let t = app.execute(&h.ui, "tasks.get", json!({ "task_id": id })).await.unwrap();
+    let t = app
+        .execute(&h.ui, "tasks.get", json!({ "task_id": id }))
+        .await
+        .unwrap();
     assert_eq!(t["status"], "todo");
-    let events = app.execute(&h.ui, "events.list", json!({ "after_seq": 0 })).await.unwrap();
-    let mine = items(&events).iter().filter(|e| e["entity_id"] == json!(id)).count();
+    let events = app
+        .execute(&h.ui, "events.list", json!({ "after_seq": 0 }))
+        .await
+        .unwrap();
+    let mine = items(&events)
+        .iter()
+        .filter(|e| e["entity_id"] == json!(id))
+        .count();
     assert_eq!(mine, 3, "created, completed, reopened are all kept");
 }
 
@@ -41,8 +61,18 @@ async fn qa07_stale_version_is_rejected() {
     let w = h.workspace("Race").await;
     let id = h.task(&w, "One", "manual").await;
     let v = h.get_task(&id).await["version"].clone();
-    h.ok("tasks.update", json!({ "task_id": id, "expected_version": v, "patch": { "title": "Two" } })).await;
-    let stale = h.err(&h.cli, "tasks.update", json!({ "task_id": id, "expected_version": v, "patch": { "title": "Three" } })).await;
+    h.ok(
+        "tasks.update",
+        json!({ "task_id": id, "expected_version": v, "patch": { "title": "Two" } }),
+    )
+    .await;
+    let stale = h
+        .err(
+            &h.cli,
+            "tasks.update",
+            json!({ "task_id": id, "expected_version": v, "patch": { "title": "Three" } }),
+        )
+        .await;
     assert_eq!(stale, Code::VersionConflict);
     assert_eq!(h.get_task(&id).await["title"], "Two");
 }
@@ -55,11 +85,25 @@ async fn qa08_idempotency_replays_and_conflicts() {
     let a = h.ok("tasks.create", params.clone()).await;
     let b = h.ok("tasks.create", params).await;
     assert_eq!(a, b);
-    let other = json!({ "workspace_id": w, "title": "Different", "idempotency_key": "same-key-0001" });
-    assert_eq!(h.err(&h.ui, "tasks.create", other).await, Code::IdempotencyConflict);
-    assert_eq!(items(&h.ok("tasks.list", json!({ "workspace_id": w })).await).len(), 1);
+    let other =
+        json!({ "workspace_id": w, "title": "Different", "idempotency_key": "same-key-0001" });
+    assert_eq!(
+        h.err(&h.ui, "tasks.create", other).await,
+        Code::IdempotencyConflict
+    );
+    assert_eq!(
+        items(&h.ok("tasks.list", json!({ "workspace_id": w })).await).len(),
+        1
+    );
     // A mutation without a key is refused outright.
-    let bare = h.app.execute(&h.ui, "tasks.create", json!({ "workspace_id": w, "title": "x" })).await;
+    let bare = h
+        .app
+        .execute(
+            &h.ui,
+            "tasks.create",
+            json!({ "workspace_id": w, "title": "x" }),
+        )
+        .await;
     assert_eq!(bare.unwrap_err().code, Code::BadInput);
 }
 
@@ -67,12 +111,23 @@ async fn qa08_idempotency_replays_and_conflicts() {
 async fn qa44_titles_are_literal_and_bounded() {
     let h = Harness::new().await;
     let w = h.workspace("Titles").await;
-    for title in ["🚀 rilis", "$(rm -rf /) `id` ; true", "**bold** [link](http://x)", &"é".repeat(200)] {
+    for title in [
+        "🚀 rilis",
+        "$(rm -rf /) `id` ; true",
+        "**bold** [link](http://x)",
+        &"é".repeat(200),
+    ] {
         let id = h.task(&w, title, "manual").await;
         assert_eq!(h.get_task(&id).await["title"], title);
     }
     for bad in ["", "   ", &"é".repeat(201)] {
-        let code = h.err(&h.ui, "tasks.create", json!({ "workspace_id": w, "title": bad })).await;
+        let code = h
+            .err(
+                &h.ui,
+                "tasks.create",
+                json!({ "workspace_id": w, "title": bad }),
+            )
+            .await;
         assert_eq!(code, Code::BadInput, "{bad:?}");
     }
     let unknown = json!({ "workspace_id": w, "title": "x", "owner": "root" });
@@ -85,22 +140,42 @@ async fn qa29_41_report_uses_the_local_day_across_midnight() {
     let w = h.workspace("Dates").await;
     let id = h.task(&w, "Late", "manual").await;
     let v = h.get_task(&id).await["version"].clone();
-    h.ok("tasks.complete", json!({ "task_id": id, "expected_version": v })).await;
+    h.ok(
+        "tasks.complete",
+        json!({ "task_id": id, "expected_version": v }),
+    )
+    .await;
     let now = chrono::Utc::now();
     // The same instant falls on different dates 26 hours apart.
     let mut counted = 0;
     for tz in ["Pacific/Kiritimati", "Etc/GMT+12"] {
         let zone: chrono_tz::Tz = tz.parse().unwrap();
         let date = now.with_timezone(&zone).format("%Y-%m-%d").to_string();
-        let report = h.ok("reports.daily", json!({ "local_date": date, "timezone": tz, "workspace_id": w })).await;
+        let report = h
+            .ok(
+                "reports.daily",
+                json!({ "local_date": date, "timezone": tz, "workspace_id": w }),
+            )
+            .await;
         if report.to_string().contains("Late") {
             counted += 1;
         }
     }
     assert_eq!(counted, 2);
-    let other_day = h.ok("reports.daily", json!({ "local_date": "2001-01-01", "timezone": "Asia/Jakarta" })).await;
+    let other_day = h
+        .ok(
+            "reports.daily",
+            json!({ "local_date": "2001-01-01", "timezone": "Asia/Jakarta" }),
+        )
+        .await;
     assert!(!other_day.to_string().contains("Late"));
-    let bad = h.err(&h.ui, "reports.daily", json!({ "local_date": "2026-13-40", "timezone": "Asia/Jakarta" })).await;
+    let bad = h
+        .err(
+            &h.ui,
+            "reports.daily",
+            json!({ "local_date": "2026-13-40", "timezone": "Asia/Jakarta" }),
+        )
+        .await;
     assert_eq!(bad, Code::BadInput);
 }
 
@@ -130,13 +205,33 @@ async fn qa30_backup_restore_brings_back_the_old_state() {
     let backup = h.ok("backup.create", json!({})).await;
     let path = backup["path"].as_str().unwrap().to_string();
     h.task(&w, "After", "manual").await;
-    let preview = h.ok("backup.restore_preview", json!({ "path": path })).await;
+    let preview = h
+        .ok("backup.restore_preview", json!({ "path": path }))
+        .await;
     assert!(preview.is_object());
-    let unconfirmed = h.err(&h.ui, "backup.restore_confirm", json!({ "path": path, "confirm": false })).await;
+    let unconfirmed = h
+        .err(
+            &h.ui,
+            "backup.restore_confirm",
+            json!({ "path": path, "confirm": false }),
+        )
+        .await;
     assert_eq!(unconfirmed, Code::RequiresUserAction);
-    assert_eq!(h.err(&h.cli, "backup.restore_confirm", json!({ "path": path, "confirm": true })).await, Code::Forbidden);
+    assert_eq!(
+        h.err(
+            &h.cli,
+            "backup.restore_confirm",
+            json!({ "path": path, "confirm": true })
+        )
+        .await,
+        Code::Forbidden
+    );
     let epoch = h.app.epoch().await;
-    h.ok("backup.restore_confirm", json!({ "path": path, "confirm": true })).await;
+    h.ok(
+        "backup.restore_confirm",
+        json!({ "path": path, "confirm": true }),
+    )
+    .await;
     let list = h.ok("tasks.list", json!({ "workspace_id": w })).await;
     assert_eq!(items(&list).len(), 1);
     assert_ne!(epoch, h.app.epoch().await, "clients must resync");
@@ -149,9 +244,18 @@ async fn qa31_damaged_backup_changes_nothing() {
     h.task(&w, "Keep", "manual").await;
     let junk = h.dir.path().join("junk.db");
     std::fs::write(&junk, b"not a database").unwrap();
-    let out = h.call(&h.ui, "backup.restore_confirm", json!({ "path": junk, "confirm": true })).await;
+    let out = h
+        .call(
+            &h.ui,
+            "backup.restore_confirm",
+            json!({ "path": junk, "confirm": true }),
+        )
+        .await;
     assert!(out.is_err());
-    assert_eq!(items(&h.ok("tasks.list", json!({ "workspace_id": w })).await).len(), 1);
+    assert_eq!(
+        items(&h.ok("tasks.list", json!({ "workspace_id": w })).await).len(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -160,8 +264,16 @@ async fn erase_needs_the_word_and_removes_everything() {
     let w = h.workspace("Erase").await;
     h.task(&w, "Gone", "manual").await;
     h.ok("backup.create", json!({})).await;
-    assert_eq!(h.err(&h.ui, "data.delete", json!({ "confirm": "yes" })).await, Code::RequiresUserAction);
-    assert_eq!(h.err(&h.cli, "data.delete", json!({ "confirm": "DELETE" })).await, Code::Forbidden);
+    assert_eq!(
+        h.err(&h.ui, "data.delete", json!({ "confirm": "yes" }))
+            .await,
+        Code::RequiresUserAction
+    );
+    assert_eq!(
+        h.err(&h.cli, "data.delete", json!({ "confirm": "DELETE" }))
+            .await,
+        Code::Forbidden
+    );
     h.ok("data.delete", json!({ "confirm": "DELETE" })).await;
     let workspaces = h.ok("workspaces.list", json!({})).await;
     assert_eq!(items(&workspaces).len(), 1, "only a fresh Inbox");
@@ -175,21 +287,65 @@ async fn encrypted_backup_needs_the_passphrase_and_detects_tampering() {
     h.task(&w, "SECRET-TITLE", "manual").await;
     let path = h.dir.path().join("sealed.enc");
     let pass = "correct horse battery";
-    assert_eq!(h.err(&h.ui, "backup.export_encrypted", json!({ "path": path, "passphrase": "short" })).await, Code::BadInput);
-    h.ok("backup.export_encrypted", json!({ "path": path, "passphrase": pass })).await;
+    assert_eq!(
+        h.err(
+            &h.ui,
+            "backup.export_encrypted",
+            json!({ "path": path, "passphrase": "short" })
+        )
+        .await,
+        Code::BadInput
+    );
+    h.ok(
+        "backup.export_encrypted",
+        json!({ "path": path, "passphrase": pass }),
+    )
+    .await;
     let bytes = std::fs::read(&path).unwrap();
     assert!(!bytes.windows(12).any(|w| w == b"SECRET-TITLE"));
-    assert!(h.call(&h.ui, "backup.export_encrypted", json!({ "path": path, "passphrase": pass })).await.is_err(), "never overwrites");
+    assert!(
+        h.call(
+            &h.ui,
+            "backup.export_encrypted",
+            json!({ "path": path, "passphrase": pass })
+        )
+        .await
+        .is_err(),
+        "never overwrites"
+    );
     let wrong = json!({ "path": path, "passphrase": "wrong horse battery" });
-    assert_eq!(h.err(&h.ui, "backup.import_encrypted", wrong).await, Code::BadInput);
+    assert_eq!(
+        h.err(&h.ui, "backup.import_encrypted", wrong).await,
+        Code::BadInput
+    );
     let mut tampered = bytes.clone();
     *tampered.last_mut().unwrap() ^= 1;
     let bad = h.dir.path().join("bad.enc");
     std::fs::write(&bad, tampered).unwrap();
-    assert_eq!(h.err(&h.ui, "backup.import_encrypted", json!({ "path": bad, "passphrase": pass })).await, Code::BadInput);
-    let imported = h.ok("backup.import_encrypted", json!({ "path": path, "passphrase": pass })).await;
-    h.ok("backup.restore_confirm", json!({ "path": imported["path"], "confirm": true })).await;
-    assert_eq!(items(&h.ok("tasks.list", json!({ "workspace_id": w })).await).len(), 1);
+    assert_eq!(
+        h.err(
+            &h.ui,
+            "backup.import_encrypted",
+            json!({ "path": bad, "passphrase": pass })
+        )
+        .await,
+        Code::BadInput
+    );
+    let imported = h
+        .ok(
+            "backup.import_encrypted",
+            json!({ "path": path, "passphrase": pass }),
+        )
+        .await;
+    h.ok(
+        "backup.restore_confirm",
+        json!({ "path": imported["path"], "confirm": true }),
+    )
+    .await;
+    assert_eq!(
+        items(&h.ok("tasks.list", json!({ "workspace_id": w })).await).len(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -198,11 +354,23 @@ async fn folder_sync_offers_a_candidate_without_replacing_data() {
     let folder = tempfile::tempdir().unwrap();
     let pass = "correct horse battery";
     let w = h.workspace("Sync").await;
-    h.ok("sync.push", json!({ "folder": folder.path(), "passphrase": pass })).await;
+    h.ok(
+        "sync.push",
+        json!({ "folder": folder.path(), "passphrase": pass }),
+    )
+    .await;
     h.task(&w, "Local only", "manual").await;
-    let pulled = h.ok("sync.pull", json!({ "folder": folder.path(), "passphrase": pass })).await;
+    let pulled = h
+        .ok(
+            "sync.pull",
+            json!({ "folder": folder.path(), "passphrase": pass }),
+        )
+        .await;
     assert_eq!(pulled["requires"], "backup.restore_confirm");
-    assert_eq!(items(&h.ok("tasks.list", json!({ "workspace_id": w })).await).len(), 1);
+    assert_eq!(
+        items(&h.ok("tasks.list", json!({ "workspace_id": w })).await).len(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -211,7 +379,11 @@ async fn attachments_are_copied_and_links_are_not_followed() {
     let w = h.workspace("Files").await;
     let (_, run, bridge) = h.dispatch(&w).await;
     let report = h
-        .call(&bridge, "runs.report", json!({ "run_id": run, "seq": 1, "kind": "progress", "summary": "s" }))
+        .call(
+            &bridge,
+            "runs.report",
+            json!({ "run_id": run, "seq": 1, "kind": "progress", "summary": "s" }),
+        )
         .await
         .unwrap();
     let id = report["report_id"].clone();
@@ -219,20 +391,41 @@ async fn attachments_are_copied_and_links_are_not_followed() {
     std::fs::write(&source, "evidence").unwrap();
     let link = h.dir.path().join("link.txt");
     std::os::unix::fs::symlink(&source, &link).unwrap();
-    for bad in [link.to_str().unwrap(), "relative.txt", h.dir.path().to_str().unwrap()] {
-        let code = h.err(&h.ui, "attachments.add", json!({ "report_id": id, "path": bad })).await;
+    for bad in [
+        link.to_str().unwrap(),
+        "relative.txt",
+        h.dir.path().to_str().unwrap(),
+    ] {
+        let code = h
+            .err(
+                &h.ui,
+                "attachments.add",
+                json!({ "report_id": id, "path": bad }),
+            )
+            .await;
         assert_eq!(code, Code::BadInput, "{bad}");
     }
     for actor in [&h.cli, &bridge] {
-        let code = h.err(actor, "attachments.add", json!({ "report_id": id, "path": source })).await;
+        let code = h
+            .err(
+                actor,
+                "attachments.add",
+                json!({ "report_id": id, "path": source }),
+            )
+            .await;
         assert_eq!(code, Code::Forbidden);
     }
-    h.ok("attachments.add", json!({ "report_id": id, "path": source })).await;
+    h.ok(
+        "attachments.add",
+        json!({ "report_id": id, "path": source }),
+    )
+    .await;
     let list = h.ok("attachments.list", json!({ "report_id": id })).await;
     let stored = std::path::PathBuf::from(items(&list)[0]["path"].as_str().unwrap());
     assert!(stored.starts_with(h.dir.path().join("attachments")));
     assert_eq!(std::fs::read_to_string(&stored).unwrap(), "evidence");
-    h.ok("attachments.delete", json!({ "id": items(&list)[0]["id"] })).await;
+    h.ok("attachments.delete", json!({ "id": items(&list)[0]["id"] }))
+        .await;
     assert!(!stored.exists());
 }
 
@@ -242,15 +435,24 @@ async fn automation_dry_runs_fires_once_and_cannot_loop() {
     let w = h.workspace("Rules").await;
     let rule = json!({ "name": "note", "workspace_id": w, "trigger_event": "task.created",
         "action": { "type": "create_task", "title": "Follow up" }, "enabled": false });
-    assert_eq!(h.err(&h.cli, "automation.save", rule.clone()).await, Code::Forbidden);
+    assert_eq!(
+        h.err(&h.cli, "automation.save", rule.clone()).await,
+        Code::Forbidden
+    );
     let shell = json!({ "name": "x", "workspace_id": w, "trigger_event": "task.created", "action": { "type": "shell", "command": "id" } });
     assert_eq!(h.err(&h.ui, "automation.save", shell).await, Code::BadInput);
     let saved = h.ok("automation.save", rule.clone()).await;
     h.task(&w, "Trigger", "manual").await;
-    let preview = h.ok("automation.preview", json!({ "id": saved["id"] })).await;
+    let preview = h
+        .ok("automation.preview", json!({ "id": saved["id"] }))
+        .await;
     assert_eq!(preview["would_fire"], 1);
     h.app.tick().await.unwrap();
-    assert_eq!(items(&h.ok("tasks.list", json!({ "workspace_id": w })).await).len(), 1, "disabled rules do nothing");
+    assert_eq!(
+        items(&h.ok("tasks.list", json!({ "workspace_id": w })).await).len(),
+        1,
+        "disabled rules do nothing"
+    );
 
     let mut on = rule;
     on["enabled"] = json!(true);
@@ -260,26 +462,49 @@ async fn automation_dry_runs_fires_once_and_cannot_loop() {
     for _ in 0..3 {
         h.app.tick().await.unwrap();
     }
-    assert_eq!(items(&h.ok("tasks.list", json!({ "workspace_id": w })).await).len(), 3);
+    assert_eq!(
+        items(&h.ok("tasks.list", json!({ "workspace_id": w })).await).len(),
+        3
+    );
 }
 
 #[tokio::test]
 async fn productivity_round_trip() {
     let h = Harness::new().await;
     let w = h.workspace("Notes").await;
-    h.ok("notes.save", json!({ "workspace_id": w, "title": "100% done_", "body": "x" })).await;
+    h.ok(
+        "notes.save",
+        json!({ "workspace_id": w, "title": "100% done_", "body": "x" }),
+    )
+    .await;
     let hit = h.ok("library.search", json!({ "query": "100%" })).await;
     assert!(hit.to_string().contains("100% done_"));
     let miss = h.ok("library.search", json!({ "query": "%_%_%zzz" })).await;
-    assert!(!miss.to_string().contains("100% done_"), "wildcards are literal");
-    let template = h.ok("templates.save", json!({ "name": "t", "title": "From template", "subtasks": ["a", "b"] })).await;
-    let applied = h.ok("templates.apply", json!({ "id": template["id"], "workspace_id": w })).await;
+    assert!(
+        !miss.to_string().contains("100% done_"),
+        "wildcards are literal"
+    );
+    let template = h
+        .ok(
+            "templates.save",
+            json!({ "name": "t", "title": "From template", "subtasks": ["a", "b"] }),
+        )
+        .await;
+    let applied = h
+        .ok(
+            "templates.apply",
+            json!({ "id": template["id"], "workspace_id": w }),
+        )
+        .await;
     let task = h.get_task(applied["id"].as_str().unwrap()).await;
     assert_eq!(task["subtasks"].as_array().unwrap().len(), 2);
     h.ok("focus.start", json!({})).await;
     h.ok("focus.stop", json!({})).await;
     let end_before_start = json!({ "workspace_id": w, "title": "b", "start_at": "2026-01-02T00:00:00Z", "end_at": "2026-01-01T00:00:00Z", "timezone": "Asia/Jakarta" });
-    assert_eq!(h.err(&h.ui, "schedule.save", end_before_start).await, Code::BadInput);
+    assert_eq!(
+        h.err(&h.ui, "schedule.save", end_before_start).await,
+        Code::BadInput
+    );
 }
 
 #[tokio::test]
@@ -287,11 +512,17 @@ async fn owner_tokens_are_private_and_a_restart_keeps_them() {
     use std::os::unix::fs::PermissionsExt;
     let h = Harness::new().await;
     for name in ["owner_ui.token", "owner_cli.token", "alena.db"] {
-        let mode = std::fs::metadata(h.dir.path().join(name)).unwrap().permissions().mode();
+        let mode = std::fs::metadata(h.dir.path().join(name))
+            .unwrap()
+            .permissions()
+            .mode();
         assert_eq!(mode & 0o077, 0, "{name}");
     }
     let token = std::fs::read_to_string(h.dir.path().join("owner_ui.token")).unwrap();
     let again = App::open(h.dir.path().to_path_buf()).await.unwrap();
     assert!(again.authenticate(token.trim()).await.is_ok());
-    assert_eq!(again.authenticate("nope").await.unwrap_err().code, Code::AuthRequired);
+    assert_eq!(
+        again.authenticate("nope").await.unwrap_err().code,
+        Code::AuthRequired
+    );
 }

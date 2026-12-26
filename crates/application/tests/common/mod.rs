@@ -30,16 +30,29 @@ impl RuntimeAdapter for Adapter {
     async fn probe(&self) -> Result<RuntimeInfo> {
         let r = self.0.lock().unwrap();
         if r.offline {
-            return Err(alena_domain::AppError::new(Code::AdapterUnavailable, "offline"));
+            return Err(alena_domain::AppError::new(
+                Code::AdapterUnavailable,
+                "offline",
+            ));
         }
-        Ok(RuntimeInfo { version: "test".into(), protocol: 1, verified: r.verified })
+        Ok(RuntimeInfo {
+            version: "test".into(),
+            protocol: 1,
+            verified: r.verified,
+        })
     }
     async fn snapshot(&self) -> Result<Snapshot> {
         let r = self.0.lock().unwrap();
         if r.offline {
-            return Err(alena_domain::AppError::new(Code::AdapterUnavailable, "offline"));
+            return Err(alena_domain::AppError::new(
+                Code::AdapterUnavailable,
+                "offline",
+            ));
         }
-        Ok(Snapshot { workspaces: vec![("w1".into(), "Project".into())], agents: r.agents.clone() })
+        Ok(Snapshot {
+            workspaces: vec![("w1".into(), "Project".into())],
+            agents: r.agents.clone(),
+        })
     }
     async fn wait_for_change(&self, _: &[String]) -> Result<()> {
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -95,8 +108,11 @@ struct Turn(Arc<Mutex<Model>>);
 impl Session for Turn {
     async fn step(&mut self, results: Vec<ToolOutput>) -> std::result::Result<Step, ProviderError> {
         let mut m = self.0.lock().unwrap();
-        m.results.extend(results.into_iter().map(|r| (r.is_error, r.content)));
-        m.steps.pop_front().unwrap_or_else(|| Ok(Step::Reply("done".into())))
+        m.results
+            .extend(results.into_iter().map(|r| (r.is_error, r.content)));
+        m.steps
+            .pop_front()
+            .unwrap_or_else(|| Ok(Step::Reply("done".into())))
     }
 }
 
@@ -104,7 +120,11 @@ impl AssistantProvider for Provider {
     fn start(&self, p: Prompt) -> std::result::Result<Box<dyn Session>, ProviderError> {
         let tools = p.tools.iter().map(|t| t.name.clone()).collect();
         let history: String = p.history.iter().map(|h| h.1.as_str()).collect();
-        self.0.lock().unwrap().prompts.push((p.system, format!("{history}{}", p.user), tools));
+        self.0
+            .lock()
+            .unwrap()
+            .prompts
+            .push((p.system, format!("{history}{}", p.user), tools));
         Ok(Box::new(Turn(self.0.clone())))
     }
     fn set_key(&self, _: Option<&str>) -> Result<()> {
@@ -127,7 +147,10 @@ pub struct Harness {
 static KEY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 pub fn key() -> String {
-    format!("test-key-{:08}", KEY.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    format!(
+        "test-key-{:08}",
+        KEY.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    )
 }
 
 pub async fn open(dir: &std::path::Path, runtime: &Shared, model: &Arc<Mutex<Model>>) -> Arc<App> {
@@ -144,13 +167,24 @@ impl Harness {
         runtime.lock().unwrap().verified = true;
         let model: Arc<Mutex<Model>> = Default::default();
         let app = open(dir.path(), &runtime, &model).await;
-        Harness { app, dir, runtime, model, ui: Actor::owner(ActorKind::OwnerUi), cli: Actor::owner(ActorKind::OwnerCli) }
+        Harness {
+            app,
+            dir,
+            runtime,
+            model,
+            ui: Actor::owner(ActorKind::OwnerUi),
+            cli: Actor::owner(ActorKind::OwnerCli),
+        }
     }
 
     /// Call as `actor`, adding an idempotency key when the caller gave none.
     pub async fn call(&self, actor: &Actor, method: &str, mut params: Value) -> Result<Value> {
-        let read = ["list", "links", "get", "daily", "health", "discover", "preview", "status", "search"];
-        if !read.contains(&method.rsplit('.').next().unwrap()) && params.get("idempotency_key").is_none() {
+        let read = [
+            "list", "links", "get", "daily", "health", "discover", "preview", "status", "search",
+        ];
+        if !read.contains(&method.rsplit('.').next().unwrap())
+            && params.get("idempotency_key").is_none()
+        {
             params["idempotency_key"] = json!(key());
         }
         self.app.execute(actor, method, params).await
@@ -164,16 +198,29 @@ impl Harness {
     }
 
     pub async fn err(&self, actor: &Actor, method: &str, params: Value) -> Code {
-        self.call(actor, method, params).await.expect_err(method).code
+        self.call(actor, method, params)
+            .await
+            .expect_err(method)
+            .code
     }
 
     pub async fn workspace(&self, name: &str) -> String {
-        let w = self.ok("workspaces.create", json!({ "name": name, "mode": "project", "timezone": "Asia/Jakarta" })).await;
+        let w = self
+            .ok(
+                "workspaces.create",
+                json!({ "name": name, "mode": "project", "timezone": "Asia/Jakarta" }),
+            )
+            .await;
         w["id"].as_str().unwrap().into()
     }
 
     pub async fn task(&self, workspace: &str, title: &str, kind: &str) -> String {
-        let t = self.ok("tasks.create", json!({ "workspace_id": workspace, "title": title, "kind": kind })).await;
+        let t = self
+            .ok(
+                "tasks.create",
+                json!({ "workspace_id": workspace, "title": title, "kind": kind }),
+            )
+            .await;
         t["id"].as_str().unwrap().into()
     }
 
@@ -181,7 +228,12 @@ impl Harness {
         self.ok("tasks.get", json!({ "task_id": id })).await
     }
 
-    pub async fn tick_until<F: Fn(&Value) -> bool>(&self, method: &str, params: Value, done: F) -> Value {
+    pub async fn tick_until<F: Fn(&Value) -> bool>(
+        &self,
+        method: &str,
+        params: Value,
+        done: F,
+    ) -> Value {
         for _ in 0..200 {
             self.app.tick().await.unwrap();
             let v = self.ok(method, params.clone()).await;
@@ -190,7 +242,10 @@ impl Harness {
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        panic!("condition on {method} never held: {}", self.ok(method, params).await);
+        panic!(
+            "condition on {method} never held: {}",
+            self.ok(method, params).await
+        );
     }
 
     /// Connect the fake runtime, link a workspace and return the first agent.
@@ -198,9 +253,20 @@ impl Harness {
         if self.runtime.lock().unwrap().agents.is_empty() {
             self.runtime.lock().unwrap().agents = vec![agent("p1", "t1", RuntimeState::Idle)];
         }
-        let c = self.ok("runtimes.connect", json!({ "name": "fake", "endpoint": "/tmp/fake.sock" })).await;
+        let c = self
+            .ok(
+                "runtimes.connect",
+                json!({ "name": "fake", "endpoint": "/tmp/fake.sock" }),
+            )
+            .await;
         self.ok("workspaces.link_runtime", json!({ "workspace_id": workspace, "connection_id": c["id"], "external_workspace_id": "w1" })).await;
-        let list = self.tick_until("agents.list", json!({}), |v| v["items"].as_array().is_some_and(|a| a.iter().any(|a| a["fresh"] == json!(true)))).await;
+        let list = self
+            .tick_until("agents.list", json!({}), |v| {
+                v["items"]
+                    .as_array()
+                    .is_some_and(|a| a.iter().any(|a| a["fresh"] == json!(true)))
+            })
+            .await;
         list["items"][0].clone()
     }
 
@@ -214,8 +280,13 @@ impl Harness {
             "expected_version": version, "target_fingerprint": target["target_fingerprint"], "owner_confirmation": "owner-click",
         })).await;
         let run: String = d["run_id"].as_str().unwrap().into();
-        self.tick_until("runs.get", json!({ "run_id": run }), |_| !self.runtime.lock().unwrap().sent.is_empty()).await;
-        let token = std::fs::read_to_string(self.dir.path().join("grants").join(format!("{run}.token"))).unwrap();
+        self.tick_until("runs.get", json!({ "run_id": run }), |_| {
+            !self.runtime.lock().unwrap().sent.is_empty()
+        })
+        .await;
+        let token =
+            std::fs::read_to_string(self.dir.path().join("grants").join(format!("{run}.token")))
+                .unwrap();
         let bridge = self.app.authenticate(token.trim()).await.unwrap();
         (task, run, bridge)
     }
@@ -224,7 +295,8 @@ impl Harness {
     pub async fn owner_key(&self) -> SigningKey {
         let signing = SigningKey::from_slice(&[7u8; 32]).unwrap();
         let public = hex::encode(signing.verifying_key().to_sec1_point(false).as_bytes());
-        self.ok("security.enroll_owner_key", json!({ "public_key": public })).await;
+        self.ok("security.enroll_owner_key", json!({ "public_key": public }))
+            .await;
         signing
     }
 }

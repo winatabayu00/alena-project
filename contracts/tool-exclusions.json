@@ -1,0 +1,150 @@
+{
+  "schema_version": "1.0",
+  "note": "Every service method is in tool-registry.json or here with a reason (AGENTS.md \u00a74).",
+  "excluded": [
+    {
+      "reason": "Owner-only decision or confirmation; AI may only propose.",
+      "methods": [
+        "approvals.decide",
+        "approvals.consume",
+        "approvals.get",
+        "reviews.submit",
+        "runs.dispatch",
+        "runs.enroll",
+        "runs.reconcile",
+        "runs.cancel_local",
+        "tasks.complete",
+        "tasks.cancel",
+        "security.enroll_owner_key",
+        "settings.update"
+      ]
+    },
+    {
+      "reason": "Credentials, secrets and grants.",
+      "methods": [
+        "secrets.set",
+        "secrets.delete",
+        "grants.create",
+        "grants.list",
+        "grants.revoke"
+      ]
+    },
+    {
+      "reason": "Changes which external runtime is reachable.",
+      "methods": [
+        "runtimes.connect",
+        "runtimes.disconnect",
+        "runtimes.discover",
+        "runtimes.list",
+        "workspaces.link_runtime",
+        "workspaces.unlink_runtime",
+        "workspaces.links",
+        "agents.get",
+        "agents.open_origin"
+      ]
+    },
+    {
+      "reason": "Bulk data movement, erasure or network access.",
+      "methods": [
+        "backup.create",
+        "backup.list",
+        "backup.restore_preview",
+        "backup.restore_confirm",
+        "backup.export_encrypted",
+        "backup.import_encrypted",
+        "sync.push",
+        "sync.pull",
+        "update.check",
+        "data.export",
+        "data.delete"
+      ]
+    },
+    {
+      "reason": "Reads local files or repositories.",
+      "methods": [
+        "attachments.add",
+        "attachments.delete",
+        "attachments.list",
+        "git.status"
+      ]
+    },
+    {
+      "reason": "Standing behavior that runs without the owner.",
+      "methods": [
+        "automation.save",
+        "automation.delete",
+        "automation.list",
+        "automation.preview"
+      ]
+    },
+    {
+      "reason": "Desktop layout and app state; no task meaning.",
+      "methods": [
+        "widgets.list",
+        "widgets.upsert",
+        "widgets.delete",
+        "settings.get",
+        "system.health",
+        "system.diagnostics",
+        "snapshot.get",
+        "events.list",
+        "tools.list",
+        "tools.call"
+      ]
+    },
+    {
+      "reason": "Owner's own assistant history and memory.",
+      "methods": [
+        "assistant.preview",
+        "assistant.message",
+        "assistant.cancel",
+        "conversations.list",
+        "conversations.get",
+        "conversations.delete",
+        "memory.list",
+        "memory.save",
+        "memory.delete"
+      ]
+    },
+    {
+      "reason": "Not needed by an AI role yet; add a descriptor before exposing.",
+      "methods": [
+        "workspaces.create",
+        "workspaces.get",
+        "workspaces.update",
+        "workspaces.archive",
+        "tasks.move",
+        "tasks.pause",
+        "tasks.resume",
+        "tasks.reopen",
+        "tasks.restore",
+        "tasks.start",
+        "subtasks.create",
+        "subtasks.update",
+        "subtasks.set_checked",
+        "subtasks.delete",
+        "runs.get",
+        "runs.list",
+        "reports.get",
+        "notes.list",
+        "notes.save",
+        "notes.archive",
+        "notes.convert",
+        "library.search",
+        "templates.list",
+        "templates.save",
+        "templates.delete",
+        "templates.apply",
+        "focus.get",
+        "focus.start",
+        "focus.pause",
+        "focus.resume",
+        "focus.stop",
+        "schedule.list",
+        "schedule.save",
+        "schedule.delete",
+        "analytics.daily"
+      ]
+    }
+  ]
+}
