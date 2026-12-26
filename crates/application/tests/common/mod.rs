@@ -16,6 +16,8 @@ use std::time::Duration;
 pub struct Runtime {
     pub agents: Vec<AgentObservation>,
     pub opened: Vec<(String, String)>,
+    /// The MCP config file each opened agent was started with.
+    pub mcp_configs: Vec<String>,
     pub sent: Vec<(String, String)>,
     pub verified: bool,
     pub offline: bool,
@@ -68,12 +70,13 @@ impl RuntimeAdapter for Adapter {
         r.sent.push((pane.into(), text.into()));
         r.delivery.clone().unwrap_or(Delivery::Sent)
     }
-    async fn open_project(&self, path: &str, label: &str) -> Result<String> {
+    async fn open_project(&self, path: &str, label: &str, mcp_config: &str) -> Result<String> {
         self.0
             .lock()
             .unwrap()
             .opened
             .push((path.into(), label.into()));
+        self.0.lock().unwrap().mcp_configs.push(mcp_config.into());
         Ok("w1".into())
     }
     async fn screen(&self, pane: &str) -> Result<String> {

@@ -24,6 +24,8 @@ Choose starter widgets or **Try the demo**. The demo uses a separate data folder
 - **Assistant**: off by default. *External PM* sends to a coding-agent session you pick. *Internal* uses the Anthropic API with your key, billed by Anthropic. The default model keeps data for 30 days, and server-side model fallback is enabled, so a declined request may be answered by another Claude model.
 
 ## Connect Claude Code
+A `claude` that Alena starts (**Add project…**, **Start Claude here**) is already connected to that project over MCP for 30 days: no token or command to copy, and your Claude configuration is not changed. Revoke it in Settings. The steps below are only for a `claude` you started yourself.
+
 Two independent links. Use either or both.
 
 - **Alena sends work to Claude** (Herdr): run Claude Code in a Herdr pane, connect the session under Settings, link it to a workspace, then dispatch. The prompt tells Claude which `alena` binary to report with.
