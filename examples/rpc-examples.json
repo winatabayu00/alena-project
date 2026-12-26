@@ -1,0 +1,62 @@
+{
+  "status": "design_draft",
+  "notes": [
+    "All IDs, targets and data are examples; not user credentials, live sessions or test results.",
+    "These requests assume an authenticated session and authorized actor. The confirmation token is an opaque placeholder and never valid by itself.",
+    "Herdr transport is separate from Alena. Do not send these methods to Herdr."
+  ],
+  "flows": [
+    {
+      "name": "manual checklist",
+      "actor": "owner_cli_or_ui",
+      "requests": [
+        {"jsonrpc":"2.0","id":"w1","method":"workspaces.create","params":{"name":"Personal","mode":"personal","timezone":"Asia/Jakarta","idempotency_key":"workspace-personal-001"}},
+        {"jsonrpc":"2.0","id":"t1","method":"tasks.create","params":{"workspace_id":"00000000-0000-4000-8000-000000000001","title":"Review catatan kemarin","kind":"manual","priority":"normal","plan_date":"2026-12-26","idempotency_key":"manual-create-001"}},
+        {"jsonrpc":"2.0","id":"t2","method":"tasks.complete","params":{"task_id":"00000000-0000-4000-8000-000000000002","expected_version":1,"idempotency_key":"manual-check-001","confirmation":null}}
+      ],
+      "result_example": {"jsonrpc":"2.0","id":"t2","result":{"task_id":"00000000-0000-4000-8000-000000000002","status":"completed","version":2,"event_seq":3}}
+    },
+    {
+      "name":"delegate ticket",
+      "actor":"owner_ui",
+      "requests":[
+        {"jsonrpc":"2.0","id":"dispatch-1","method":"runs.dispatch","params":{"task_id":"00000000-0000-4000-8000-000000000004","target_session_id":"00000000-0000-4000-8000-000000000005","prompt":"Implement AI tool contract, run tests, report changes.","expected_version":1,"owner_confirmation":"<action-bound-confirmation>","idempotency_key":"dispatch-ticket-001"}}
+      ],
+      "result_example":{"jsonrpc":"2.0","id":"dispatch-1","result":{"run_id":"00000000-0000-4000-8000-000000000010","job_id":"00000000-0000-4000-8000-000000000011","delivery_state":"queued","task_status":"waiting","waiting_reason":"dispatch","version":2,"event_seq":8}}
+    },
+    {
+      "name":"agent reports",
+      "actor":"agent_bridge (enrolled run only)",
+      "requests":[
+        {"jsonrpc":"2.0","id":"r1","method":"runs.report","params":{"run_id":"00000000-0000-4000-8000-000000000010","seq":1,"kind":"progress","summary":"Started work; service contract inspected.","evidence":{},"idempotency_key":"report-run010-01"}},
+        {"jsonrpc":"2.0","id":"r2","method":"runs.report","params":{"run_id":"00000000-0000-4000-8000-000000000010","seq":2,"kind":"completion","outcome":"success","summary":"Tool registry implemented.","evidence":{"tests":[{"command":"cargo test","status":"passed","summary":"18 tests","provenance":"agent_asserted"}]},"limitations":["macOS test not run"],"idempotency_key":"report-run010-02"}}
+      ],
+      "result_example":{"jsonrpc":"2.0","id":"r2","result":{"report_id":"00000000-0000-4000-8000-000000000012","run_id":"00000000-0000-4000-8000-000000000010","task_status":"awaiting_review","event_seq":24}}
+    },
+    {
+      "name":"structured decision request (can occur before completion)",
+      "actor":"agent_bridge",
+      "requests":[
+        {"jsonrpc":"2.0","id":"a1","method":"approvals.request","params":{"run_id":"00000000-0000-4000-8000-000000000010","external_request_id":"provider-dialog-014","kind":"permission","question":"Apply migration in development database?","action_details":{"action":"apply migration","environment":"development","scope":"local database","impact":"add table"},"options":[{"id":"allow_once","label":"Allow once","meaning":"Execute this exact request once"},{"id":"deny","label":"Reject","meaning":"Do not execute"}],"target_fingerprint":"example-target-digest-not-real","ttl_seconds":300,"idempotency_key":"approval-request-014"}}
+      ],
+      "result_example":{"jsonrpc":"2.0","id":"a1","result":{"approval_id":"00000000-0000-4000-8000-000000000014","status":"pending","can_direct_respond":true,"expires_at":"2026-12-26T02:30:00Z"}}
+    },
+    {
+      "name":"owner decision",
+      "actor":"verified owner_ui only",
+      "requests":[
+        {"jsonrpc":"2.0","id":"a2","method":"approvals.decide","params":{"approval_id":"00000000-0000-4000-8000-000000000014","expected_version":1,"fingerprint":"example-request-digest-not-real","decision":"approve","option_id":"allow_once","owner_confirmation_token":"<one-time-bound-confirmation>","idempotency_key":"approval-decision-014"}}
+      ],
+      "result_example":{"jsonrpc":"2.0","id":"a2","result":{"decision_id":"00000000-0000-4000-8000-000000000015","status":"decided","delivery_state":"queued","resolution":"unobserved","version":2,"event_seq":16}},
+      "stale_error_example":{"jsonrpc":"2.0","id":"a2","error":{"code":-32010,"message":"The agent or dialog has changed; no input was sent.","data":{"error_code":"TARGET_STALE","retryable":false,"next_action":"open_origin"}}}
+    },
+    {
+      "name":"review (after completion report)",
+      "actor":"verified owner_ui",
+      "requests":[
+        {"jsonrpc":"2.0","id":"review1","method":"reviews.submit","params":{"task_id":"00000000-0000-4000-8000-000000000004","run_id":"00000000-0000-4000-8000-000000000010","report_id":"00000000-0000-4000-8000-000000000012","decision":"accept","notes":"Scope reviewed; native test will be tracked separately.","override_reason":"This task is Rust-only; macOS native verification is separate.","expected_version":5,"idempotency_key":"review-run010-001"}}
+      ],
+      "result_example":{"jsonrpc":"2.0","id":"review1","result":{"task_id":"00000000-0000-4000-8000-000000000004","status":"completed","version":6,"event_seq":25}}
+    }
+  ]
+}

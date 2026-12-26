@@ -1,0 +1,51 @@
+# 12 — Architectural decisions and sources
+## 12.1 ADR log
+| ADR | Decision | Alternatives / consequence |
+|---|---|---|
+| A01 | Rust core + Swift native UI | Full Swift simpler; Rust+Tauri portable UI but webview; hybrid two languages + typed IPC, macOS-native experience |
+| A02 | local-first single daemon/SQLite | no mandatory backend/cloud; one writer and explicit IPC; need lifecycle/recovery |
+| A03 | Custom native windows first | WidgetKit system refresh is limited for live monitors; future lightweight WidgetKit extension |
+| A04 | Herdr optional adapter | preserve existing workflow, no reimplement multiplexer; version/capability testing required |
+| A05 | Distinct task/run/runtime/delivery states | avoid false completion and wrong approval. Extra state machine/UX complexity |
+| A06 | Durable events/outbox | reliable replay, version checks and idempotence; unknown external delivery not exactly-once without provider support |
+| A07 | Owner-verified approval | fail closed, exact target/options, no auto-approval; unsupported adapters fall back to terminal |
+| A08 | External PM then built-in assistant | reuse existing agent/provider; later normalized provider capabilities, no lock-in; explicit scope |
+| A09 | Tool registry for functional changes | single application service; registered/excluded tools with tests, not arbitrary shell |
+| A10 | Single OS owner, offline-first | simpler than multi-tenant sync; same UID residual threat, authenticated native path for decisions |
+| A11 | Minimum macOS 14 proposed, Apple Silicon first | verify actual OS/CPU; Intel optional. No claims before tests |
+| A12 | Release manual install then explicit login | no forced OS change, developer-local vs signed/notarized distribution |
+| A13 | Design inspired by workflow, independent original UI | MIT reference source may be reused only with notice/attribution, no visual clone |
+| A14 | UI displays simulated demo separate from real data | prevents misleading success; real adapter evidence needed |
+| A15 | Final product name Alena (daemon alenad, CLI alena) | replaces temporary codename; docs only, no deployed data to migrate |
+| A16 | AI governance pack is part of the baseline | AI_RULES.md normative for AI behavior; stricter rule wins on conflict |
+
+Status: A01–A09 conceptual baseline agreed or derived from agreed plan; A10–A14 engineering defaults proposed, confirm/validate as appropriate in Phase 0. Secure owner UI auth transport (XPC/signed identity details) and concrete provider/bridge versions intentionally open until native proof. No production code built by this documentation.
+
+## 12.2 Reference project and facts checked
+- [DeskWidgets repository (MIT)](https://github.com/achfairuz/desk-widgets) — project metadata and code inspected previously. Has native SwiftUI/AppKit version plus Tauri cross-platform shell using Python backend. It tracks tasks, reports, PM dialog and Herdr attention. Its read-only other-agent alert differs from direct PM response. Alena is independent, not fork requirement or exact UI copy.
+- [DeskWidgets App.swift](https://github.com/achfairuz/desk-widgets/blob/main/Sources/App.swift) — borderless native desktop window approach, verify locally before adapting.
+- [DeskWidgets PMDialog.swift](https://github.com/achfairuz/desk-widgets/blob/main/Sources/PMDialog.swift) — provider-specific dialog parsing and origin binding.
+- [DeskWidgets AgentAttention.swift](https://github.com/achfairuz/desk-widgets/blob/main/Sources/AgentAttention.swift) — blocked/reported attention; read-only other-agent paths.
+- [DeskWidgets CLI skill](https://github.com/achfairuz/desk-widgets/blob/main/skills/deskwidgets/SKILL.md) — structured task reporting pattern, not Alena contract.
+- [MIT license](https://github.com/achfairuz/desk-widgets/blob/main/LICENSE) — if reusing source code preserve copyright and permission notice; do not assume ownership of upstream or third-party assets.
+
+## 12.3 Technical references (accessed 26 Dec 2026 unless noted)
+| Source | What it supports |
+|---|---|
+| [Herdr Socket API](https://herdr.dev/tui/docs/socket-api/) | NDJSON over local Unix socket, id/result, session.snapshot, events.subscribe, resubscribe+snapshot recovery, no event/snapshot sequence boundary, runtime methods |
+| [Herdr CLI reference](https://herdr.dev/tui/docs/cli-reference/) | snapshot/agent/pane commands, runtime status and focus/read operations |
+| [Herdr Agent automation](https://herdr.dev/tui/docs/agent-automation/) | agent prompt/wait and blocked/explicit input distinction |
+| [Herdr Agents](https://herdr.dev/tui/docs/agents/) | runtime agent recognition not equivalent to business task completion |
+| [Apple AppKit](https://developer.apple.com/documentation/appkit) | native windows/panels and SwiftUI hosting |
+| [NSWindow.CollectionBehavior](https://developer.apple.com/documentation/appkit/nswindow/collectionbehavior-swift.struct) | Spaces, Mission Control, Stage Manager and fullscreen behavior flags; some flags mutually exclusive |
+| [WidgetKit](https://developer.apple.com/documentation/widgetkit) | native system widget extension |
+| [WidgetKit refresh policy](https://developer.apple.com/documentation/widgetkit/keeping-a-widget-up-to-date) | system-managed timelines and refresh; cannot guarantee seconds-level update |
+| [SMAppService](https://developer.apple.com/documentation/servicemanagement/smappservice) | user-managed login items/agents registration, auth status, macOS 13+ |
+| [Keychain](https://developer.apple.com/documentation/security/keychains) | secure local credential storage interfaces |
+| [Notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) | Developer ID, hardened runtime, notary workflow, test distribution |
+| [MCP tools specification](https://modelcontextprotocol.io/specification/2026-07-28/server/tools) | discoverable schema/tool model and human oversight; pin/verify negotiated version for real implementation |
+| [Tauri process model](https://v2.tauri.app/concept/process-model/) | comparison: WKWebView on macOS, not chosen for native UI |
+
+Supplementary implementation references to verify at build time: Rust Cargo workspace docs (https://doc.rust-lang.org/cargo/reference/workspaces.html), Tokio (https://tokio.rs/), SQLx (https://docs.rs/sqlx/), SQLite backup (https://sqlite.org/backup.html), JSON-RPC spec (https://www.jsonrpc.org/specification), Swift concurrency (https://docs.swift.org/swift-book/documentation/the-swift-programming-language/concurrency/).
+
+Web/source docs describe provider capabilities, not proof of installed user Mac release. Record actual versions during Phase 0 and pin dependencies. No specific credentials, device OS revision, provider support, performance metrics or signed installer assumed. Design examples in contracts are authored for Alena and do not copy upstream code.

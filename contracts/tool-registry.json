@@ -1,0 +1,1162 @@
+{
+  "schema_version": "1.0",
+  "status": "design_draft",
+  "notes": [
+    "Registry intentionally excludes approvals.decide, secrets and raw shell.",
+    "requires_user_action true means proposal requires owner before effect; approvals_request merely asks, never approves; R1 requires owner intent and actor scope, not a blanket grant.",
+    "The proposed service runs.propose_dispatch is a preview-only use case; production must implement or omit it, never fall through to runs.dispatch.",
+    "Schemas are intentionally bounded public-tool projections; actual service must validate conditional rules, actor scopes, risk and nested evidence/options. Examples use placeholder IDs."
+  ],
+  "tools": [
+    {
+      "name": "workspaces_list",
+      "version": "1.0",
+      "description": "List only authorized local workspaces",
+      "service_method": "workspaces.list",
+      "required_scopes": [
+        "workspace:read"
+      ],
+      "risk": "R0",
+      "requires_user_action": false,
+      "allowed_actor_kinds": [
+        "external_pm",
+        "internal_assistant"
+      ],
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "mode": {
+                  "enum": [
+                    "personal",
+                    "project",
+                    "inbox"
+                  ]
+                },
+                "version": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "mode",
+                "version"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 200
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "additionalProperties": false
+      },
+      "audit_event": "tool.read",
+      "idempotency": "read_only"
+    },
+    {
+      "name": "tasks_list",
+      "version": "1.0",
+      "description": "List authorized tasks by explicit scope and filter",
+      "service_method": "tasks.list",
+      "required_scopes": [
+        "task:read"
+      ],
+      "risk": "R0",
+      "requires_user_action": false,
+      "allowed_actor_kinds": [
+        "external_pm",
+        "internal_assistant"
+      ],
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "todo",
+              "in_progress",
+              "waiting",
+              "awaiting_review",
+              "completed",
+              "cancelled"
+            ]
+          },
+          "plan_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          }
+        },
+        "required": [
+          "workspace_id"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "workspace_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "todo",
+                    "in_progress",
+                    "waiting",
+                    "awaiting_review",
+                    "completed",
+                    "cancelled"
+                  ]
+                },
+                "version": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "required": [
+                "id",
+                "workspace_id",
+                "title",
+                "status",
+                "version"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 200
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "additionalProperties": false
+      },
+      "audit_event": "tool.read",
+      "idempotency": "read_only"
+    },
+    {
+      "name": "tasks_get",
+      "version": "1.0",
+      "description": "Read one authorized task",
+      "service_method": "tasks.get",
+      "required_scopes": [
+        "task:read"
+      ],
+      "risk": "R0",
+      "requires_user_action": false,
+      "allowed_actor_kinds": [
+        "external_pm",
+        "internal_assistant"
+      ],
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "task_id"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "workspace_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "todo",
+              "in_progress",
+              "waiting",
+              "awaiting_review",
+              "completed",
+              "cancelled"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "id",
+          "workspace_id",
+          "title",
+          "status",
+          "version"
+        ],
+        "additionalProperties": false
+      },
+      "audit_event": "tool.read",
+      "idempotency": "read_only"
+    },
+    {
+      "name": "tasks_create",
+      "version": "1.0",
+      "description": "Create a task for explicit owner intent within approved scope",
+      "service_method": "tasks.create",
+      "required_scopes": [
+        "task:write"
+      ],
+      "risk": "R1",
+      "requires_user_action": false,
+      "allowed_actor_kinds": [
+        "external_pm",
+        "internal_assistant"
+      ],
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 16000
+          },
+          "kind": {
+            "enum": [
+              "manual",
+              "delegated"
+            ]
+          },
+          "priority": {
+            "enum": [
+              "low",
+              "normal",
+              "high",
+              "urgent"
+            ]
+          },
+          "plan_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "workspace_id",
+          "title",
+          "kind",
+          "idempotency_key"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "workspace_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "todo",
+              "in_progress",
+              "waiting",
+              "awaiting_review",
+              "completed",
+              "cancelled"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "id",
+          "workspace_id",
+          "title",
+          "status",
+          "version"
+        ],
+        "additionalProperties": false
+      },
+      "audit_event": "task.created",
+      "idempotency": "actor_scoped_key; owner intent required"
+    },
+    {
+      "name": "tasks_update",
+      "version": "1.0",
+      "description": "Patch allowed planning fields only; never transition to completed",
+      "service_method": "tasks.update",
+      "required_scopes": [
+        "task:write"
+      ],
+      "risk": "R1",
+      "requires_user_action": false,
+      "allowed_actor_kinds": [
+        "external_pm",
+        "internal_assistant"
+      ],
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "patch": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "description": {
+                "type": "string",
+                "maxLength": 16000
+              },
+              "priority": {
+                "enum": [
+                  "low",
+                  "normal",
+                  "high",
+                  "urgent"
+                ]
+              },
+              "plan_date": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date"
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          },
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "task_id",
+          "expected_version",
+          "patch",
+          "idempotency_key"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "workspace_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "todo",
+              "in_progress",
+              "waiting",
+              "awaiting_review",
+              "completed",
+              "cancelled"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "id",
+          "workspace_id",
+          "title",
+          "status",
+          "version"
+        ],
+        "additionalProperties": false
+      },
+      "audit_event": "task.changed",
+      "idempotency": "actor_scoped_key; owner intent required"
+    },
+    {
+      "name": "agents_list",
+      "version": "1.0",
+      "description": "Read observed runtime state; not business completion",
+      "service_method": "agents.list",
+      "required_scopes": [
+        "agent:read"
+      ],
+      "risk": "R0",
+      "requires_user_action": false,
+      "allowed_actor_kinds": [
+        "external_pm",
+        "internal_assistant"
+      ],
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          }
+        },
+        "required": [
+          "workspace_id"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "display_name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "observed_state": {
+                  "enum": [
+                    "working",
+                    "idle",
+                    "done",
+                    "blocked",
+                    "unknown",
+                    "offline",
+                    "stale"
+                  ]
+                },
+                "observed_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "connection_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "fresh": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "display_name",
+                "observed_state",
+                "observed_at",
+                "connection_id",
+                "fresh"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 200
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "additionalProperties": false
+      },
+      "audit_event": "tool.read",
+      "idempotency": "read_only"
+    },
+    {
+      "name": "runs_propose_dispatch",
+      "version": "1.0",
+      "description": "Create preview of target and prompt; does not send",
+      "service_method": "runs.propose_dispatch",
+      "required_scopes": [
+        "run:propose"
+      ],
+      "risk": "R2",
+      "requires_user_action": true,
+      "allowed_actor_kinds": [
+        "external_pm",
+        "internal_assistant"
+      ],
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "target_session_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "prompt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16000
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "task_id",
+          "target_session_id",
+          "prompt",
+          "expected_version"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "proposal_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "const": "requires_owner_confirmation"
+          },
+          "target_session_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "proposal_id",
+          "state",
+          "target_session_id",
+          "expires_at"
+        ],
+        "additionalProperties": false
+      },
+      "audit_event": "run.proposed",
+      "idempotency": "preview_only; cannot dispatch"
+    },
+    {
+      "name": "runs_report",
+      "version": "1.0",
+      "description": "Submit structured report only for enrolled run",
+      "service_method": "runs.report",
+      "required_scopes": [
+        "run:report"
+      ],
+      "risk": "R1",
+      "requires_user_action": false,
+      "allowed_actor_kinds": [
+        "agent_bridge"
+      ],
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "seq": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "kind": {
+            "enum": [
+              "progress",
+              "block",
+              "completion",
+              "failure"
+            ]
+          },
+          "outcome": {
+            "enum": [
+              "success",
+              "failure",
+              "partial",
+              "unknown"
+            ]
+          },
+          "summary": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16000
+          },
+          "evidence": {
+            "type": "object"
+          },
+          "limitations": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 500
+            },
+            "maxItems": 20
+          },
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "run_id",
+          "seq",
+          "kind",
+          "summary",
+          "idempotency_key"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "report_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "task_status": {
+            "type": "string",
+            "enum": [
+              "todo",
+              "in_progress",
+              "waiting",
+              "awaiting_review",
+              "completed",
+              "cancelled"
+            ]
+          },
+          "event_seq": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "report_id",
+          "run_id",
+          "task_status",
+          "event_seq"
+        ],
+        "additionalProperties": false
+      },
+      "audit_event": "report.submitted",
+      "idempotency": "actor_scoped_key + unique run seq"
+    },
+    {
+      "name": "approvals_request",
+      "version": "1.0",
+      "description": "Request decision; cannot grant it",
+      "service_method": "approvals.request",
+      "required_scopes": [
+        "approval:request"
+      ],
+      "risk": "R2",
+      "requires_user_action": false,
+      "allowed_actor_kinds": [
+        "agent_bridge"
+      ],
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "external_request_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "kind": {
+            "enum": [
+              "permission",
+              "choice"
+            ]
+          },
+          "question": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "action_details": {
+            "type": "object"
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "label": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "meaning": {
+                  "type": "string",
+                  "maxLength": 500
+                }
+              },
+              "required": [
+                "id",
+                "label",
+                "meaning"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 10
+          },
+          "target_fingerprint": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 128
+          },
+          "ttl_seconds": {
+            "type": "integer",
+            "minimum": 10,
+            "maximum": 900
+          },
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "run_id",
+          "external_request_id",
+          "kind",
+          "question",
+          "action_details",
+          "options",
+          "target_fingerprint",
+          "ttl_seconds",
+          "idempotency_key"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "approval_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "const": "pending"
+          },
+          "can_direct_respond": {
+            "type": "boolean"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "approval_id",
+          "status",
+          "can_direct_respond",
+          "expires_at"
+        ],
+        "additionalProperties": false
+      },
+      "audit_event": "approval.requested",
+      "idempotency": "actor_scoped_key + request identity"
+    },
+    {
+      "name": "approvals_list",
+      "version": "1.0",
+      "description": "Read only redacted pending approval summaries",
+      "service_method": "approvals.list",
+      "required_scopes": [
+        "approval:read"
+      ],
+      "risk": "R0",
+      "requires_user_action": false,
+      "allowed_actor_kinds": [
+        "external_pm",
+        "internal_assistant"
+      ],
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          }
+        },
+        "required": [
+          "workspace_id"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "kind": {
+                  "enum": [
+                    "permission",
+                    "choice"
+                  ]
+                },
+                "status": {
+                  "enum": [
+                    "pending",
+                    "decided",
+                    "expired",
+                    "stale",
+                    "cancelled"
+                  ]
+                },
+                "expires_at": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "id",
+                "kind",
+                "status",
+                "expires_at"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 200
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "additionalProperties": false
+      },
+      "audit_event": "tool.read",
+      "idempotency": "read_only"
+    },
+    {
+      "name": "reports_daily",
+      "version": "1.0",
+      "description": "Generate deterministic workspace summary",
+      "service_method": "reports.daily",
+      "required_scopes": [
+        "report:read"
+      ],
+      "risk": "R0",
+      "requires_user_action": false,
+      "allowed_actor_kinds": [
+        "external_pm",
+        "internal_assistant"
+      ],
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "local_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "timezone": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "workspace_id",
+          "local_date",
+          "timezone"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "local_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "timezone": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "completed_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "open_count_current": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "limitations": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 500
+            },
+            "maxItems": 50
+          }
+        },
+        "required": [
+          "local_date",
+          "timezone",
+          "completed_count",
+          "open_count_current",
+          "limitations"
+        ],
+        "additionalProperties": false
+      },
+      "audit_event": "tool.read",
+      "idempotency": "read_only"
+    },
+    {
+      "name": "assistant_reply",
+      "version": "1.0",
+      "description": "Send correlated reply from enrolled PM bridge",
+      "service_method": "assistant.reply",
+      "required_scopes": [
+        "pm:reply"
+      ],
+      "risk": "R1",
+      "requires_user_action": false,
+      "allowed_actor_kinds": [
+        "external_pm_bridge"
+      ],
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "correlation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "content": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16000
+          },
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "correlation_id",
+          "conversation_id",
+          "content",
+          "idempotency_key"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "const": "received"
+          }
+        },
+        "required": [
+          "message_id",
+          "status"
+        ],
+        "additionalProperties": false
+      },
+      "audit_event": "assistant.replied",
+      "idempotency": "actor_scoped_key"
+    }
+  ]
+}

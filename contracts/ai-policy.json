@@ -1,0 +1,173 @@
+{
+  "policy_version": "1.0",
+  "status": "design_draft",
+  "enforcement": "Rust application service + authenticated actor + scoped registry + provider capability; never prompt-only",
+  "defaults": {
+    "assistant_mode": "off",
+    "unknown_tool": "deny",
+    "unknown_actor": "deny",
+    "unknown_scope": "deny",
+    "unsupported_capability": "deny",
+    "fallback_provider": "deny",
+    "external_data_transfer": "require_consent",
+    "automatic_dispatch": "deny",
+    "automatic_approval": "deny",
+    "unregistered_tool": "deny",
+    "automatic_external_retry_on_unknown": "deny",
+    "enable_background_model_calls": false,
+    "allow_raw_terminal_read_by_default": false,
+    "expose_secrets_to_model": false,
+    "max_tool_steps_per_turn": 8,
+    "provider_first_byte_timeout_seconds": 20,
+    "provider_stream_timeout_seconds": 120,
+    "optional_active_run_heartbeat_seconds": 300
+  },
+  "roles": {
+    "internal_assistant": {
+      "allowed_tools": [
+        "workspaces_list",
+        "tasks_list",
+        "tasks_get",
+        "tasks_create",
+        "tasks_update",
+        "agents_list",
+        "runs_propose_dispatch",
+        "approvals_list",
+        "reports_daily"
+      ],
+      "default": "deny",
+      "must_use_authenticated_actor": true,
+      "scope_constraint": "explicit_workspace_scope"
+    },
+    "external_pm": {
+      "allowed_tools": [
+        "workspaces_list",
+        "tasks_list",
+        "tasks_get",
+        "tasks_create",
+        "tasks_update",
+        "agents_list",
+        "runs_propose_dispatch",
+        "approvals_list",
+        "reports_daily"
+      ],
+      "default": "deny",
+      "must_use_authenticated_actor": true,
+      "scope_constraint": "explicit_workspace_scope"
+    },
+    "agent_bridge": {
+      "allowed_tools": [
+        "runs_report",
+        "approvals_request"
+      ],
+      "default": "deny",
+      "must_use_authenticated_actor": true,
+      "scope_constraint": "own_run"
+    },
+    "external_pm_bridge": {
+      "allowed_tools": [
+        "assistant_reply"
+      ],
+      "default": "deny",
+      "must_use_authenticated_actor": true,
+      "scope_constraint": "own_conversation"
+    }
+  },
+  "rules": {
+    "tasks_create": {
+      "requires": "explicit_owner_intent",
+      "same_workspace": true,
+      "idempotency": true
+    },
+    "tasks_update": {
+      "requires": "explicit_owner_intent",
+      "same_workspace": true,
+      "expected_version": true,
+      "idempotency": true,
+      "allowed_patch_fields": [
+        "title",
+        "description",
+        "priority",
+        "plan_date"
+      ]
+    },
+    "runs_propose_dispatch": {
+      "requires": "explicit_workspace_scope",
+      "effect": "preview_only",
+      "actual_dispatch_method": "runs.dispatch",
+      "actual_dispatch_authority": "verified_owner_ui_confirmation",
+      "never_delegate_automatically": true
+    },
+    "runs_report": {
+      "requires": "enrolled_run_grant",
+      "effect": "record_report_only",
+      "monotonic_sequence": true,
+      "idempotency": true,
+      "successful_completion_target": "awaiting_review"
+    },
+    "approvals_request": {
+      "requires": "enrolled_run_grant",
+      "effect": "request_only",
+      "target_binding_required": true,
+      "user_decision_not_granted": true
+    },
+    "assistant_reply": {
+      "requires": "enrolled_pm_bridge",
+      "conversation_correlation_required": true
+    },
+    "approvals_list": {
+      "output": "redacted_summary_only"
+    },
+    "reports_daily": {
+      "output": "deterministic_counts_and_limitations"
+    }
+  },
+  "owner_only_methods": [
+    "approvals.decide",
+    "reviews.submit",
+    "runs.dispatch",
+    "runtimes.connect",
+    "runtimes.disconnect",
+    "workspaces.link_runtime",
+    "settings.update",
+    "backup.restore_confirm"
+  ],
+  "always_excluded_from_AI": [
+    "approvals.decide",
+    "reviews.submit",
+    "runs.dispatch",
+    "tasks.complete",
+    "tasks.cancel",
+    "workspaces.archive",
+    "settings.update",
+    "backup.restore_confirm",
+    "raw_shell",
+    "arbitrary_file_read",
+    "arbitrary_network",
+    "secret_read",
+    "grant_scope",
+    "raw_terminal_keys"
+  ],
+  "approval": {
+    "require_exact_run_or_verified_target": true,
+    "require_fingerprint": true,
+    "require_expected_version": true,
+    "require_owner_confirmation": true,
+    "revalidate_before_decision": true,
+    "revalidate_before_delivery": true,
+    "one_immutable_decision": true,
+    "one_delivery_claim": true,
+    "reusable_allow_always": false,
+    "unknown_or_changed_target": "open_origin_no_send",
+    "unsupported_or_high_risk": "open_origin_no_send",
+    "ambiguous_delivery": "mark_unknown_no_retry"
+  },
+  "completion": {
+    "runtime_done_is_task_complete": false,
+    "manual_complete_authority": "owner",
+    "delegated_complete_authority": "verified_owner_review",
+    "report_success_state": "awaiting_review",
+    "unavailable_report": "never_fake_persistence"
+  },
+  "note": "This policy is a design draft aligned to registry v1.0. Rust enforces narrower actual grants/feature flags, risk and confirmations. Owner-only methods here are AI-exclusion defaults, not blanket owner permission. Future tools require reviewed versioned policy change/tests. R2 proposals/requests permit recording only, never executing external action."
+}
