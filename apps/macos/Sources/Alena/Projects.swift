@@ -9,6 +9,11 @@ struct ProjectMenu: View {
 
     private var projects: [Workspace] { store.workspaces.filter { $0.localPath?.isEmpty == false } }
 
+    /// The chosen project, when its folder was moved or deleted.
+    private var lost: Workspace? {
+        projects.first { $0.id == widgets.project && !FileManager.default.fileExists(atPath: ($0.localPath! as NSString).expandingTildeInPath) }
+    }
+
     var body: some View {
         Menu {
             Picker("Project", selection: $widgets.project) {
@@ -17,8 +22,11 @@ struct ProjectMenu: View {
             }
             .pickerStyle(.inline).labelsHidden()
             Button(L("Add project…", "Tambah project…"), action: add).disabled(!store.writable)
+            if let lost {
+                Button(L("Folder not found: locate it…", "Folder tidak ditemukan: cari…")) { relocate(lost) }.disabled(!store.writable)
+            }
         } label: {
-            Label(projects.first { $0.id == widgets.project }?.name ?? L("All projects", "Semua project"), systemImage: "folder")
+            Label(projects.first { $0.id == widgets.project }?.name ?? L("All projects", "Semua project"), systemImage: lost == nil ? "folder" : "folder.badge.questionmark")
         }
         .fixedSize()
         .accessibilityIdentifier("project-menu")
@@ -28,14 +36,25 @@ struct ProjectMenu: View {
         }
     }
 
-    /// Choosing a folder is the whole setup: a workspace for it, and Claude started there.
-    private func add() {
+    private func chooseFolder(_ prompt: String) -> URL? {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
-        panel.prompt = L("Add project", "Tambah project")
+        panel.prompt = prompt
         NSApp.activate(ignoringOtherApps: true)
-        guard panel.runModal() == .OK, let folder = panel.url else { return }
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+
+    private func relocate(_ project: Workspace) {
+        guard let folder = chooseFolder(L("Use this folder", "Pakai folder ini")) else { return }
+        Task {
+            await store.send("workspaces.update", ["workspace_id": project.id, "expected_version": project.version, "patch": ["local_path": folder.path]])
+        }
+    }
+
+    /// Choosing a folder is the whole setup: a workspace for it, and Claude started there.
+    private func add() {
+        guard let folder = chooseFolder(L("Add project", "Tambah project")) else { return }
         Task {
             if let existing = store.workspaces.first(where: { $0.localPath == folder.path }) {
                 widgets.project = existing.id

@@ -551,7 +551,7 @@ pub async fn handle(ctx: &mut Ctx<'_>, method: &str, p: Value) -> Result<Value> 
             let offset: i64 = p.cursor.and_then(|c| c.parse().ok()).unwrap_or(0);
             let mut items = all(
                 ctx.tx,
-                "SELECT a.id, a.kind, a.risk, a.question, a.expires_at, a.created_at, a.can_direct_respond, a.run_id, t.title AS task_title, t.workspace_id, \
+                "SELECT a.id, a.kind, a.risk, a.question, a.expires_at, a.created_at, a.can_direct_respond, a.run_id, a.agent_session_id, t.title AS task_title, t.workspace_id, \
                  w.name AS workspace_name, s.display_name AS agent_name, d.decision, j.state AS delivery_state, \
                  CASE WHEN a.status='pending' AND a.expires_at<=?1 THEN 'expired' ELSE a.status END AS status \
                  FROM approval_requests a JOIN task_runs r ON r.id=a.run_id JOIN tasks t ON t.id=r.task_id \

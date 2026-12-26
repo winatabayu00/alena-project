@@ -38,9 +38,15 @@ func priorityText(_ priority: String) -> String {
 }
 
 /// Stale or disconnected agents are never shown as idle.
-func agentState(_ agent: Agent) -> (String, String, Color) {
-    if agent.connectionStatus != "online" || !agent.fresh {
-        return (L("Offline / stale", "Offline / usang"), "wifi.slash", .secondary)
+func agentState(_ agent: Agent, awaiting: Bool = false) -> (String, String, Color) {
+    if agent.connectionStatus != "online" {
+        return (L("Disconnected", "Terputus"), "wifi.slash", .secondary)
+    }
+    if !agent.fresh {
+        return (L("Stale: no recent update", "Usang: belum ada kabar terbaru"), "clock.badge.questionmark", .secondary)
+    }
+    if awaiting {
+        return (L("Awaiting your approval", "Menunggu persetujuan Anda"), "hand.raised", .orange)
     }
     return switch agent.observedState {
     case "working": (L("Working", "Bekerja"), "gearshape.2", .blue)
@@ -52,9 +58,10 @@ func agentState(_ agent: Agent) -> (String, String, Color) {
 }
 
 struct AgentStateLabel: View {
+    @EnvironmentObject var store: AppStore
     let agent: Agent
     var body: some View {
-        let (text, icon, color) = agentState(agent)
+        let (text, icon, color) = agentState(agent, awaiting: store.awaitingApproval(agent))
         Label(text, systemImage: icon).foregroundStyle(color)
     }
 }
@@ -95,4 +102,10 @@ struct ConnectionBanner: View {
 
 extension AppStore {
     var writable: Bool { connection == .online }
+}
+
+extension AppStore {
+    func awaitingApproval(_ agent: Agent) -> Bool {
+        pendingApprovals.contains { $0.agentSessionId == agent.id }
+    }
 }

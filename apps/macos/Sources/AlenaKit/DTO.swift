@@ -146,6 +146,7 @@ public struct ApprovalSummary: Decodable, Identifiable, Sendable {
     public let workspaceId: String?
     public let workspaceName: String?
     public let agentName: String?
+    public let agentSessionId: String?
     public let decision: String?
     public let deliveryState: String?
 }
