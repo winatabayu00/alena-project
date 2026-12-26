@@ -62,6 +62,8 @@ struct TodayWidget: View {
                     else if !task.isManual { Image(systemName: "person").font(.caption).foregroundStyle(Theme.muted) }
                 }
                 .frame(width: 24, height: 24)
+                // A transparent fill takes no clicks; the whole box must.
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(pending.v.contains(task.id) || !store.writable)

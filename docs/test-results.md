@@ -6,9 +6,9 @@ Run everything with `scripts/test.sh`.
 
 | Suite | Result |
 |---|---|
-| `cargo test --workspace` | 68 passed |
-| `swift test` (real `alenad`) | 5 passed |
-| XCUITest: onboarding, add, check, relaunch | 1 passed |
+| `cargo test --workspace` | 71 passed |
+| `swift test` (real `alenad`) | 6 passed |
+| XCUITest: add and relaunch, widget checkbox, settings (rename, PM token, automation rule) | 3 passed; one unexplained failure of the first in one run, not reproduced |
 | `scripts/smoke.py` (real Herdr, stand-in agent process) | passed |
 | CI, Linux | passed |
 | CI, macOS and Swift | passed; one earlier run failed because GitHub had no runner |
@@ -96,8 +96,5 @@ Deviations: SF Symbol `bird` stands in for the brand mark; the Today widget keep
 A separate reviewer examined the branch and reported 2 critical, 15 important and several minor findings. Core findings were reproduced as failing tests (`crates/application/tests/review.rs`) and then fixed. Swift findings are fixed by code and a build; they have no automated test.
 
 Still open:
-- Attachments are not part of backups or sync (documented in the user guide).
-- `data.export` larger than about 9 MB fails in the app.
-- One serial connection carries all app calls, so a slow `git.status` or encrypted export delays others.
-- Touch ID, display unplug and notification clicks were not exercised on a real device.
-- A widget's own checkbox is not covered by XCUITest; the test drives the main window.
+- Touch ID, display unplug, notification clicks and layout profiles were not exercised on a real device.
+- Reconcile and the Decision sheet's "Open terminal" have no UI test: they need a live agent.

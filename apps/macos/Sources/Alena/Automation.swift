@@ -24,7 +24,9 @@ struct AutomationSection: View {
                     }
                     Spacer()
                     Toggle(L("On", "Aktif"), isOn: Binding(get: { rule.enabled != 0 }, set: { on in enable(rule, on) }))
-                        .toggleStyle(.switch).labelsHidden().accessibilityLabel(L("Rule enabled", "Aturan aktif"))
+                        .toggleStyle(.switch).labelsHidden()
+                        .accessibilityLabel(L("Rule \(rule.name) enabled", "Aturan \(rule.name) aktif"))
+                        .accessibilityIdentifier("rule-enabled")
                     Button(L("Dry run", "Uji coba")) {
                         Task {
                             let result = await store.raw("automation.preview", ["id": rule.id])
@@ -37,6 +39,7 @@ struct AutomationSection: View {
             }
             if !preview.v.isEmpty { Text(verbatim: preview.v).font(.caption) }
             TextField(L("Rule name", "Nama aturan"), text: $name.v)
+                .accessibilityLabel(L("Rule name", "Nama aturan"))
             Picker(L("Workspace", "Workspace"), selection: $workspace.v) {
                 ForEach(store.workspaces) { Text(verbatim: $0.name).tag($0.id) }
             }
@@ -53,6 +56,7 @@ struct AutomationSection: View {
                 }
             }
             TextField(kind.v == "propose_dispatch" ? L("Prompt", "Prompt") : L("Title", "Judul"), text: $text.v)
+                .accessibilityLabel(kind.v == "propose_dispatch" ? L("Prompt", "Prompt") : L("Title", "Judul"))
             // Saved switched off; the owner turns it on after a dry run.
             Button(L("Save rule (off)", "Simpan aturan (mati)")) { save(enabled: false) }.disabled(!complete)
             Button(L("Save rule and turn on", "Simpan aturan dan aktifkan")) { save(enabled: true) }.disabled(!complete)
@@ -102,6 +106,7 @@ struct PortableSection: View {
     var body: some View {
         Section(L("Encrypted backup and folder sync", "Backup terenkripsi dan sinkron folder")) {
             SecureField(L("Passphrase (12+ characters, not stored)", "Frasa sandi (12+ karakter, tidak disimpan)"), text: $passphrase.v)
+                .accessibilityLabel(L("Passphrase (12+ characters, not stored)", "Frasa sandi (12+ karakter, tidak disimpan)"))
             Text(L("Without the passphrase the file cannot be recovered. Sync replaces the whole database; it does not merge.", "Tanpa frasa sandi file tidak bisa dipulihkan. Sinkron mengganti seluruh database, tidak menggabungkan.")).font(.caption)
             HStack {
                 Button(L("Export encrypted…", "Ekspor terenkripsi…")) { exportSealed() }
@@ -117,7 +122,9 @@ struct PortableSection: View {
                 }
             }
             TextField(L("Update manifest URL (https)", "URL manifest pembaruan (https)"), text: $updateURL.v)
+                .accessibilityLabel(L("Update manifest URL (https)", "URL manifest pembaruan (https)"))
             TextField(L("Update public key (hex)", "Public key pembaruan (hex)"), text: $updateKey.v)
+                .accessibilityLabel(L("Update public key (hex)", "Public key pembaruan (hex)"))
             HStack {
                 Button(L("Save", "Simpan")) {
                     Task { await store.send("settings.update", ["key": "update", "value": ["url": updateURL.v, "public_key": updateKey.v]]) }
