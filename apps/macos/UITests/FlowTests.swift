@@ -127,28 +127,32 @@ final class FlowTests: XCTestCase {
     func testTheSixMenusSwitchViewsAndKeepTheDraft() throws {
         let app = try app()
         app.launchEnvironment["ALENA_FLOAT_WIDGETS"] = "1"
-        // The app remembers the last menu, so start from a known one.
-        app.launchArguments = ["-route", "plan"]
         onboard(app)
+        // Floating test widgets cover the main window, so work in the Today widget only.
         let main = mainWindow(app)
-        let field = main.textFields["Add a task…"].firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 10))
-        main.checkBoxes["Agent"].firstMatch.click()
-        field.click()
-        field.typeText("Hand me over\n")
-        XCTAssertTrue(main.staticTexts["Hand me over"].firstMatch.waitForExistence(timeout: 10))
         app.typeKey("w", modifierFlags: .command)
         XCTAssertTrue(main.waitForNonExistence(timeout: 10))
+        let today = app.descendants(matching: .any).matching(identifier: "widget-today").firstMatch
+        XCTAssertTrue(today.waitForExistence(timeout: 10))
+        let agent = today.checkBoxes["Agent"]
+        agent.click()
+        XCTAssertEqual(agent.value as? Int, 1, "the task goes to an agent")
+        let field = today.textFields["Add a task…"]
+        field.click()
+        field.typeText("Hand me over\n")
+        XCTAssertTrue(today.buttons["Complete Hand me over"].waitForExistence(timeout: 10))
 
         for route in ["plan", "delegate", "monitor", "approve", "review", "report"] {
             XCTAssertTrue(app.buttons["nav-\(route)"].waitForExistence(timeout: 10), "\(route) is always there")
         }
+        // The app remembers the last menu, so start from a known one.
+        app.buttons["nav-plan"].click()
         XCTAssertTrue(app.buttons["nav-plan"].isSelected)
         app.buttons["nav-review"].click()
         XCTAssertTrue(app.staticTexts["No report is waiting for review."].waitForExistence(timeout: 10))
         app.buttons["nav-delegate"].click()
         XCTAssertTrue(app.buttons["nav-delegate"].isSelected)
-        let candidate = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Hand me over'")).firstMatch
+        let candidate = app.buttons["delegate-candidate"].firstMatch
         XCTAssertTrue(candidate.waitForExistence(timeout: 10))
         candidate.click()
         let prompt = app.textFields.matching(NSPredicate(format: "value CONTAINS 'Hand me over'")).firstMatch

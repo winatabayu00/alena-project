@@ -140,6 +140,10 @@ struct WidgetHost: View {
         .overlay(RoundedRectangle(cornerRadius: Theme.widgetRadius).stroke(Theme.border, lineWidth: 1))
         .environment(\.colorScheme, .dark)
         .onHover { hovering.v = $0 }
+        // Lets VoiceOver (and UI tests) tell one widget from another.
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("widget-\(kind.rawValue)")
+        .accessibilityLabel(kind.title)
     }
 
     @ViewBuilder private var trailing: some View {

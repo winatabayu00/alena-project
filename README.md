@@ -1,5 +1,7 @@
 # Alena — Master Product & Engineering Blueprint
 **Versi dokumen:** 1.0 · 26 Desember 2026  
+
+Status per fitur: [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md). Spesifikasi induk: [docs/MASTER_IMPLEMENTATION_PROMPT.md](docs/MASTER_IMPLEMENTATION_PROMPT.md).
 **Status:** baseline disetujui pada percakapan; detail engineering adalah rancangan implementasi, belum merupakan aplikasi yang sudah dibangun.  
 **Target:** standalone, local-first macOS workspace.  
 **Bahasa UI awal:** Bahasa Indonesia dan English (fallback English).

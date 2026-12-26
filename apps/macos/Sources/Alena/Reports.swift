@@ -20,6 +20,10 @@ struct ReportsScreen: View {
     }
 
     @ViewBuilder private var exports: some View {
+        Button(L("Copy", "Salin")) {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(markdown.v, forType: .string)
+        }.fixedSize()
         Button(L("Export Markdown", "Ekspor Markdown")) { export(Data(markdown.v.utf8), "alena-report.md") }.fixedSize()
         Button(L("Export JSON", "Ekspor JSON")) { export(json.v, "alena-report.json") }.fixedSize()
     }

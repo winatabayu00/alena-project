@@ -464,3 +464,34 @@ async fn qa17_24_high_risk_requests_cannot_be_approved_here() {
     h.ok("approvals.decide", decide(&detail, "reject", None))
         .await;
 }
+
+/// The Delegate view shows everything that will be typed into the terminal, not only the owner's text.
+#[tokio::test]
+async fn the_dispatch_preview_is_what_gets_appended() {
+    let h = Harness::new().await;
+    let w = h.workspace("Preview").await;
+    let (task, params) = dispatch_params(&h, &w).await;
+    let preview = h
+        .ok("runs.dispatch_preview", json!({ "task_id": task }))
+        .await["appended"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let run = h.ok("runs.dispatch", params).await["run_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    h.tick_until("runs.get", json!({ "run_id": run }), |_| {
+        !h.runtime.lock().unwrap().sent.is_empty()
+    })
+    .await;
+    let sent = format!("{:?}", h.runtime.lock().unwrap().sent);
+    let expected = preview.replace("<run-id>", &run);
+    assert!(sent.contains(expected.lines().last().unwrap()), "{sent}");
+    assert!(
+        sent.contains(&format!("agent report --run {run}"))
+            && preview.contains("agent report --run <run-id>")
+    );
+    let ai = h.err(&h.cli, "runs.report", json!({})).await;
+    assert_eq!(ai, Code::Forbidden);
+}

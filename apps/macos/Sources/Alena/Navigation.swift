@@ -11,11 +11,11 @@ enum Route: String, CaseIterable, Identifiable {
 
     var hint: String {
         switch self {
-        case .plan: L("Today's focus", "Fokus hari ini")
-        case .delegate: L("Hand to an agent", "Serahkan ke agent")
-        case .monitor: L("Work in progress", "Pekerjaan berjalan")
-        case .approve: L("Your decisions", "Keputusan Anda")
-        case .review: L("Check results", "Periksa hasil")
+        case .plan: L("Daily checklist", "Checklist harian")
+        case .delegate: L("Instruct an agent", "Instruksi ke agent")
+        case .monitor: L("Work progress", "Progres pekerjaan")
+        case .approve: L("Choose an action", "Pilih tindakan")
+        case .review: L("Verify results", "Verifikasi hasil")
         case .report: L("Daily summary", "Ringkasan harian")
         }
     }

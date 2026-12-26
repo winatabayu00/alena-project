@@ -124,6 +124,7 @@
         "subtasks.set_checked",
         "subtasks.delete",
         "runs.get",
+        "runs.dispatch_preview",
         "runs.list",
         "reports.get",
         "notes.list",

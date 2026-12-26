@@ -126,6 +126,10 @@ struct AgentsWidget: View {
                         pill(agent)
                     }
                     Spacer()
+                    if agent.connectionStatus == "online" {
+                        Button { Task { await store.send("agents.open_origin", ["target_session_id": agent.id]) } } label: { Image(systemName: "arrow.up.forward.app") }
+                            .buttonStyle(.plain).accessibilityLabel(L("Open terminal for \(agent.displayName)", "Buka terminal \(agent.displayName)"))
+                    }
                 }
             }
         }
@@ -254,7 +258,7 @@ struct AssistantWidget: View {
         switch route {
         case .plan: PlanView()
         case .delegate: DelegateView()
-        case .monitor: RunList(runs: store.runs.filter { ["assigned", "running", "blocked"].contains($0.state) }, empty: L("No agent is working right now.", "Tidak ada agent yang sedang bekerja."))
+        case .monitor: MonitorView()
         case .approve: DecisionsScreen().scrollContentBackground(.hidden)
         case .review: RunList(runs: store.runsToReview, empty: L("No report is waiting for review.", "Tidak ada laporan yang menunggu review."))
         case .report: ReportsScreen()
@@ -274,28 +278,33 @@ struct PlanView: View {
         return open.min { (rank[$0.priority] ?? 2, $0.isManual ? 1 : 0) < (rank[$1.priority] ?? 2, $1.isManual ? 1 : 0) }
     }
 
+    /// "today", "inbox" or a workspace id.
+    @StateObject private var scope = Box("today")
+
+    private var listScope: TaskListScreen.Scope {
+        scope.v == "today" ? .today : scope.v == "inbox" ? .inbox : .workspace(scope.v)
+    }
+
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 10) {
                 Text(greeting).font(.system(size: 27, weight: .semibold))
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Alena").font(.headline)
-                    Text(verbatim: summary)
-                }.inset()
+                Text(verbatim: summary).foregroundStyle(Theme.muted).lineLimit(2)
                 if let task = priority {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(L("Priority", "Prioritas")).font(.callout).foregroundStyle(Theme.muted)
-                        Text(verbatim: task.title).font(.headline).lineLimit(3)
-                        Text(verbatim: "\(task.workspaceName ?? "") · \(priorityText(task.priority))").font(.callout).foregroundStyle(Theme.muted)
-                    }.inset()
                     if !task.isManual, !store.agents.isEmpty {
                         primary(L("Prepare delegation", "Siapkan delegasi"), "arrow.right") { widgets.route = .delegate }
                     } else {
-                        primary(L("Open the task", "Buka task"), "arrow.right") { editing.v = task }
+                        primary(L("Open the priority task", "Buka task prioritas"), "arrow.right") { editing.v = task }
                     }
                 }
+                Picker(L("List", "Daftar"), selection: $scope.v) {
+                    Text(L("Today", "Hari ini")).tag("today")
+                    Text("Inbox").tag("inbox")
+                    ForEach(store.workspaces.filter { $0.mode != "inbox" }) { Text(verbatim: $0.name).tag($0.id) }
+                }
             }
-            .padding(20).frame(maxWidth: .infinity, alignment: .leading)
+            .padding([.horizontal, .top], 20)
+            TaskListScreen(scope: listScope).id(scope.v).scrollContentBackground(.hidden)
         }
         .sheet(item: $editing.v) { TaskEditor(task: $0).environmentObject(store) }
     }
@@ -323,27 +332,72 @@ struct DelegateView: View {
     @EnvironmentObject var store: AppStore
     @StateObject private var chosen = Box("")
 
-    // shortcut: only today's tasks are offered; other dates are dispatched from the Alena window.
-    private var candidates: [TaskItem] { store.today.items.filter { !$0.isManual && !$0.isDone && $0.status != "cancelled" } }
+    @StateObject private var candidates = Box<[TaskItem]>([])
 
     var body: some View {
-        if let task = candidates.first(where: { $0.id == chosen.v }) {
-            DispatchSheet(task: task, close: { chosen.v = "" }).id(task.id).scrollContentBackground(.hidden)
-        } else if candidates.isEmpty {
-            EmptyHint(text: L("No task for an agent today. Add one with the Agent switch.", "Belum ada tugas untuk agent hari ini. Tambahkan dengan sakelar Agent."))
-                .frame(maxHeight: .infinity, alignment: .top)
-        } else {
-            Separated(items: candidates) { task in
-                Button { chosen.v = task.id } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(verbatim: task.title).lineLimit(2)
-                        Text(verbatim: "\(task.workspaceName ?? "") · \(statusText(task.status))").font(.callout).foregroundStyle(Theme.muted)
+        Group {
+            if let task = candidates.v.first(where: { $0.id == chosen.v }) {
+                DispatchSheet(task: task, close: { chosen.v = "" }).id(task.id).scrollContentBackground(.hidden)
+            } else if candidates.v.isEmpty {
+                EmptyHint(text: L("No task for an agent. Add one with the Agent switch.", "Belum ada tugas untuk agent. Tambahkan dengan sakelar Agent."))
+                    .frame(maxHeight: .infinity, alignment: .top)
+            } else {
+                Separated(items: candidates.v) { task in
+                    Button { chosen.v = task.id } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(verbatim: task.title).lineLimit(2)
+                            Text(verbatim: "\(task.workspaceName ?? "") · \(statusText(task.status))").font(.callout).foregroundStyle(Theme.muted)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("delegate-candidate")
                 }
-                .buttonStyle(.plain)
             }
         }
+        .task(id: store.revision) {
+            // shortcut: the first 200 tasks; page when a workspace list grows past that.
+            guard let list = await store.fetch(TaskList.self, "tasks.list", ["limit": 200]) else { return }
+            // A task with a live run cannot be dispatched again, so it is not offered.
+            candidates.v = list.items.filter { !$0.isManual && ["todo", "waiting"].contains($0.status) }
+        }
+    }
+}
+
+/// Live runs with their latest report and a way back to the agent's terminal. No invented percentages.
+struct MonitorView: View {
+    @EnvironmentObject var store: AppStore
+
+    var body: some View {
+        let live = store.runs.filter { ["assigned", "running", "blocked"].contains($0.state) }
+        if live.isEmpty {
+            EmptyHint(text: L("No agent is working right now.", "Tidak ada agent yang sedang bekerja.")).frame(maxHeight: .infinity, alignment: .top)
+        } else {
+            Separated(items: live) { MonitorRow(run: $0) }
+        }
+    }
+}
+
+struct MonitorRow: View {
+    @EnvironmentObject var store: AppStore
+    let run: Run
+    @StateObject private var latest = Box<Report?>(nil)
+
+    var body: some View {
+        let agent = store.agents.first { $0.id == run.agentSessionId }
+        VStack(alignment: .leading, spacing: 6) {
+            RunRow(run: run)
+            if let agent { AgentStateLabel(agent: agent) }
+            if let report = latest.v {
+                Text(verbatim: report.summary).font(.callout).lineLimit(4)
+            } else {
+                Text(L("No report yet.", "Belum ada laporan.")).font(.callout).foregroundStyle(Theme.muted)
+            }
+            if let agent, agent.connectionStatus == "online" {
+                Button(L("Open terminal", "Buka terminal")) { Task { await store.send("agents.open_origin", ["target_session_id": agent.id]) } }
+            }
+        }
+        .task(id: store.revision) { latest.v = await store.fetch(RunDetail.self, "runs.get", ["run_id": run.id])?.reports.last }
     }
 }
 
