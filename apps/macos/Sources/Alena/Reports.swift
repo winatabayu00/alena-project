@@ -11,21 +11,34 @@ struct ReportsScreen: View {
     @StateObject private var json = Box(Data())
     @StateObject private var days = Box<[DayStat]>([])
 
+    @ViewBuilder private var filters: some View {
+        DatePicker(L("Day", "Hari"), selection: $day.v, displayedComponents: .date).fixedSize()
+        Picker(L("Workspace", "Workspace"), selection: $workspace.v) {
+            Text(L("All", "Semua")).tag("")
+            ForEach(store.workspaces) { Text(verbatim: $0.name).tag($0.id) }
+        }.fixedSize()
+    }
+
+    @ViewBuilder private var exports: some View {
+        Button(L("Copy", "Salin")) {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(markdown.v, forType: .string)
+        }.fixedSize()
+        Button(L("Export Markdown", "Ekspor Markdown")) { export(Data(markdown.v.utf8), "alena-report.md") }.fixedSize()
+        Button(L("Export JSON", "Ekspor JSON")) { export(json.v, "alena-report.json") }.fixedSize()
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    DatePicker(L("Day", "Hari"), selection: $day.v, displayedComponents: .date)
-                    Picker(L("Workspace", "Workspace"), selection: $workspace.v) {
-                        Text(L("All", "Semua")).tag("")
-                        ForEach(store.workspaces) { Text(verbatim: $0.name).tag($0.id) }
-                    }
-                    Button(L("Export Markdown", "Ekspor Markdown")) { export(Data(markdown.v.utf8), "alena-report.md") }
-                    Button(L("Export JSON", "Ekspor JSON")) { export(json.v, "alena-report.json") }
+                // One row in the window, two in the narrower workspace.
+                ViewThatFits(in: .horizontal) {
+                    HStack { filters; exports }
+                    VStack(alignment: .leading) { HStack { filters }; HStack { exports } }
                 }
                 Text(L("Completions, last 14 days", "Selesai, 14 hari terakhir")).font(.headline)
                 Chart(days.v) { stat in
-                    BarMark(x: .value("Day", String(stat.date.suffix(5))), y: .value("Completed", stat.completed)).foregroundStyle(accent)
+                    BarMark(x: .value("Day", String(stat.date.suffix(2))), y: .value("Completed", stat.completed)).foregroundStyle(accent)
                 }
                 .frame(height: 140)
                 Text(L("Recorded focus: \(days.v.compactMap(\.focusMs).reduce(0, +) / 60000) min. Days without a session are not counted as zero.", "Fokus tercatat: \(days.v.compactMap(\.focusMs).reduce(0, +) / 60000) menit. Hari tanpa sesi tidak dihitung nol."))

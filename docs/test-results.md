@@ -6,9 +6,9 @@ Run everything with `scripts/test.sh`.
 
 | Suite | Result |
 |---|---|
-| `cargo test --workspace` | 74 passed |
-| `swift test` (real `alenad`) | 7 passed |
-| XCUITest: add and relaunch, widget checkbox, settings (rename, PM token, automation rule) | 3 passed; one unexplained failure of the first in one run, not reproduced |
+| `cargo test --workspace` | 75 passed |
+| `swift test` (real `alenad`) | 9 passed |
+| XCUITest: add and relaunch, widget checkbox, settings (rename, PM token, automation rule), six menus with a kept draft | 4 passed; one unexplained failure of the first in one run, not reproduced |
 | `scripts/smoke.py` (real Herdr, stand-in agent process) | passed |
 | CI, Linux | passed |
 | CI, macOS and Swift | passed; one earlier run failed because GitHub had no runner |
@@ -97,5 +97,6 @@ Deviations: SF Symbol `bird` stands in for the brand mark; the Today widget keep
 A separate reviewer examined the branch and reported 2 critical, 15 important and several minor findings. Core findings were reproduced as failing tests (`crates/application/tests/review.rs`) and then fixed. Swift findings are fixed by code and a build; they have no automated test.
 
 Still open:
+- Blueprint 1.1 menus: two-row layout on a narrow screen, VoiceOver, Spaces and multi-display were not checked on a device; the Plan to Report views were compared by snapshot for Plan, Delegate and Report only.
 - Touch ID, display unplug, notification clicks and layout profiles were not exercised on a real device.
 - Reconcile and the Decision sheet's "Open terminal" have no UI test: they need a live agent.

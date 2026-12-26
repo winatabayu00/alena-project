@@ -8,7 +8,7 @@ Alena should feel like a small, quiet productivity command center that is alread
 | Reference element | Production interpretation |
 |---|---|
 | el-manuk logo/name and Manuk response label | Alena brand and Alena assistant name; do not retain old codename |
-| Six illustrations at top and Previous/Next at bottom | Walkthrough/optional onboarding explaining Plan → Delegate → Monitor → Approve → Review → Report; not required always-on desktop chrome |
+| Six navigation cards at top | Fixed, clickable Alena navigation: Plan, Delegate, Monitor, Approve, Review, Report. Always present while workspace visible. Each is an independent view; Previous/Next walkthrough controls are not part of production UI. |
 | dark teal wallpaper/background | user desktop background belongs to macOS; use matching dark teal surfaces regardless of wallpaper; optional preview background uses gradient tokens |
 | menubar and dock | use genuine system menubar, status item and installed app dock icon; do not draw replicas |
 | island-like status bar at top center | separate compact Alena status panel; phase later per master roadmap, custom status panel not OS Dynamic Island; when hidden, core widgets still work |
@@ -18,11 +18,19 @@ Alena should feel like a small, quiet productivity command center that is alread
 | Demo/Simulasi | display only in explicit demo environment; otherwise truthful current connection state |
 | mint “Siapkan delegasi” | primary preview action; actual send requires owner confirmation according to policy |
 
+## 2.1 Persistent workflow navigation (owner decision v1.1 — mandatory)
+- Place the six menu cards in one horizontal row along the top of the Alena workspace, below the app header and above the status pill / widget content; dark surfaces, icon, title, brief description; active menu mint outline + subtle fill. Match the selected navigation reference. At narrow widths use a two-row grid without hiding any menu.
+- This is production navigation, not a demo wizard or sequential progress stepper. All six destinations are clickable regardless of which task or agent is selected. Opening a menu does not dispatch work, create a task, change task status or grant permission. Previous/Next buttons are removed.
+- Maintain one active route; change the central assistant/content view while Today, Workspaces, Agents and Activity remain present independently. Preserve unsent drafts, selected workspace and filters while switching. Keep latest authoritative task/run state independent of route. Badge counts for actionable approvals and pending reviews must come from Rust; no fabricated counters.
+- Anchor the navigation in the Alena desktop workspace / native header panel, independent of central content scroll; when practical retain placement on the active desktop and after relaunch. It stays available while the workspace is shown, not forced always-on-top of other macOS applications or fullscreen windows. Respect workspace show/hide, Spaces, display safe area, Dock, camera and owner settings. Provide a native main-window equivalent if desktop anchoring is unsupported.
+- Keyboard and VoiceOver access: each destination is a real button with selected state and descriptive accessible label; badge count readable. Track selection separately from workflow state. If there are no actionable requests or no report, show an empty state while keeping the menu usable.
+- Approval and review remain explicit owner-confirmed actions through the trusted Rust path, never triggered by selecting a menu. Users can inspect approvals, reports or tasks at any time and handle multiple concurrent runs independently.
+
 ## 3. Default desktop composition (points, not physical pixels)
 Reference image is 1266 × 1394, with desktop area about 1218 × 1015 pixels. Its proportions guide layout; screenshot coordinates do not directly determine system window points. Baseline design at ~1200 × 900 pt usable desktop; measure actual visible screen rect, Dock, menu bar, safe areas and titlebar on the Mac.
 - Grid ratio approximately 27% : 41% : 27%; left/right equal widths and center wider. 16–24 pt gaps.
 - Reference-inspired widget widths: side 290–320 pt, center 420–480 pt; allow independent user resizing; at narrower widths reduce to 250 pt side and 350 pt center if content allows.
-- Top edges aligned; left stack Today then Workspaces; right stack Agents then Activity; center assistant above empty desktop area. Compact status pill centered if enabled, with clearance from system menubar/camera.
+- Fixed six-menu top navigation, then compact status pill centered if enabled; reserve their height before arranging widgets. Top edges aligned; left stack Today then Workspaces; right stack Agents then Activity; center assistant above empty desktop area. Respect system menubar/camera.
 - Suggested widget starting heights: Today ~360–420 pt; Workspaces ~220–260 pt; assistant ~640–700 pt; Agents ~400–470 pt; Activity ~150–200 pt. Size to actual text and row content; no clipped content or forced empty padding simply to satisfy numeric target.
 - Outer margins around 20–28 pt. Internal padding 18–20 pt. Headers ~52–58 pt including separators; title labels >= 15 pt. Visual hierarchy: one large greeting/heading in assistant, short descriptive body, inset recommendation panel, one prominent CTA.
 - Use independent, persistent AppKit window layout (SwiftUI content via hosting view/controller as appropriate); default composition only, not a permanently locked grid. Drag, resize, lock, hide, reset, restore multi-display normalized placement. Widget visibility is owner controlled and persisted.
@@ -70,7 +78,7 @@ Main window is complementary, not new primary visual direction. Reuse dark teal/
 ## 7. Motion and interaction
 - Checkbox acknowledges real state; subtle 120–160 ms check/fade; pending until response.
 - Widget hover/focus border changes subtle (~120 ms). Do not float or continuously pulse simultaneously.
-- Assistant state transition content fade/slide ~180–240 ms; preserve layout stability and focus. Scroll if necessary.
+- Central route transition fade/slide ~180–240 ms; preserve navigation and side widgets, layout stability, draft and focus. Scroll central content if necessary without moving the header.
 - Status pill expand/collapse ~180 ms; avoid springs causing jitter, repeated background animation and performance overhead.
 - Prefer OS-native alerts/notifications with explicit privacy settings; don't show secrets/raw output in previews; avoid click-through actions that cannot authenticate owner confirmation.
 - Reduce Motion disables optional position/scale animations; keep state changes immediately understandable. Maintain focus and keyboard navigation, VoiceOver labels, minimum comfortably clickable target ~32 pt desktop depending on control, contrast review. Two modes for widget edit lock versus interactive task controls; drag only on designated region, no accidental move while checking items.
@@ -102,6 +110,7 @@ Main window is complementary, not new primary visual direction. Reuse dark teal/
 ### Visual review checklist
 - [ ] All labels use Alena, no previous codename in production.
 - [ ] Default three-column hierarchy and dark teal/mint match owner image; native widgets individually manageable.
+- [ ] All six top navigation cards always present and click directly in any order; active route highlighted; route switching never mutates task/run or grants permission. Central content changes, side widgets and draft persist. Previous/Next absent. Verify anchored position, narrow widths, keyboard and no global overlay interference.
 - [ ] Primary CTA and status design consistent; no unrelated sidebar-first default screen.
 - [ ] No duplicated fabricated macOS chrome, demo labels only when truly simulating.
 - [ ] No unreadable truncation, clipping, overlap, focus theft or controls hidden by Dock/notch.

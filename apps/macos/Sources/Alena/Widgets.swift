@@ -50,16 +50,24 @@ enum WidgetKind: String, CaseIterable, Identifiable {
     }
 }
 
+/// Centered at the top of the screen; two rows of three when six cards do not fit side by side.
+func navigationFrame(in area: NSRect) -> NSRect {
+    let full = 2 * Theme.sideWidth + Theme.assistantWidth + 2 * Theme.gap
+    let wide = area.width >= 6 * 150 + 5 * 12
+    let width = min(full, area.width - 24), height: CGFloat = wide ? 72 : 156
+    return NSRect(x: area.midX - width / 2, y: area.maxY - 8 - height, width: width, height: height)
+}
+
 /// Three columns as in the reference; narrower screens shrink, then drop to two columns.
-func defaultLayout(in area: NSRect) -> [WidgetKind: NSRect] {
+func defaultLayout(in area: NSRect, pill: Bool) -> [WidgetKind: NSRect] {
     let wide = area.width >= 2 * Theme.sideWidth + Theme.assistantWidth + 2 * Theme.gap + 2 * Theme.outerMargin
     let side: CGFloat = wide ? Theme.sideWidth : 250
     let center: CGFloat = wide ? Theme.assistantWidth : 350
     let three = area.width >= 2 * side + center + 2 * Theme.gap
     let total = three ? 2 * side + center + 2 * Theme.gap : side + center + Theme.gap
     let left = area.minX + max(0, (area.width - total) / 2)
-    // Room above the columns for the status pill.
-    let top = area.maxY - 64
+    // Room above the columns for the navigation bar, then the status pill.
+    let top = navigationFrame(in: area).minY - (pill ? 60 : Theme.gap)
     let room = top - area.minY - 12
     func fit(_ first: CGFloat, _ second: CGFloat) -> (CGFloat, CGFloat) {
         let scale = min(1, (room - Theme.gap) / (first + second))
@@ -132,6 +140,10 @@ struct WidgetHost: View {
         .overlay(RoundedRectangle(cornerRadius: Theme.widgetRadius).stroke(Theme.border, lineWidth: 1))
         .environment(\.colorScheme, .dark)
         .onHover { hovering.v = $0 }
+        // Lets VoiceOver (and UI tests) tell one widget from another.
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("widget-\(kind.rawValue)")
+        .accessibilityLabel(kind.title)
     }
 
     @ViewBuilder private var trailing: some View {
@@ -192,6 +204,11 @@ final class WidgetController: NSObject, ObservableObject, NSWindowDelegate {
     private var panels: [String: WidgetPanel] = [:]
     private var rendered: [String: String] = [:]
     private var saving: [String: Task<Void, Never>] = [:]
+    private var navigation: WidgetPanel?
+    /// Which of the six views the assistant widget shows. Only a view: it changes no task or run.
+    @Published var route = Route(rawValue: UserDefaults.standard.string(forKey: "route") ?? "") ?? .plan {
+        didSet { UserDefaults.standard.set(route.rawValue, forKey: "route") }
+    }
     /// Menu bar "hide all" leaves the saved layout untouched.
     @Published var hidden = false { didSet { sync() } }
 
@@ -210,7 +227,7 @@ final class WidgetController: NSObject, ObservableObject, NSWindowDelegate {
     /// Put the given widgets where the reference has them, creating the ones not there yet.
     func arrange(_ kinds: [WidgetKind]) {
         guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
-        let layout = defaultLayout(in: screen.visibleFrame)
+        let layout = defaultLayout(in: screen.visibleFrame, pill: store.flag("island"))
         for kind in kinds {
             guard let r = layout[kind] else { continue }
             let frame = WidgetFrame(x: r.minX, y: r.minY, w: r.width, h: r.height)
@@ -225,7 +242,7 @@ final class WidgetController: NSObject, ObservableObject, NSWindowDelegate {
     #if DEBUG
     /// Draws our own panels into one PNG for visual review, without any screen capture.
     func snapshot(to url: URL) {
-        let shown = panels.values.filter(\.isVisible)
+        let shown = (Array(panels.values) + [navigation].compactMap { $0 }).filter(\.isVisible)
         guard let first = shown.first else { return }
         let bounds = shown.reduce(first.frame) { $0.union($1.frame) }.insetBy(dx: -24, dy: -24)
         let image = NSImage(size: bounds.size)
@@ -264,7 +281,7 @@ final class WidgetController: NSObject, ObservableObject, NSWindowDelegate {
             let area = screen.visibleFrame
             let offset = Double(store.widgets.count) * 28
             let size = kind.size.0
-            let r = defaultLayout(in: area)[kind] ?? NSRect(x: area.minX + 40 + offset, y: area.maxY - size.height - 40 - offset, width: size.width, height: size.height)
+            let r = defaultLayout(in: area, pill: store.flag("island"))[kind] ?? NSRect(x: area.minX + 40 + offset, y: area.maxY - size.height - 40 - offset, width: size.width, height: size.height)
             create(kind, frame: WidgetFrame(x: r.minX, y: r.minY, w: r.width, h: r.height))
         }
     }
@@ -297,8 +314,50 @@ final class WidgetController: NSObject, ObservableObject, NSWindowDelegate {
         return rect
     }
 
+    /// Clicking a menu shows its view, bringing the assistant widget back if it was hidden.
+    func open(_ route: Route) {
+        self.route = route
+        if !isShown(.assistant) { setShown(.assistant, true) }
+    }
+
+    /// The bar is part of the workspace: there when widgets are, never above other apps, never draggable.
+    private func syncNavigation(visible: Bool) {
+        guard visible, let screen = NSScreen.main ?? NSScreen.screens.first else {
+            navigation?.orderOut(nil)
+            navigation = nil
+            return
+        }
+        let frame = navigationFrame(in: screen.visibleFrame)
+        if let navigation {
+            if navigation.frame != frame { navigation.setFrame(frame, display: true) }
+            return
+        }
+        let panel = WidgetPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = false
+        panel.level = desktopLevel
+        panel.collectionBehavior = [.ignoresCycle, .stationary, store.flag("widgets_all_spaces", default: true) ? .canJoinAllSpaces : .moveToActiveSpace]
+        panel.contentView = FirstClickView(rootView: NavigationBar().environmentObject(store).environmentObject(self))
+        panel.orderFrontRegardless()
+        navigation = panel
+    }
+
+    /// Just above the desktop icons and below ordinary windows.
+    private var desktopLevel: NSWindow.Level {
+        #if DEBUG
+        // UI tests cannot click a desktop-level panel that other windows cover.
+        if ProcessInfo.processInfo.environment["ALENA_FLOAT_WIDGETS"] != nil { return .floating }
+        #endif
+        return NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
+    }
+
+    var navigationHeight: CGFloat { navigation?.frame.height ?? 0 }
+
     func sync() {
         let wanted = hidden ? [] : instances.filter { $0.visible != 0 && WidgetKind(rawValue: $0.widgetType) != nil }
+        syncNavigation(visible: !wanted.isEmpty)
         for (id, panel) in panels where !wanted.contains(where: { $0.id == id }) {
             panel.delegate = nil
             panel.orderOut(nil)
@@ -322,15 +381,10 @@ final class WidgetController: NSObject, ObservableObject, NSWindowDelegate {
                 panel.isReleasedWhenClosed = false
                 panel.minSize = kind.size.1
                 panel.styleMask = w.locked != 0 ? [.borderless, .nonactivatingPanel] : [.borderless, .nonactivatingPanel, .resizable]
-                // Desktop mode sits just above the desktop icons and below ordinary windows.
-                panel.level = w.mode == "floating" ? .floating : NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
+                panel.level = w.mode == "floating" ? .floating : desktopLevel
                 var behavior: NSWindow.CollectionBehavior = [.ignoresCycle]
                 behavior.insert(store.flag("widgets_all_spaces", default: true) ? .canJoinAllSpaces : .moveToActiveSpace)
                 if w.mode != "floating" { behavior.insert(.stationary) }
-                #if DEBUG
-                // UI tests cannot click a desktop-level panel that other windows cover.
-                if ProcessInfo.processInfo.environment["ALENA_FLOAT_WIDGETS"] != nil { panel.level = .floating }
-                #endif
                 panel.collectionBehavior = behavior
                 let id = w.id
                 panel.contentView = FirstClickView(rootView: WidgetHost(kind: kind, locked: w.locked != 0) { [weak self] in
@@ -346,6 +400,7 @@ final class WidgetController: NSObject, ObservableObject, NSWindowDelegate {
     }
 
     @objc private func screensChanged() {
+        syncNavigation(visible: navigation != nil)
         for w in store.widgets where panels[w.id] != nil { panels[w.id]?.setFrame(visibleRect(w), display: true) }
     }
 

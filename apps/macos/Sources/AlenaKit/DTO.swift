@@ -57,6 +57,7 @@ public struct Run: Decodable, Identifiable, Sendable {
     public let version: Int
     public let taskTitle: String?
     public let agentName: String?
+    public let agentSessionId: String?
     public let deliveryState: String?
     public let latestReportId: String?
     public let failureReason: String?

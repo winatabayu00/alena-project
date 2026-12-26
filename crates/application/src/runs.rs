@@ -29,6 +29,12 @@ struct Propose {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Preview {
+    task_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Dispatch {
     task_id: String,
     target_session_id: String,
@@ -187,6 +193,16 @@ fn prompt_text(value: &str) -> Result<String> {
     domain::text("prompt", value, 16_000)
 }
 
+/// What Alena adds under the owner's prompt, so the run can report back.
+fn report_instructions(run_id: &str, task_id: &str) -> String {
+    let cli = crate::auth::shell_quote(&crate::auth::cli_path());
+    format!(
+        "\n\n---\nAlena run {run_id} (task {task_id}). Report with:\n  {cli} agent report --run {run_id} --seq 1 --kind progress --summary \"...\"\n\
+         Finish with --kind completion --outcome success|partial|failure|unknown. Ask decisions with `{cli} agent request --run {run_id} --request-file FILE`.\n\
+         A report never completes the task; the owner reviews it."
+    )
+}
+
 /// The credential goes to a private file, never into a prompt, argv or log.
 async fn enroll(app: &App, ctx: &mut Ctx<'_>, run_id: &str) -> Result<String> {
     let secret = new_secret()?;
@@ -281,13 +297,7 @@ async fn dispatch_cmd(app: &App, ctx: &mut Ctx<'_>, p: Value) -> Result<Value> {
     let mut text = prompt;
     if p.enroll {
         enroll(app, ctx, &run_id).await?;
-        let cli = crate::auth::shell_quote(&crate::auth::cli_path());
-        text.push_str(&format!(
-            "\n\n---\nAlena run {run_id} (task {}). Report with:\n  {cli} agent report --run {run_id} --seq 1 --kind progress --summary \"...\"\n\
-             Finish with --kind completion --outcome success|partial|failure|unknown. Ask decisions with `{cli} agent request --run {run_id} --request-file FILE`.\n\
-             A report never completes the task; the owner reviews it.",
-            p.task_id
-        ));
+        text.push_str(&report_instructions(&run_id, &p.task_id));
     }
     exec(
         ctx.tx,
@@ -643,6 +653,13 @@ pub async fn handle(app: &App, ctx: &mut Ctx<'_>, method: &str, p: Value) -> Res
         }
         "runs.report" => report(ctx, p).await,
         "reviews.submit" => review(ctx, p).await,
+        "runs.dispatch_preview" => {
+            let p: Preview = params(p)?;
+            let task = tasks::find(ctx, &p.task_id).await?;
+            Ok(
+                json!({ "appended": report_instructions("<run-id>", task["id"].as_str().unwrap_or_default()) }),
+            )
+        }
         "runs.get" => {
             let p: RunId = params(p)?;
             let (mut run, task) = run_row(ctx, &p.run_id).await?;

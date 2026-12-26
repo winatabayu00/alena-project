@@ -1,5 +1,5 @@
 {
-  "version": "1.0",
+  "version": "1.1",
   "theme": "dark-teal-mint",
   "source": "reference/Alena_Approved_Visual_Reference.webp",
   "notes": "Palette sampled or estimated from the supplied image; semantic status colors and sizes proposed for native implementation. Validate contrast, system font scaling and actual macOS appearance.",
@@ -27,9 +27,56 @@
     "statusPill": "#071215",
     "progressTrack": "#314D53"
   },
-  "spacingPt": {"micro": 4, "xs": 8, "sm": 12, "md": 16, "lg": 20, "xl": 24, "xxl": 32},
-  "radiusPt": {"widget": 20, "inset": 14, "button": 11, "pill": 999},
-  "typePt": {"caption": 13, "body": 15, "widgetHeader": 16, "headline": 27},
-  "motionMs": {"instantFeedback": 120, "checkbox": 150, "stateChange": 200, "statusPanel": 180},
-  "layout": {"sideWidthPt": 300, "assistantWidthPt": 450, "gapPt": 20, "outerMarginPt": 24}
+  "spacingPt": {
+    "micro": 4,
+    "xs": 8,
+    "sm": 12,
+    "md": 16,
+    "lg": 20,
+    "xl": 24,
+    "xxl": 32
+  },
+  "radiusPt": {
+    "widget": 20,
+    "inset": 14,
+    "button": 11,
+    "pill": 999
+  },
+  "typePt": {
+    "caption": 13,
+    "body": 15,
+    "widgetHeader": 16,
+    "headline": 27
+  },
+  "motionMs": {
+    "instantFeedback": 120,
+    "checkbox": 150,
+    "stateChange": 200,
+    "statusPanel": 180
+  },
+  "layout": {
+    "sideWidthPt": 300,
+    "assistantWidthPt": 450,
+    "gapPt": 20,
+    "outerMarginPt": 24
+  },
+  "navigation": {
+    "persistent": true,
+    "destinations": [
+      "Plan",
+      "Delegate",
+      "Monitor",
+      "Approve",
+      "Review",
+      "Report"
+    ],
+    "placement": "workspace_top",
+    "gapPt": 12,
+    "cardRadiusPt": 14,
+    "cardMinHeightPt": 72,
+    "activeBorder": "#ABE9C9",
+    "activeFill": "#1D333C",
+    "alwaysOnTopOtherApps": false,
+    "independentRouteState": true
+  }
 }

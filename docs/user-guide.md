@@ -14,6 +14,7 @@ Choose starter widgets or **Try the demo**. The demo uses a separate data folder
 
 ## Daily use
 - **Today / Inbox / Workspaces**: add, check off and edit tasks. Agent "idle" or "done" never completes a task; you review the report.
+- **Six menus** above the widgets: Plan, Delegate, Monitor, Approve, Review, Report. Each only changes what the assistant widget shows; nothing is sent or approved by opening one. Choose *Reset layout* if widgets saved earlier sit under the bar.
 - **Widgets**: turn on in Settings. Drag by the header. Lock or float each one.
 - **Agents**: connect a Herdr session, a file inbox or tmux, link it to a workspace, then dispatch with a confirmation.
 - **Decisions**: agent requests appear here. Approving needs Touch ID or your password and must be enabled in Settings. Otherwise answer in the agent's own terminal.

@@ -196,7 +196,7 @@ final class AppModel {
 
     private func apply() {
         widgets.sync()
-        island.sync(store: store) { [weak self] in self?.showMain() }
+        island.sync(store: store, below: widgets.navigationHeight) { [weak self] in self?.showMain() }
         Notifier.shared.attention(store.pendingApprovals, enabled: store.flag("notifications"), quiet: isQuiet(store.settings["quiet_hours"]))
     }
 }

@@ -1,5 +1,5 @@
 # Alena — UI/UX Design Blueprint
-Version 1.0 · visual direction selected by owner · 26 December 2026
+Version 1.1 · visual direction selected by owner · 26 December 2026
 
 **Primary reference:** [Alena_Approved_Visual_Reference.webp](reference/Alena_Approved_Visual_Reference.webp) — the exact owner-supplied image, retained unchanged. It uses the old codename; all production product and assistant labels must read **Alena**.
 
@@ -11,4 +11,4 @@ The desktop-first, three-column dark-teal / mint direction supersedes alternativ
 - IMPLEMENTATION_PROMPT.md: precise instruction to coding agent.
 - reference/Alena_Approved_Visual_Reference.webp: original reference.
 
-Start with the reference, then the spec. The top stage illustration and bottom Previous/Next navigation depict a design walkthrough; they are not permanent desktop controls. The mock menubar and dock represent operating-system context, not custom copies of macOS UI. Use real native controls. Default placements should resemble the reference while supporting individually movable widgets.
+Start with the reference, then the spec. **Owner update v1.1:** Plan, Delegate, Monitor, Approve, Review, Report are permanent, clickable top navigation in the actual Alena workspace. The active menu changes the central content; side widgets stay visible. They are independent views, not a gated wizard. Remove Previous/Next walkthrough controls in production. The navigation is anchored within the Alena workspace, not forced above other applications. The mock menubar and dock represent operating-system context, not custom copies of macOS UI. Use real native controls. Default placements should resemble the reference while supporting individually movable widgets.

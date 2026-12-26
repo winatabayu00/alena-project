@@ -36,6 +36,7 @@ public final class AppStore: ObservableObject {
     }
 
     public var pendingApprovals: [ApprovalSummary] { approvals.filter { $0.status == "pending" } }
+    public var runsToReview: [Run] { runs.filter { $0.taskStatus == "awaiting_review" && $0.state == "reported" } }
     public var inbox: Workspace? { workspaces.first { $0.mode == "inbox" } }
     public func flag(_ key: String, default value: Bool = false) -> Bool { settings[key] as? Bool ?? value }
     public func string(_ key: String) -> String? { settings[key] as? String }

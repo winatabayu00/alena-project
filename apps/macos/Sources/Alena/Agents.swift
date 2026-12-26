@@ -7,8 +7,19 @@ struct DispatchSheet: View {
     @Environment(\.dismiss) private var dismiss
     let task: TaskItem
     var proposal: Proposal?
+    /// Set when shown inside the workspace instead of as a sheet.
+    var close: (() -> Void)?
     @StateObject private var target = Box("")
     @StateObject private var prompt = Box("")
+    @StateObject private var criteria = Box("")
+    @StateObject private var appended = Box("")
+
+    /// The owner's words; Alena's report instructions are shown separately below.
+    private var composed: String {
+        criteria.v.isEmpty ? prompt.v : "\(prompt.v)\n\n\(L("Acceptance criteria", "Kriteria penerimaan")):\n\(criteria.v)"
+    }
+
+    private func finish() { if let close { close() } else { dismiss() } }
 
     var body: some View {
         let usable = store.agents.filter { $0.fresh && $0.connectionStatus == "online" && $0.workspaceId == task.workspaceId }
@@ -27,27 +38,34 @@ struct DispatchSheet: View {
                 LabeledContent(L("Observed", "Diamati"), value: agent.observedAt)
             }
             TextField(L("Prompt sent to the agent", "Prompt yang dikirim ke agent"), text: $prompt.v, axis: .vertical).lineLimit(6...14)
+            TextField(L("Acceptance criteria (optional)", "Kriteria penerimaan (opsional)"), text: $criteria.v, axis: .vertical).lineLimit(2...6)
+            if !appended.v.isEmpty {
+                DisclosureGroup(L("Alena adds this below your text", "Alena menambahkan ini di bawah teks Anda")) {
+                    Text(verbatim: appended.v).font(.caption.monospaced()).textSelection(.enabled)
+                }
+            }
             Text(L("This text is typed into the agent's terminal once. It is not retried if the outcome is unknown.", "Teks ini diketik ke terminal agent satu kali. Tidak diulang bila hasilnya tidak diketahui."))
                 .font(.caption).foregroundStyle(.secondary)
             HStack {
                 Spacer()
-                Button(L("Cancel", "Batal")) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(L("Cancel", "Batal")) { finish() }.keyboardShortcut(.cancelAction)
                 Button(L("Send to agent", "Kirim ke agent")) {
                     guard let agent else { return }
                     var params: [String: Any] = [
-                        "task_id": task.id, "target_session_id": agent.id, "prompt": prompt.v,
+                        "task_id": task.id, "target_session_id": agent.id, "prompt": composed,
                         "expected_version": task.version, "target_fingerprint": agent.targetFingerprint,
                         "owner_confirmation": UUID().uuidString,
                     ]
                     if let proposal { params["proposal_id"] = proposal.id }
-                    Task { if await store.send("runs.dispatch", params) { dismiss() } }
+                    Task { if await store.send("runs.dispatch", params) { finish() } }
                 }
                 .disabled(agent == nil || prompt.v.isEmpty || !["idle", "done"].contains(agent?.observedState ?? "") || !store.writable)
             }
             if let error = store.errorMessage { Text(error).foregroundStyle(.red) }
         }
         .formStyle(.grouped)
-        .frame(minWidth: 520, minHeight: 420)
+        .frame(minWidth: close == nil ? 520 : nil, minHeight: close == nil ? 420 : nil)
+        .task { appended.v = await store.raw("runs.dispatch_preview", ["task_id": task.id])?["appended"] as? String ?? "" }
         .onAppear {
             target.v = proposal?.agentSessionId ?? ""
             prompt.v = proposal?.prompt ?? [task.title, task.description].filter { !$0.isEmpty }.joined(separator: "\n\n")
@@ -82,6 +100,7 @@ struct RunInspector: View {
     @StateObject private var detail = Box<RunDetail?>(nil)
     @StateObject private var notes = Box("")
     @StateObject private var override = Box("")
+    @StateObject private var checklist = Box<[Subtask]>([])
 
     var body: some View {
         VStack(alignment: .leading) {
@@ -101,6 +120,14 @@ struct RunInspector: View {
                         ForEach(report.limitations, id: \.self) { Label($0, systemImage: "exclamationmark.circle").font(.caption) }
                         AttachmentList(reportID: report.id)
                     }
+                }
+            }
+            if !checklist.v.isEmpty {
+                Text(L("Review checklist", "Checklist review")).font(.headline)
+                ForEach(checklist.v) { step in
+                    Toggle(isOn: Binding(get: { step.checked != 0 }, set: { on in
+                        Task { await store.send("subtasks.set_checked", ["subtask_id": step.id, "checked": on, "expected_version": step.version]) }
+                    })) { Text(verbatim: step.title) }
                 }
             }
             if run.taskStatus == "awaiting_review", let report = run.latestReportId {
@@ -133,7 +160,10 @@ struct RunInspector: View {
         }
         .padding()
         .frame(minWidth: 560, minHeight: 460)
-        .task(id: store.revision) { detail.v = await store.fetch(RunDetail.self, "runs.get", ["run_id": run.id]) }
+        .task(id: store.revision) {
+            detail.v = await store.fetch(RunDetail.self, "runs.get", ["run_id": run.id])
+            checklist.v = await store.fetch(TaskDetail.self, "tasks.get", ["task_id": run.taskId])?.subtasks ?? []
+        }
     }
 
     private func reconcile(_ outcome: String) {
