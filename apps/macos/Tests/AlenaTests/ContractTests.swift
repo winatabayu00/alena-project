@@ -1,0 +1,120 @@
+import XCTest
+
+@testable import Alena
+@testable import AlenaKit
+
+/// Decodes what a real `alenad` returns, so a renamed field fails here and not in the UI.
+final class ContractTests: XCTestCase {
+    private var home: URL!
+    private var daemon: Process!
+    private var rpc: RPCConnection!
+
+    override func setUp() async throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../..").standardizedFileURL
+        let binary = root.appendingPathComponent("target/debug/alenad")
+        try XCTSkipUnless(FileManager.default.isExecutableFile(atPath: binary.path), "run `cargo build` first")
+        // Short path: a Unix socket name is limited to about 100 bytes.
+        home = URL(fileURLWithPath: "/tmp/al-swift-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        daemon = Process()
+        daemon.executableURL = binary
+        daemon.environment = ["ALENA_HOME": home.path, "HOME": NSHomeDirectory()]
+        daemon.standardError = FileHandle.nullDevice
+        try daemon.run()
+        for _ in 0..<100 where !FileManager.default.fileExists(atPath: home.appendingPathComponent("alenad.sock").path) {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        rpc = RPCConnection(directory: home)
+    }
+
+    override func tearDown() async throws {
+        rpc?.close()
+        daemon?.terminate()
+        daemon?.waitUntilExit()
+        if let home { try? FileManager.default.removeItem(at: home) }
+    }
+
+    private func get<T: Decodable>(_ type: T.Type, _ method: String, _ params: [String: Any] = [:]) async throws -> T {
+        try decode(T.self, from: try await rpc.call(method, params))
+    }
+
+    private struct Ack: Decodable { let id: String }
+
+    func testEveryScreenDecodesRealResponses() async throws {
+        let workspace = try await get(Ack.self, "workspaces.create", ["name": "Swift", "mode": "project", "timezone": "Asia/Jakarta"]).id
+        let task = try await get(Ack.self, "tasks.create", ["workspace_id": workspace, "title": "Decode me", "plan_date": "2026-01-01"]).id
+        _ = try await rpc.call("subtasks.create", ["task_id": task, "title": "step"])
+        _ = try await rpc.call("notes.save", ["workspace_id": workspace, "title": "n", "body": "b"])
+        _ = try await rpc.call("templates.save", ["name": "t", "title": "T", "subtasks": ["a"]])
+        _ = try await rpc.call("memory.save", ["content": "fact"])
+        _ = try await rpc.call("focus.start", [:])
+        _ = try await rpc.call("schedule.save", ["workspace_id": workspace, "title": "b", "start_at": "2026-01-01T01:00:00Z", "end_at": "2026-01-01T02:00:00Z", "timezone": "Asia/Jakarta"])
+        _ = try await rpc.call("widgets.upsert", ["widget_type": "today", "visible": true, "locked": false, "mode": "desktop", "frame": ["x": 1, "y": 2, "w": 300, "h": 200], "config": [:] as [String: Any]])
+        _ = try await rpc.call("automation.save", ["name": "r", "workspace_id": workspace, "trigger_event": "task.created", "action": ["type": "create_note", "title": "x", "body": ""], "enabled": false])
+
+        let spaces = try await get(Page<Workspace>.self, "workspaces.list")
+        XCTAssertEqual(spaces.items.count, 2)
+        let today = try await get(TaskList.self, "tasks.list", ["view": "today"])
+        XCTAssertEqual(today.items.first?.title, "Decode me")
+        _ = try await get(TaskDetail.self, "tasks.get", ["task_id": task])
+        _ = try await get(Page<Run>.self, "runs.list")
+        _ = try await get(Page<Agent>.self, "agents.list")
+        _ = try await get(Page<Runtime>.self, "runtimes.list")
+        _ = try await get(Page<Endpoint>.self, "runtimes.discover")
+        _ = try await get(Page<RuntimeLink>.self, "workspaces.links", ["workspace_id": workspace])
+        _ = try await get(Page<ApprovalSummary>.self, "approvals.list")
+        _ = try await get(Page<Conversation>.self, "conversations.list")
+        _ = try await get(Page<Proposal>.self, "runs.proposals.list")
+        _ = try await get(Page<Note>.self, "notes.list")
+        _ = try await get(Page<TaskTemplate>.self, "templates.list")
+        _ = try await get(Page<TimeBlock>.self, "schedule.list")
+        struct Focus: Decodable { let session: FocusSession? }
+        let focus = try await get(Focus.self, "focus.get")
+        XCTAssertEqual(focus.session?.state, "running")
+        _ = try await get(Page<MemoryFact>.self, "memory.list")
+        _ = try await get(Page<WidgetInstance>.self, "widgets.list")
+        _ = try await get(Page<Attachment>.self, "attachments.list")
+        _ = try await get(Page<AutomationRule>.self, "automation.list")
+    }
+
+    func testEventsReachTheSubscriber() async throws {
+        _ = try await rpc.call("snapshot.get")
+        let events = RPCConnection(directory: home)
+        let seen = expectation(description: "event")
+        seen.assertForOverFulfill = false
+        let watcher = Task { try await events.watch(after: 0) { seen.fulfill() } }
+        try await Task.sleep(for: .milliseconds(200))
+        _ = try await rpc.call("workspaces.create", ["name": "Live", "mode": "project"])
+        await fulfillment(of: [seen], timeout: 5)
+        watcher.cancel()
+    }
+
+    func testLostConnectionIsReportedNotResent() async throws {
+        _ = try await rpc.call("snapshot.get")
+        daemon.terminate()
+        daemon.waitUntilExit()
+        do {
+            _ = try await rpc.call("workspaces.create", ["name": "Lost", "mode": "project"])
+            XCTFail("the daemon is gone")
+        } catch let error as RPCError {
+            XCTAssertTrue(["UNKNOWN", "UNAVAILABLE"].contains(error.code), error.code)
+        }
+    }
+
+    func testSignedMessageMatchesTheDaemonFormat() {
+        XCTAssertEqual(
+            OwnerKey.message(id: "i", fingerprint: "f", version: 2, decision: "approve", option: "o", confirmation: "c"),
+            "alena-approve-v1\ni\nf\n2\napprove\no\nc")
+    }
+
+    func testQuietHoursMaySpanMidnight() {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        func clock(_ hhmm: String) -> Date { formatter.date(from: "2026-01-01 \(hhmm)")! }
+        let night = ["start": "22:00", "end": "07:00"]
+        XCTAssertTrue(isQuiet(night, now: clock("23:30")))
+        XCTAssertTrue(isQuiet(night, now: clock("06:59")))
+        XCTAssertFalse(isQuiet(night, now: clock("12:00")))
+        XCTAssertFalse(isQuiet(nil, now: clock("23:30")))
+    }
+}

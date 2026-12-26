@@ -1,0 +1,41 @@
+# Used only for UI tests; `swift build` and scripts/package.sh do not need it.
+name: Alena
+options:
+  deploymentTarget:
+    macOS: "14.0"
+settings:
+  SWIFT_VERSION: "5.10"
+  CODE_SIGN_IDENTITY: "-"
+packages:
+  AlenaPackage:
+    path: .
+targets:
+  AlenaApp:
+    type: application
+    platform: macOS
+    sources: [Sources/Alena]
+    dependencies:
+      - package: AlenaPackage
+        product: AlenaKit
+    settings:
+      GENERATE_INFOPLIST_FILE: YES
+      PRODUCT_BUNDLE_IDENTIFIER: app.alena.Alena.uitest
+      PRODUCT_NAME: Alena
+      PRODUCT_MODULE_NAME: Alena
+  AlenaUITests:
+    type: bundle.ui-testing
+    platform: macOS
+    sources: [UITests]
+    dependencies:
+      - target: AlenaApp
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: app.alena.Alena.uitests
+      GENERATE_INFOPLIST_FILE: YES
+schemes:
+  AlenaApp:
+    build:
+      targets:
+        AlenaApp: all
+        AlenaUITests: [test]
+    test:
+      targets: [AlenaUITests]
