@@ -130,6 +130,10 @@ final class FlowTests: XCTestCase {
         onboard(app)
         // Floating test widgets cover the main window, so work in the Today widget only.
         let main = mainWindow(app)
+        // Command-W closes the key window, so give the main window focus first.
+        let mainField = main.textFields["Add a task…"].firstMatch
+        XCTAssertTrue(mainField.waitForExistence(timeout: 10))
+        mainField.click()
         app.typeKey("w", modifierFlags: .command)
         XCTAssertTrue(main.waitForNonExistence(timeout: 10))
         let today = app.descendants(matching: .any).matching(identifier: "widget-today").firstMatch

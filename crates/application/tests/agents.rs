@@ -495,3 +495,23 @@ async fn the_dispatch_preview_is_what_gets_appended() {
     let ai = h.err(&h.cli, "runs.report", json!({})).await;
     assert_eq!(ai, Code::Forbidden);
 }
+
+/// The owner reads the pinned agent's screen; nobody else does, and never a different occupant's.
+#[tokio::test]
+async fn the_screen_is_owner_only_and_pinned() {
+    let h = Harness::new().await;
+    let w = h.workspace("Screen").await;
+    let target = h.connect(&w).await;
+    let params = json!({ "target_session_id": target["id"], "target_fingerprint": target["target_fingerprint"] });
+    let out = h.ok("agents.screen", params.clone()).await;
+    assert_eq!(out["text"], "screen of p1");
+    assert_eq!(
+        h.err(&h.cli, "agents.screen", params).await,
+        Code::Forbidden
+    );
+    let stale = json!({ "target_session_id": target["id"], "target_fingerprint": "other" });
+    assert_eq!(
+        h.err(&h.ui, "agents.screen", stale).await,
+        Code::TargetStale
+    );
+}

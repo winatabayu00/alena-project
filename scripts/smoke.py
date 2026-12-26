@@ -86,6 +86,9 @@ def main():
             assert out.returncode == 0, out.stderr
             return json.loads(out.stdout)
 
+        screen = ui.call("agents.screen", target_session_id=agent["id"], target_fingerprint=agent["target_fingerprint"])["text"]
+        assert "smoke work" in screen, screen
+
         agent_cli("report", "--run", run, "--seq", "1", "--kind", "progress", "--summary", "started")
         req = os.path.join(work, "req.json")
         json.dump({"external_request_id": "q1", "kind": "choice", "question": "Which layout?", "action_details": {"scope": "docs"},

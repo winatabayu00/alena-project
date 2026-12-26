@@ -53,6 +53,13 @@ pub trait RuntimeAdapter: Send + Sync {
     async fn wait_for_change(&self, panes: &[String]) -> Result<()>;
     async fn prompt(&self, pane_id: &str, text: &str) -> Delivery;
     async fn focus(&self, pane_id: &str) -> Result<()>;
+    /// Recent terminal text, for the owner to look at. Never stored.
+    async fn screen(&self, _pane_id: &str) -> Result<String> {
+        Err(AppError::new(
+            Code::UnsupportedCapability,
+            "this runtime cannot show its screen",
+        ))
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -123,6 +130,13 @@ struct AgentList {
     workspace_id: Option<String>,
     cursor: Option<String>,
     limit: Option<i64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Screen {
+    target_session_id: String,
+    target_fingerprint: String,
 }
 
 #[derive(Deserialize)]
@@ -401,6 +415,29 @@ impl App {
         }
         self.adapter(&connection).await?.focus(&pane).await?;
         Ok(json!({ "focused": true }))
+    }
+
+    pub(crate) async fn screen(&self, p: Value) -> Result<Value> {
+        let p: Screen = params(p)?;
+        let a = self
+            .read_as(
+                &Self::system_actor(),
+                "agents.get",
+                json!({ "target_session_id": p.target_session_id }),
+            )
+            .await?;
+        if a.so("ended_at").is_some() || target_fingerprint(&a) != p.target_fingerprint {
+            return Err(AppError::new(
+                Code::TargetStale,
+                "That agent session changed; pick it again",
+            ));
+        }
+        let text = self
+            .adapter(a.s("connection_id"))
+            .await?
+            .screen(a.s("external_pane_id"))
+            .await?;
+        Ok(json!({ "text": alena_domain::redact(&text) }))
     }
 
     pub(crate) async fn adapter(&self, connection_id: &str) -> Result<Arc<dyn RuntimeAdapter>> {

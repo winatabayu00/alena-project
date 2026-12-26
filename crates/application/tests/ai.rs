@@ -491,6 +491,28 @@ async fn qa26_ai23_a_pm_reply_returns_to_its_own_conversation() {
         "the CLI is named by path: {prompt}"
     );
     let (conversation, correlation) = (after("--conversation "), after("--correlation "));
+    h.runtime.lock().unwrap().sent.clear();
+    h.ok("assistant.message", json!({ "workspace_id": w, "message": "just this", "reply_hint": false, "target_session_id": target["id"], "target_fingerprint": target["target_fingerprint"] })).await;
+    for _ in 0..50 {
+        h.app.tick().await.unwrap();
+        if h.runtime
+            .lock()
+            .unwrap()
+            .sent
+            .iter()
+            .any(|s| s.1 == "just this")
+        {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(h
+        .runtime
+        .lock()
+        .unwrap()
+        .sent
+        .iter()
+        .any(|s| s.1 == "just this"));
     h.ok("assistant.message", json!({ "workspace_id": other, "message": "switch", "target_session_id": target["id"], "target_fingerprint": target["target_fingerprint"] })).await;
 
     let token = std::fs::read_to_string(

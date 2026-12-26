@@ -109,6 +109,12 @@ public final class AppStore: ObservableObject {
         }
     }
 
+    /// A background poll: a failure is shown by the empty result, not by an error banner.
+    public func peek(_ method: String, _ params: [String: Any]) async -> [String: Any]? {
+        guard let data = try? await rpc.call(method, params) else { return nil }
+        return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    }
+
     /// Returns true only after the daemon acknowledged the write.
     @discardableResult
     public func send(_ method: String, _ params: [String: Any] = [:]) async -> Bool {

@@ -67,6 +67,9 @@ impl RuntimeAdapter for Adapter {
         r.sent.push((pane.into(), text.into()));
         r.delivery.clone().unwrap_or(Delivery::Sent)
     }
+    async fn screen(&self, pane: &str) -> Result<String> {
+        Ok(format!("screen of {pane}"))
+    }
     async fn focus(&self, _: &str) -> Result<()> {
         Ok(())
     }

@@ -280,6 +280,19 @@ impl RuntimeAdapter for HerdrAdapter {
         }
     }
 
+    async fn screen(&self, pane_id: &str) -> Result<String> {
+        let out = self
+            .call(
+                "pane.read",
+                json!({ "pane_id": pane_id, "source": "recent_unwrapped", "lines": 60 }),
+            )
+            .await?;
+        out["read"]["text"]
+            .as_str()
+            .map(str::to_string)
+            .ok_or_else(|| offline("pane.read returned no text"))
+    }
+
     async fn focus(&self, pane_id: &str) -> Result<()> {
         self.call("agent.focus", json!({ "target": pane_id }))
             .await

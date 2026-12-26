@@ -1,8 +1,8 @@
 import AlenaKit
 import SwiftUI
 
-/// Write to a coding agent's session from the workspace. It uses the pinned-PM route, so the
-/// reply comes back here through `alena pm reply`.
+/// Write to a coding agent's session from the workspace and watch its screen for the answer.
+/// Permission prompts are answered in the terminal, never from here.
 struct AgentChat: View {
     @EnvironmentObject var store: AppStore
     @StateObject private var chosen = Box("")
@@ -11,6 +11,7 @@ struct AgentChat: View {
     @StateObject private var conversations = Box<[String: String]>([:])
     @StateObject private var messages = Box<[Message]>([])
     @StateObject private var problem = Box("")
+    @StateObject private var screen = Box("")
     @StateObject private var history = Box(false)
 
     private var live: [Agent] { store.agents.filter { $0.fresh && $0.connectionStatus == "online" } }
@@ -19,16 +20,28 @@ struct AgentChat: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let agent {
+                if !screen.v.isEmpty {
+                    ScrollView {
+                        Text(verbatim: screen.v).font(.system(size: 11, design: .monospaced))
+                            .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+                    }
+                    .defaultScrollAnchor(.bottom)
+                    .frame(height: 180).padding(8)
+                    .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
+                    .accessibilityLabel(L("Screen of \(agent.displayName)", "Layar \(agent.displayName)"))
+                }
                 if let last = messages.v.last {
                     Button { history.v = true } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(verbatim: "\(last.senderKind == "owner" ? L("You", "Anda") : agent.displayName) · \(last.status)")
-                                .font(.caption).foregroundStyle(Theme.muted)
-                            Text(verbatim: last.content).lineLimit(4).multilineTextAlignment(.leading)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                        Text(verbatim: "\(L("You", "Anda")) · \(last.status): \(last.content)")
+                            .font(.caption).foregroundStyle(Theme.muted).lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                }
+                if agent.observedState == "blocked" {
+                    Button(L("The agent is waiting for you: open terminal", "Agent menunggu Anda: buka terminal")) {
+                        Task { await store.send("agents.open_origin", ["target_session_id": agent.id]) }
+                    }
                 }
                 HStack {
                     Picker(L("To", "Ke"), selection: Binding(get: { agent.id }, set: { chosen.v = $0 })) {
@@ -58,6 +71,7 @@ struct AgentChat: View {
         }
         .padding(.horizontal, 20).padding(.top, 12)
         .task(id: "\(store.revision)-\(agent?.id ?? "")") { await load() }
+        .task(id: agent?.targetFingerprint ?? "") { await watch() }
         .sheet(isPresented: $history.v) {
             VStack {
                 List(messages.v) { m in
@@ -75,6 +89,18 @@ struct AgentChat: View {
     private func load() async {
         guard let agent, let conversation = conversations.v[agent.id] else { return messages.v = [] }
         messages.v = await store.fetch(ConversationDetail.self, "conversations.get", ["conversation_id": conversation])?.messages ?? []
+    }
+
+    /// shortcut: polls while the widget lives; subscribe to Herdr output events if this costs too much.
+    private func watch() async {
+        screen.v = ""
+        guard let agent else { return }
+        while !Task.isCancelled {
+            // A runtime without screen reading answers nothing, and the box stays hidden.
+            let text = await store.peek("agents.screen", ["target_session_id": agent.id, "target_fingerprint": agent.targetFingerprint])?["text"] as? String
+            screen.v = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            try? await Task.sleep(for: .seconds(2))
+        }
     }
 
     /// The owner's click connects; Alena never starts Herdr itself.
@@ -100,7 +126,7 @@ struct AgentChat: View {
             }
             await store.send("settings.update", ["key": "pm_target", "value": ["agent_session_id": agent.id, "fingerprint": agent.targetFingerprint]])
             var params: [String: Any] = [
-                "workspace_id": workspace, "message": message, "include_today": false,
+                "workspace_id": workspace, "message": message, "include_today": false, "reply_hint": false,
                 "target_session_id": agent.id, "target_fingerprint": agent.targetFingerprint,
             ]
             if let conversation = conversations.v[agent.id] { params["conversation_id"] = conversation }

@@ -18,6 +18,8 @@ struct Message {
     include_today: bool,
     target_session_id: Option<String>,
     target_fingerprint: Option<String>,
+    /// false: type only the message; the owner reads the answer on the agent's screen.
+    reply_hint: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -217,7 +219,8 @@ pub async fn handle(app: &App, ctx: &mut Ctx<'_>, method: &str, p: Value) -> Res
                     id
                 }
             };
-            if pm.is_some() {
+            let hint = p.reply_hint != Some(false);
+            if pm.is_some() && hint {
                 enroll_bridge(app, ctx, &conversation, &p.workspace_id).await?;
             }
             let message_id = new_id();
@@ -229,6 +232,7 @@ pub async fn handle(app: &App, ctx: &mut Ctx<'_>, method: &str, p: Value) -> Res
             )
             .await?;
             let (prompt, fingerprint, target) = match pm {
+                Some((target, fingerprint)) if !hint => (text, Some(fingerprint), Some(target)),
                 Some((target, fingerprint)) => (
                     // The session's terminal rarely has `alena` on PATH.
                     format!("{text}\n\n---\nReply with: {} pm reply --conversation {conversation} --correlation {correlation} --content-file FILE", crate::auth::shell_quote(&crate::auth::cli_path())),
