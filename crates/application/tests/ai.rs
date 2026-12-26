@@ -486,6 +486,10 @@ async fn qa26_ai23_a_pm_reply_returns_to_its_own_conversation() {
             .unwrap()
             .to_string()
     };
+    assert!(
+        prompt.contains("'alena' pm reply --conversation"),
+        "the CLI is named by path: {prompt}"
+    );
     let (conversation, correlation) = (after("--conversation "), after("--correlation "));
     h.ok("assistant.message", json!({ "workspace_id": other, "message": "switch", "target_session_id": target["id"], "target_fingerprint": target["target_fingerprint"] })).await;
 

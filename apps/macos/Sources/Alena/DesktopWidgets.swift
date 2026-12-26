@@ -219,8 +219,6 @@ struct AssistantWidget: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var chatting = Box(false)
 
-    private var assistantOn: Bool { (store.string("assistant_mode") ?? "off") != "off" }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             // All six stay alive, so a draft or a scroll position survives switching.
@@ -237,13 +235,14 @@ struct AssistantWidget: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: widgets.route)
             Theme.separator.frame(height: 1).padding(.horizontal, 20)
+            AgentChat()
             HStack {
                 Label(L("Rust core · this Mac", "Rust core · Mac ini"), systemImage: "link")
                 Spacer()
-                if assistantOn { Button(L("Ask Alena…", "Tanya Alena…")) { chatting.v = true }.buttonStyle(.link) }
+                if store.string("assistant_mode") == "internal" { Button(L("Ask Alena…", "Tanya Alena…")) { chatting.v = true }.buttonStyle(.link) }
                 if store.demo { Text(L("Demo", "Simulasi")) }
             }
-            .font(.callout).foregroundStyle(Theme.muted).padding(20)
+            .font(.callout).foregroundStyle(Theme.muted).padding(.horizontal, 20).padding(.vertical, 12)
         }
         .sheet(isPresented: $chatting.v) {
             VStack {

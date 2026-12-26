@@ -230,7 +230,8 @@ pub async fn handle(app: &App, ctx: &mut Ctx<'_>, method: &str, p: Value) -> Res
             .await?;
             let (prompt, fingerprint, target) = match pm {
                 Some((target, fingerprint)) => (
-                    format!("{text}\n\n---\nReply with: alena pm reply --conversation {conversation} --correlation {correlation} --content-file FILE"),
+                    // The session's terminal rarely has `alena` on PATH.
+                    format!("{text}\n\n---\nReply with: {} pm reply --conversation {conversation} --correlation {correlation} --content-file FILE", crate::auth::shell_quote(&crate::auth::cli_path())),
                     Some(fingerprint),
                     Some(target),
                 ),
