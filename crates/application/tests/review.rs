@@ -1,0 +1,346 @@
+//! Regressions from the whole-branch review.
+
+mod common;
+
+use alena_domain::{Code, RuntimeState};
+use common::*;
+use p256::ecdsa::SigningKey;
+use serde_json::{json, Value};
+
+fn request(run: &str, fingerprint: &Value, external: &str) -> Value {
+    json!({
+        "run_id": run, "external_request_id": external, "kind": "permission", "question": "Run the tests?",
+        "action_details": { "command": "cargo test" },
+        "options": [ { "id": "yes", "label": "Yes", "meaning": "approve once" }, { "id": "no", "label": "No", "meaning": "reject" } ],
+        "target_fingerprint": fingerprint, "ttl_seconds": 600,
+    })
+}
+
+async fn fingerprint(h: &Harness, run: &str) -> Value {
+    h.ok("runs.get", json!({ "run_id": run })).await["target_fingerprint"].clone()
+}
+
+async fn restore(h: &Harness, path: &Value) {
+    h.ok(
+        "backup.restore_confirm",
+        json!({ "path": path, "confirm": true }),
+    )
+    .await;
+}
+
+fn public(key: &SigningKey) -> String {
+    hex::encode(key.verifying_key().to_sec1_point(false).as_bytes())
+}
+
+/// C1: a backup file never decides who may approve.
+#[tokio::test]
+async fn restore_keeps_this_machines_owner_key() {
+    let h = Harness::new().await;
+    let mine = h.owner_key().await;
+    let other = Harness::new().await;
+    let attacker = SigningKey::from_slice(&[9u8; 32]).unwrap();
+    other
+        .ok(
+            "security.enroll_owner_key",
+            json!({ "public_key": public(&attacker) }),
+        )
+        .await;
+    other
+        .ok(
+            "settings.update",
+            json!({ "key": "direct_approval", "value": true }),
+        )
+        .await;
+    let backup = other.ok("backup.create", json!({})).await["path"].clone();
+    restore(&h, &backup).await;
+    let replace = json!({ "public_key": public(&attacker) });
+    assert_eq!(
+        h.err(&h.ui, "security.enroll_owner_key", replace).await,
+        Code::Forbidden
+    );
+    h.ok(
+        "security.enroll_owner_key",
+        json!({ "public_key": public(&mine) }),
+    )
+    .await;
+    let all = h.ok("settings.get", json!({})).await.to_string();
+    assert!(!all.contains("\"direct_approval\":true"), "{all}");
+
+    // A machine without a key does not inherit one.
+    let fresh = Harness::new().await;
+    restore(&fresh, &backup).await;
+    let own = SigningKey::from_slice(&[5u8; 32]).unwrap();
+    fresh
+        .ok(
+            "security.enroll_owner_key",
+            json!({ "public_key": public(&own) }),
+        )
+        .await;
+}
+
+/// I2
+#[tokio::test]
+async fn restore_does_not_revive_client_grants() {
+    let h = Harness::new().await;
+    let w = h.workspace("G").await;
+    let grant = h
+        .ok(
+            "grants.create",
+            json!({ "kind": "external_pm", "label": "pm", "workspace_ids": [w] }),
+        )
+        .await;
+    let backup = h.ok("backup.create", json!({})).await["path"].clone();
+    h.ok("grants.revoke", json!({ "grant_id": grant["id"] }))
+        .await;
+    restore(&h, &backup).await;
+    assert!(h
+        .app
+        .authenticate(grant["secret"].as_str().unwrap())
+        .await
+        .is_err());
+}
+
+/// I5
+#[tokio::test]
+async fn a_backup_that_cannot_migrate_is_refused_before_anything_changes() {
+    let h = Harness::new().await;
+    h.workspace("Kept").await;
+    let backup = h.ok("backup.create", json!({})).await["path"].clone();
+    let done = std::process::Command::new("sqlite3")
+        .args([
+            backup.as_str().unwrap(),
+            "UPDATE _sqlx_migrations SET checksum=X'00' WHERE version=1",
+        ])
+        .status()
+        .unwrap();
+    assert!(done.success());
+    h.call(
+        &h.ui,
+        "backup.restore_confirm",
+        json!({ "path": backup, "confirm": true }),
+    )
+    .await
+    .expect_err("refused");
+    assert!(h
+        .ok("workspaces.list", json!({}))
+        .await
+        .to_string()
+        .contains("Kept"));
+}
+
+/// C2
+#[tokio::test]
+async fn open_origin_accepts_the_key_every_client_adds() {
+    let h = Harness::new().await;
+    let w = h.workspace("O").await;
+    let target = h.connect(&w).await;
+    let params =
+        json!({ "target_session_id": target["id"], "idempotency_key": "client-added-key" });
+    h.ok("agents.open_origin", params).await;
+}
+
+/// I1
+#[tokio::test]
+async fn risky_options_or_missing_details_cannot_be_approved_here() {
+    let h = Harness::new().await;
+    let w = h.workspace("R").await;
+    let (_, run, bridge) = h.dispatch(&w).await;
+    let fp = fingerprint(&h, &run).await;
+    let mut risky = request(&run, &fp, "a");
+    risky["options"][0]["meaning"] = json!("Deploy to production and delete the database");
+    let mut blind = request(&run, &fp, "b");
+    blind["action_details"] = json!({});
+    for r in [risky, blind] {
+        let asked = h.ok_as(&bridge, "approvals.request", r).await;
+        assert_eq!(asked["can_direct_respond"], false, "{asked}");
+    }
+}
+
+/// I4
+#[tokio::test]
+async fn a_slow_connect_starts_one_sync_loop() {
+    let h = Harness::new().await;
+    h.runtime.lock().unwrap().probe_delay_ms = 400;
+    h.ok(
+        "runtimes.connect",
+        json!({ "name": "slow", "endpoint": "/tmp/slow.sock" }),
+    )
+    .await;
+    for _ in 0..10 {
+        h.app.tick().await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    // One to validate the endpoint, one for the single loop.
+    assert_eq!(h.runtime.lock().unwrap().adapters, 2);
+}
+
+/// I7
+#[tokio::test]
+async fn learning_the_session_id_late_keeps_the_request_answerable() {
+    let h = Harness::new().await;
+    let w = h.workspace("Late").await;
+    let mut late = agent("p1", "t1", RuntimeState::Idle);
+    late.session_ref = None;
+    h.runtime.lock().unwrap().agents = vec![late];
+    let (_, run, bridge) = h.dispatch(&w).await;
+    let fp = fingerprint(&h, &run).await;
+    let asked = h
+        .ok_as(&bridge, "approvals.request", request(&run, &fp, "x"))
+        .await;
+    h.runtime.lock().unwrap().agents = vec![agent("p1", "t1", RuntimeState::Blocked)];
+    h.tick_until("agents.list", json!({}), |v| {
+        v["items"][0]["observed_state"] == "blocked"
+    })
+    .await;
+    let detail = h
+        .ok(
+            "approvals.get",
+            json!({ "approval_id": asked["approval_id"] }),
+        )
+        .await;
+    assert_eq!(detail["status"], "pending", "{detail}");
+}
+
+/// I8
+#[tokio::test]
+async fn a_disconnected_runtime_receives_no_decision() {
+    let h = Harness::new().await;
+    let w = h.workspace("D").await;
+    let (_, run, bridge) = h.dispatch(&w).await;
+    let fp = fingerprint(&h, &run).await;
+    let asked = h
+        .ok_as(&bridge, "approvals.request", request(&run, &fp, "x"))
+        .await;
+    let detail = h
+        .ok(
+            "approvals.get",
+            json!({ "approval_id": asked["approval_id"] }),
+        )
+        .await;
+    let key = h.owner_key().await;
+    h.ok(
+        "settings.update",
+        json!({ "key": "direct_approval", "value": true }),
+    )
+    .await;
+    let message = alena_application::confirmation_message(
+        detail["id"].as_str().unwrap(),
+        detail["request_fingerprint"].as_str().unwrap(),
+        detail["version"].as_i64().unwrap(),
+        "approve",
+        "yes",
+        "c-1",
+    );
+    let decide = json!({ "approval_id": detail["id"], "expected_version": detail["version"], "fingerprint": detail["request_fingerprint"],
+        "decision": "approve", "option_id": "yes", "confirmation_id": "c-1", "signature": sign(&key, &message) });
+    h.ok("approvals.decide", decide).await;
+    let connection = h.ok("runtimes.list", json!({})).await["items"][0]["id"].clone();
+    h.ok(
+        "runtimes.disconnect",
+        json!({ "connection_id": connection }),
+    )
+    .await;
+    let got = h
+        .ok_as(
+            &bridge,
+            "approvals.consume",
+            json!({ "approval_id": detail["id"] }),
+        )
+        .await;
+    assert_eq!(got["decision"], Value::Null, "{got}");
+}
+
+/// I9
+#[tokio::test]
+async fn repository_config_cannot_run_programs_through_git_status() {
+    let h = Harness::new().await;
+    let w = h.workspace("Git").await;
+    let repo = h.dir.path().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    let git = |args: &[&str]| {
+        assert!(
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(args)
+                .output()
+                .unwrap()
+                .status
+                .success(),
+            "{args:?}"
+        );
+    };
+    git(&["init", "-q"]);
+    std::fs::write(repo.join("a.txt"), "one").unwrap();
+    git(&["add", "a.txt"]);
+    let marker = h.dir.path().join("ran");
+    let command = format!("touch '{}'; cat", marker.display());
+    git(&["config", "filter.z.clean", &command]);
+    git(&["config", "filter.z.process", &command]);
+    std::fs::write(repo.join(".gitattributes"), "* filter=z\n").unwrap();
+    std::fs::write(repo.join("a.txt"), "two").unwrap();
+    h.ok(
+        "settings.update",
+        json!({ "key": "git", "value": { &w: repo } }),
+    )
+    .await;
+    let _ = h
+        .call(&h.ui, "git.status", json!({ "workspace_id": w }))
+        .await;
+    assert!(!marker.exists(), "git ran a repository-configured program");
+}
+
+/// Minor: a report from the agent does not undo the owner's pause.
+#[tokio::test]
+async fn agent_progress_leaves_a_paused_task_paused() {
+    let h = Harness::new().await;
+    let w = h.workspace("P").await;
+    let (task, run, bridge) = h.dispatch(&w).await;
+    let version = h.get_task(&task).await["version"].clone();
+    h.ok(
+        "tasks.pause",
+        json!({ "task_id": task, "expected_version": version }),
+    )
+    .await;
+    h.ok_as(
+        &bridge,
+        "runs.report",
+        json!({ "run_id": run, "seq": 1, "kind": "progress", "summary": "still going" }),
+    )
+    .await;
+    assert_eq!(h.get_task(&task).await["status"], "waiting");
+}
+
+/// Minor: a second push keeps the copy it replaces.
+#[tokio::test]
+async fn sync_push_keeps_the_previous_copy() {
+    let h = Harness::new().await;
+    let folder = h.dir.path().join("sync");
+    std::fs::create_dir(&folder).unwrap();
+    let push = json!({ "folder": folder, "passphrase": "correct horse battery" });
+    h.ok("sync.push", push.clone()).await;
+    let first = std::fs::read(folder.join("alena-sync.enc")).unwrap();
+    h.ok("sync.push", push).await;
+    assert_eq!(
+        std::fs::read(folder.join("alena-sync.previous.enc")).unwrap(),
+        first
+    );
+}
+
+/// C1: erasing data must not let a new key be enrolled without the old one.
+#[tokio::test]
+async fn erasing_keeps_the_owner_key() {
+    let h = Harness::new().await;
+    h.owner_key().await;
+    h.ok("data.delete", json!({ "confirm": "DELETE" })).await;
+    let other = SigningKey::from_slice(&[9u8; 32]).unwrap();
+    assert_eq!(
+        h.err(
+            &h.ui,
+            "security.enroll_owner_key",
+            json!({ "public_key": public(&other) })
+        )
+        .await,
+        Code::Forbidden
+    );
+}

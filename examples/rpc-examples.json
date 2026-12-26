@@ -20,7 +20,7 @@
       "name":"delegate ticket",
       "actor":"owner_ui",
       "requests":[
-        {"jsonrpc":"2.0","id":"dispatch-1","method":"runs.dispatch","params":{"task_id":"00000000-0000-4000-8000-000000000004","target_session_id":"00000000-0000-4000-8000-000000000005","prompt":"Implement AI tool contract, run tests, report changes.","expected_version":1,"owner_confirmation":"<action-bound-confirmation>","idempotency_key":"dispatch-ticket-001"}}
+        {"jsonrpc":"2.0","id":"dispatch-1","method":"runs.dispatch","params":{"task_id":"00000000-0000-4000-8000-000000000004","target_session_id":"00000000-0000-4000-8000-000000000005","prompt":"Implement AI tool contract, run tests, report changes.","expected_version":1,"target_fingerprint":"<fingerprint-shown-in-preview>","owner_confirmation":"<action-bound-confirmation>","idempotency_key":"dispatch-ticket-001"}}
       ],
       "result_example":{"jsonrpc":"2.0","id":"dispatch-1","result":{"run_id":"00000000-0000-4000-8000-000000000010","job_id":"00000000-0000-4000-8000-000000000011","delivery_state":"queued","task_status":"waiting","waiting_reason":"dispatch","version":2,"event_seq":8}}
     },
@@ -45,7 +45,7 @@
       "name":"owner decision",
       "actor":"verified owner_ui only",
       "requests":[
-        {"jsonrpc":"2.0","id":"a2","method":"approvals.decide","params":{"approval_id":"00000000-0000-4000-8000-000000000014","expected_version":1,"fingerprint":"example-request-digest-not-real","decision":"approve","option_id":"allow_once","owner_confirmation_token":"<one-time-bound-confirmation>","idempotency_key":"approval-decision-014"}}
+        {"jsonrpc":"2.0","id":"a2","method":"approvals.decide","params":{"approval_id":"00000000-0000-4000-8000-000000000014","expected_version":1,"fingerprint":"example-request-digest-not-real","decision":"approve","option_id":"allow_once","confirmation_id":"<fresh-id-per-confirmation>","signature":"<owner-key-signature-over-this-exact-decision>","idempotency_key":"approval-decision-014"}}
       ],
       "result_example":{"jsonrpc":"2.0","id":"a2","result":{"decision_id":"00000000-0000-4000-8000-000000000015","status":"decided","delivery_state":"queued","resolution":"unobserved","version":2,"event_seq":16}},
       "stale_error_example":{"jsonrpc":"2.0","id":"a2","error":{"code":-32010,"message":"The agent or dialog has changed; no input was sent.","data":{"error_code":"TARGET_STALE","retryable":false,"next_action":"open_origin"}}}

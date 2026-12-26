@@ -1,0 +1,14 @@
+[package]
+name = "alena-storage"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+alena-domain.workspace = true
+chrono = "0.4.46"
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
+tracing = "0.1.45"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+tokio = { version = "1.55.0", features = ["macros", "rt"] }

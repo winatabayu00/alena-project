@@ -1,0 +1,55 @@
+//! Model provider port. The adapter owns the wire-level conversation so blocks are replayed unchanged.
+
+use async_trait::async_trait;
+use serde_json::Value;
+
+pub struct ToolSpec {
+    pub name: String,
+    pub description: String,
+    pub input_schema: Value,
+}
+
+pub struct Prompt {
+    pub model: Option<String>,
+    pub system: String,
+    /// Prior turns, oldest first: (from_owner, text).
+    pub history: Vec<(bool, String)>,
+    pub user: String,
+    pub tools: Vec<ToolSpec>,
+}
+
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    pub input: Value,
+}
+
+pub struct ToolOutput {
+    pub id: String,
+    pub content: String,
+    pub is_error: bool,
+}
+
+pub enum Step {
+    Reply(String),
+    Tools(Vec<ToolCall>),
+}
+
+pub enum ProviderError {
+    /// Nothing was sent or the provider refused: safe to report as failed.
+    Failed(String),
+    /// The request may have been processed (and billed). Never retried automatically.
+    Unknown(String),
+}
+
+#[async_trait]
+pub trait Session: Send {
+    async fn step(&mut self, results: Vec<ToolOutput>) -> Result<Step, ProviderError>;
+}
+
+pub trait AssistantProvider: Send + Sync {
+    fn start(&self, prompt: Prompt) -> Result<Box<dyn Session>, ProviderError>;
+    /// Store or remove the API key in the OS secret store.
+    fn set_key(&self, key: Option<&str>) -> alena_domain::Result<()>;
+    fn credential_source(&self) -> &'static str;
+}

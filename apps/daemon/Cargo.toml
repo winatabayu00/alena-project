@@ -1,0 +1,20 @@
+[package]
+name = "alenad"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+alena-application.workspace = true
+alena-assistant = { version = "0.1.0", path = "../../crates/assistant" }
+alena-domain.workspace = true
+alena-ipc.workspace = true
+alena-runtime-extra = { version = "0.1.0", path = "../../crates/runtime-extra" }
+alena-runtime-herdr.workspace = true
+alena-storage.workspace = true
+serde_json = "1.0.157"
+tokio = { version = "1.55.0", features = ["full"] }
+tracing = "0.1.45"
+tracing-subscriber = "0.3.24"
+
+[dev-dependencies]
+tempfile = "3.27.0"

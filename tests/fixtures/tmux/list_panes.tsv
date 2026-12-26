@@ -1,0 +1,5 @@
+work	%1	101	claude	/tmp/project
+work	%2	102	zsh	/tmp/project
+side	%3	103	vim	/tmp/side
+side	%4	104	codex	/tmp/side
+broken line

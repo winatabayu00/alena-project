@@ -642,6 +642,11 @@
             "minLength": 1,
             "maxLength": 16000
           },
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 128
+          },
           "expected_version": {
             "type": "integer",
             "minimum": 1
@@ -651,7 +656,8 @@
           "task_id",
           "target_session_id",
           "prompt",
-          "expected_version"
+          "expected_version",
+          "idempotency_key"
         ],
         "additionalProperties": false
       },

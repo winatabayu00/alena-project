@@ -1,0 +1,304 @@
+import Foundation
+
+public struct Page<T: Decodable & Sendable>: Decodable, Sendable { public let items: [T] }
+
+public struct Workspace: Decodable, Identifiable, Hashable, Sendable {
+    public let id: String
+    public let name: String
+    public let mode: String
+    public let timezone: String
+    public let version: Int
+    public let openCount: Int?
+}
+
+public struct TaskItem: Decodable, Identifiable, Hashable, Sendable {
+    public let id: String
+    public let workspaceId: String
+    public let title: String
+    public let description: String
+    public let kind: String
+    public let status: String
+    public let waitingReason: String?
+    public let priority: String
+    public let dueAt: String?
+    public let planDate: String?
+    public let dueDate: String?
+    public let version: Int
+    public let workspaceName: String?
+    public let overdue: Int?
+    public let subtaskCount: Int?
+    public let subtaskDone: Int?
+    public var isDone: Bool { status == "completed" }
+    public var isManual: Bool { kind == "manual" }
+}
+
+public struct TaskList: Decodable, Sendable {
+    public let items: [TaskItem]
+    public let completed: Int?
+    public let total: Int?
+    public let localDate: String?
+    public let nextCursor: String?
+    public init(items: [TaskItem], completed: Int?, total: Int?, localDate: String?) {
+        (self.items, self.completed, self.total, self.localDate, nextCursor) = (items, completed, total, localDate, nil)
+    }
+}
+
+public struct Subtask: Decodable, Identifiable, Sendable {
+    public let id: String
+    public let title: String
+    public let checked: Int
+    public let version: Int
+}
+
+public struct Run: Decodable, Identifiable, Sendable {
+    public let id: String
+    public let taskId: String
+    public let state: String
+    public let version: Int
+    public let taskTitle: String?
+    public let agentName: String?
+    public let deliveryState: String?
+    public let latestReportId: String?
+    public let failureReason: String?
+    public let taskStatus: String?
+    public let taskVersion: Int?
+    public let createdAt: String
+}
+
+public struct TaskDetail: Decodable, Sendable {
+    public let id: String
+    public let subtasks: [Subtask]
+    public let runs: [Run]
+}
+
+public struct Report: Decodable, Identifiable, Sendable {
+    public let id: String
+    public let seq: Int
+    public let kind: String
+    public let outcome: String?
+    public let summary: String
+    public let limitations: [String]
+    public let evidence: Evidence
+}
+
+public struct Evidence: Decodable, Sendable {
+    public struct Test: Decodable, Sendable {
+        public let name: String?
+        public let command: String?
+        public let status: String?
+    }
+    public let tests: [Test]?
+    public let changedPaths: [String]?
+    public let prUrl: String?
+}
+
+public struct RunDetail: Decodable, Sendable {
+    public let id: String
+    public let state: String
+    public let reports: [Report]
+}
+
+public struct Agent: Decodable, Identifiable, Hashable, Sendable {
+    public let id: String
+    public let provider: String
+    public let displayName: String
+    public let observedState: String
+    public let observedAt: String
+    public let connectionStatus: String
+    public let connectionName: String
+    public let workspaceId: String?
+    public let fresh: Bool
+    public let targetFingerprint: String
+}
+
+public struct Runtime: Decodable, Identifiable, Sendable {
+    public let id: String
+    public let name: String
+    public let status: String
+    public let protocolVersion: String?
+}
+
+public struct Endpoint: Decodable, Identifiable, Sendable {
+    public let kind: String
+    public let name: String
+    public let endpoint: String
+    public var id: String { endpoint }
+}
+
+public struct RuntimeLink: Decodable, Identifiable, Sendable {
+    public let id: String
+    public let connectionId: String
+    public let externalWorkspaceId: String
+}
+
+public struct ApprovalSummary: Decodable, Identifiable, Sendable {
+    public let id: String
+    public let kind: String
+    public let risk: String
+    public let question: String
+    public let status: String
+    public let expiresAt: String
+    public let canDirectRespond: Int
+    public let taskTitle: String?
+    public let workspaceId: String?
+}
+
+public struct ApprovalDetail: Decodable, Identifiable, Sendable {
+    public let agentSessionId: String?
+    public struct Option: Decodable, Identifiable, Sendable {
+        public let id: String
+        public let label: String
+        public let meaning: String
+    }
+    public let id: String
+    public let kind: String
+    public let risk: String
+    public let question: String
+    public let status: String
+    public let version: Int
+    public let options: [Option]
+    public let requestFingerprint: String
+    public let targetFingerprint: String
+    public let expiresAt: String
+    public let canDirectRespond: Int
+    public let source: String
+}
+
+public struct Conversation: Decodable, Identifiable, Sendable {
+    public let id: String
+    public let workspaceId: String?
+    public let mode: String
+    public let title: String
+}
+
+public struct Message: Decodable, Identifiable, Sendable {
+    public let id: String
+    public let senderKind: String
+    public let content: String
+    public let status: String
+}
+
+public struct ConversationDetail: Decodable, Sendable { public let messages: [Message] }
+
+public struct Proposal: Decodable, Identifiable, Sendable {
+    public let id: String
+    public let taskId: String
+    public let taskTitle: String
+    public let agentSessionId: String
+    public let prompt: String
+    public let taskVersion: Int
+}
+
+public struct Note: Decodable, Identifiable, Sendable {
+    public let id: String
+    public let workspaceId: String
+    public let title: String
+    public let body: String
+    public let kind: String
+    public let version: Int
+    public let convertedTaskId: String?
+}
+
+public struct TaskTemplate: Decodable, Identifiable, Sendable {
+    public let id: String
+    public let name: String
+    public let title: String
+}
+
+public struct TimeBlock: Decodable, Identifiable, Sendable {
+    public let id: String
+    public let workspaceId: String
+    public let title: String
+    public let startAt: String
+    public let endAt: String
+}
+
+public struct FocusSession: Decodable, Sendable {
+    public let id: String
+    public let state: String
+    public let elapsedMs: Int
+    public let taskTitle: String?
+}
+
+public struct MemoryFact: Decodable, Identifiable, Sendable {
+    public let id: String
+    public let content: String
+}
+
+public struct DayStat: Decodable, Identifiable, Sendable {
+    public let date: String
+    public let completed: Int
+    public let focusMs: Int?
+    public var id: String { date }
+}
+
+public struct WidgetFrame: Codable, Sendable {
+    public var x: Double
+    public var y: Double
+    public var w: Double
+    public var h: Double
+    public init(x: Double, y: Double, w: Double, h: Double) {
+        self.x = x
+        self.y = y
+        self.w = w
+        self.h = h
+    }
+}
+
+public struct WidgetInstance: Decodable, Identifiable, Sendable {
+    public let id: String
+    public let widgetType: String
+    public let workspaceId: String?
+    public var visible: Int
+    public var locked: Int
+    public var mode: String
+    public let displayRef: String?
+    public let layoutProfile: String?
+    public var frame: WidgetFrame
+    public let version: Int
+}
+
+public struct GitStatus: Decodable, Sendable {
+    public struct Commit: Decodable, Identifiable, Sendable {
+        public let hash: String
+        public let author: String
+        public let at: String
+        public let subject: String
+        public var id: String { hash }
+    }
+    public let branch: String
+    public let changedFiles: Int
+    public let commits: [Commit]
+    public let pullRequests: PullRequests?
+
+    public struct Pull: Decodable, Identifiable, Sendable {
+        public let number: Int
+        public let title: String
+        public let state: String
+        public var id: Int { number }
+    }
+    /// A list, or `{"error": …}` when `gh` could not answer.
+    public struct PullRequests: Decodable, Sendable {
+        public let items: [Pull]
+        public init(from decoder: Decoder) throws {
+            items = (try? decoder.singleValueContainer().decode([Pull].self)) ?? []
+        }
+    }
+}
+
+public struct Attachment: Decodable, Identifiable, Sendable {
+    public let id: String
+    public let displayName: String
+    public let byteSize: Int
+    public let path: String
+}
+
+public struct AutomationRule: Decodable, Identifiable, Sendable {
+    public let id: String
+    public let name: String
+    public let workspaceId: String
+    public let triggerEvent: String
+    public let enabled: Int
+    public let lastError: String?
+    public let version: Int?
+}

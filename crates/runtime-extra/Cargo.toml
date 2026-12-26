@@ -1,0 +1,15 @@
+[package]
+name = "alena-runtime-extra"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+alena-application = { version = "0.1.0", path = "../application" }
+alena-domain = { version = "0.1.0", path = "../domain" }
+async-trait = "0.1.92"
+chrono = "0.4.46"
+tokio = { version = "1.55.0", features = ["process", "time"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"
+tokio = { version = "1.55.0", features = ["macros", "rt"] }

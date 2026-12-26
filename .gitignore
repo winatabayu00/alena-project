@@ -1,0 +1,9 @@
+target/
+.DS_Store
+*.xcodeproj/
+.build/
+DerivedData/
+dist/
+*.db
+*.db-*
+.env*

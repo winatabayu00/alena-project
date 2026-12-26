@@ -1,0 +1,234 @@
+import AlenaKit
+import SwiftUI
+
+/// Exact target and exact prompt, confirmed by the owner before anything is sent.
+struct DispatchSheet: View {
+    @EnvironmentObject var store: AppStore
+    @Environment(\.dismiss) private var dismiss
+    let task: TaskItem
+    var proposal: Proposal?
+    @StateObject private var target = Box("")
+    @StateObject private var prompt = Box("")
+
+    var body: some View {
+        let usable = store.agents.filter { $0.fresh && $0.connectionStatus == "online" && $0.workspaceId == task.workspaceId }
+        let agent = usable.first { $0.id == target.v }
+        Form {
+            Text(verbatim: task.title).font(.headline)
+            if usable.isEmpty {
+                EmptyHint(text: L("No live agent is linked to this workspace.", "Tidak ada agent aktif yang tertaut ke workspace ini."))
+            }
+            Picker(L("Target", "Target"), selection: $target.v) {
+                Text(L("Choose…", "Pilih…")).tag("")
+                ForEach(usable) { a in Text(verbatim: "\(a.displayName) — \(a.provider) — \(a.connectionName)").tag(a.id) }
+            }
+            if let agent {
+                AgentStateLabel(agent: agent)
+                LabeledContent(L("Observed", "Diamati"), value: agent.observedAt)
+            }
+            TextField(L("Prompt sent to the agent", "Prompt yang dikirim ke agent"), text: $prompt.v, axis: .vertical).lineLimit(6...14)
+            Text(L("This text is typed into the agent's terminal once. It is not retried if the outcome is unknown.", "Teks ini diketik ke terminal agent satu kali. Tidak diulang bila hasilnya tidak diketahui."))
+                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Spacer()
+                Button(L("Cancel", "Batal")) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(L("Send to agent", "Kirim ke agent")) {
+                    guard let agent else { return }
+                    var params: [String: Any] = [
+                        "task_id": task.id, "target_session_id": agent.id, "prompt": prompt.v,
+                        "expected_version": task.version, "target_fingerprint": agent.targetFingerprint,
+                        "owner_confirmation": UUID().uuidString,
+                    ]
+                    if let proposal { params["proposal_id"] = proposal.id }
+                    Task { if await store.send("runs.dispatch", params) { dismiss() } }
+                }
+                .disabled(agent == nil || prompt.v.isEmpty || !["idle", "done"].contains(agent?.observedState ?? "") || !store.writable)
+            }
+            if let error = store.errorMessage { Text(error).foregroundStyle(.red) }
+        }
+        .formStyle(.grouped)
+        .frame(minWidth: 520, minHeight: 420)
+        .onAppear {
+            target.v = proposal?.agentSessionId ?? ""
+            prompt.v = proposal?.prompt ?? [task.title, task.description].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        }
+    }
+}
+
+struct RunRow: View {
+    @EnvironmentObject var store: AppStore
+    let run: Run
+    @StateObject private var inspecting = Box(false)
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading) {
+                Text(verbatim: run.taskTitle ?? run.id)
+                Text(verbatim: "\(run.state) · \(L("delivery", "pengiriman")): \(run.deliveryState ?? "-") \(run.agentName ?? "")")
+                    .font(.caption).foregroundStyle(.secondary)
+                if let why = run.failureReason { Text(verbatim: why).font(.caption).foregroundStyle(.orange) }
+            }
+            Spacer()
+            Button(L("Inspect", "Periksa")) { inspecting.v = true }
+        }
+        .sheet(isPresented: $inspecting.v) { RunInspector(run: run).environmentObject(store) }
+    }
+}
+
+struct RunInspector: View {
+    @EnvironmentObject var store: AppStore
+    @Environment(\.dismiss) private var dismiss
+    let run: Run
+    @StateObject private var detail = Box<RunDetail?>(nil)
+    @StateObject private var notes = Box("")
+    @StateObject private var override = Box("")
+
+    var body: some View {
+        VStack(alignment: .leading) {
+            Text(verbatim: run.taskTitle ?? L("Run", "Run")).font(.title2)
+            List {
+                if detail.v?.reports.isEmpty ?? true { EmptyHint(text: L("No report yet.", "Belum ada laporan.")) }
+                ForEach(detail.v?.reports ?? []) { report in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(verbatim: "#\(report.seq) \(report.kind) \(report.outcome ?? "")").font(.headline)
+                        Text(verbatim: report.summary).textSelection(.enabled)
+                        ForEach(Array((report.evidence.tests ?? []).enumerated()), id: \.offset) { _, test in
+                            Label("\(test.name ?? test.command ?? "test"): \(test.status ?? "?") (\(L("agent-reported", "klaim agent")))", systemImage: "testtube.2").font(.caption)
+                        }
+                        ForEach(report.evidence.changedPaths ?? [], id: \.self) { Text(verbatim: $0).font(.caption.monospaced()) }
+                        // Shown as text: an agent-supplied link is never opened automatically.
+                        if let url = report.evidence.prUrl { Text(verbatim: url).font(.caption).textSelection(.enabled) }
+                        ForEach(report.limitations, id: \.self) { Label($0, systemImage: "exclamationmark.circle").font(.caption) }
+                        AttachmentList(reportID: report.id)
+                    }
+                }
+            }
+            if run.taskStatus == "awaiting_review", let report = run.latestReportId {
+                TextField(L("Review notes", "Catatan review"), text: $notes.v)
+                TextField(L("Reason to accept despite gaps (if any)", "Alasan menerima meski ada celah (bila ada)"), text: $override.v)
+                HStack {
+                    Button(L("Accept and complete", "Terima dan selesaikan")) { review("accept", report) }
+                    Button(L("Request changes", "Minta revisi")) { review("revise", report) }
+                }.disabled(!store.writable)
+            }
+            if run.deliveryState == "unknown" {
+                Text(L("The send may or may not have arrived. Check the agent's terminal, then record what you saw. Nothing is sent again.", "Pengiriman mungkin sampai, mungkin tidak. Periksa terminal agent, lalu catat hasilnya. Tidak ada yang dikirim ulang."))
+                    .font(.caption)
+                HStack {
+                    Button(L("It arrived", "Sampai")) { reconcile("sent") }
+                    Button(L("It did not arrive", "Tidak sampai")) { reconcile("lost") }
+                }.disabled(!store.writable)
+            }
+            if let error = store.errorMessage { Text(error).foregroundStyle(.red) }
+            HStack {
+                if ["assigned", "running", "blocked"].contains(run.state) {
+                    Button(L("Stop tracking this run", "Berhenti melacak run ini"), role: .destructive) {
+                        Task { await store.send("runs.cancel_local", ["run_id": run.id, "expected_version": run.version, "reason": "cancelled by owner"]) }
+                    }
+                    .help(L("The agent itself keeps running; stop it in its terminal.", "Agent tetap berjalan; hentikan di terminalnya."))
+                }
+                Spacer()
+                Button(L("Close", "Tutup")) { dismiss() }.keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding()
+        .frame(minWidth: 560, minHeight: 460)
+        .task(id: store.revision) { detail.v = await store.fetch(RunDetail.self, "runs.get", ["run_id": run.id]) }
+    }
+
+    private func reconcile(_ outcome: String) {
+        Task { if await store.send("runs.reconcile", ["run_id": run.id, "outcome": outcome, "reason": "checked in the terminal by the owner"]) { dismiss() } }
+    }
+
+    private func review(_ decision: String, _ report: String) {
+        var params: [String: Any] = [
+            "task_id": run.taskId, "run_id": run.id, "report_id": report, "decision": decision,
+            "expected_version": run.taskVersion ?? 0,
+        ]
+        if !notes.v.isEmpty { params["notes"] = notes.v }
+        if !override.v.isEmpty { params["override_reason"] = override.v }
+        Task { if await store.send("reviews.submit", params) { dismiss() } }
+    }
+}
+
+struct AgentsScreen: View {
+    @EnvironmentObject var store: AppStore
+    @StateObject private var runtimes = Box<[Runtime]>([])
+    @StateObject private var found = Box<[Endpoint]>([])
+
+    var body: some View {
+        List {
+            Section(L("Agents", "Agent")) {
+                if store.agents.isEmpty { EmptyHint(text: L("No agents. Connect Herdr below, then link a workspace.", "Belum ada agent. Hubungkan Herdr di bawah, lalu tautkan workspace.")) }
+                ForEach(store.agents) { agent in
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text(verbatim: agent.displayName)
+                            Text(verbatim: "\(agent.provider) · \(agent.connectionName) · \(agent.observedAt)").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        AgentStateLabel(agent: agent)
+                        Button(L("Open pane", "Buka pane")) {
+                            Task { await store.send("agents.open_origin", ["target_session_id": agent.id]) }
+                        }.disabled(agent.connectionStatus != "online")
+                    }
+                }
+            }
+            Section("Herdr") {
+                ForEach(runtimes.v) { runtime in
+                    HStack {
+                        Text(verbatim: "\(runtime.name) — \(runtime.status) (protocol \(runtime.protocolVersion ?? "?"))")
+                        Spacer()
+                        Button(L("Disconnect", "Putuskan")) { Task { await store.send("runtimes.disconnect", ["connection_id": runtime.id]) } }
+                    }
+                }
+                Button(L("Look for Herdr sessions", "Cari sesi Herdr")) {
+                    Task { found.v = await store.fetch(Page<Endpoint>.self, "runtimes.discover")?.items ?? [] }
+                }
+                ForEach(found.v) { endpoint in
+                    HStack {
+                        Text(verbatim: "\(endpoint.name) — \(endpoint.endpoint)").lineLimit(1)
+                        Spacer()
+                        Button(L("Connect", "Hubungkan")) {
+                            Task { await store.send("runtimes.connect", ["kind": endpoint.kind, "name": endpoint.name, "endpoint": endpoint.endpoint]) }
+                        }
+                    }
+                }
+            }
+            Section(L("Runs", "Run")) { ForEach(store.runs) { RunRow(run: $0) } }
+        }
+        .task(id: store.revision) { runtimes.v = await store.fetch(Page<Runtime>.self, "runtimes.list")?.items ?? [] }
+    }
+}
+
+/// Files the owner chose to keep with a report; copied into Alena's own folder.
+struct AttachmentList: View {
+    @EnvironmentObject var store: AppStore
+    let reportID: String
+    @StateObject private var files = Box<[Attachment]>([])
+
+    var body: some View {
+        VStack(alignment: .leading) {
+            ForEach(files.v) { file in
+                HStack {
+                    // Reveal only: the file is never opened or executed by Alena.
+                    Button(file.displayName) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: file.path)]) }
+                        .buttonStyle(.link)
+                    Text(verbatim: ByteCountFormatter.string(fromByteCount: Int64(file.byteSize), countStyle: .file)).font(.caption)
+                    Button(role: .destructive) { Task { await store.send("attachments.delete", ["id": file.id]) } } label: { Image(systemName: "trash") }
+                        .buttonStyle(.plain).accessibilityLabel(L("Remove attachment", "Hapus lampiran"))
+                }
+            }
+            Button(L("Attach a file…", "Lampirkan file…"), action: choose).disabled(!store.writable)
+        }
+        .task(id: store.revision) { files.v = await store.fetch(Page<Attachment>.self, "attachments.list", ["report_id": reportID])?.items ?? [] }
+    }
+
+    private func choose() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        Task { await store.send("attachments.add", ["report_id": reportID, "path": url.path]) }
+    }
+}

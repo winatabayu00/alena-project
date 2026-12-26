@@ -1,0 +1,22 @@
+#!/bin/sh
+# Every automated check. UI tests need Xcode and drive the real app for about 20 seconds.
+set -eu
+cd "$(dirname "$0")/.."
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo build --locked
+if [ "$(uname)" = Darwin ] && [ -d /Applications/Xcode.app ]; then
+  export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+  swift test --package-path apps/macos
+  if command -v xcodegen >/dev/null; then
+    (cd apps/macos && xcodegen generate --quiet &&
+      xcodebuild -quiet -project Alena.xcodeproj -scheme AlenaApp -destination 'platform=macOS' -derivedDataPath .build/xcode test)
+    # The app leaves its daemon running by design; stop the ones these tests created.
+    for lock in /tmp/al-ui-*/alenad.lock; do
+      [ -f "$lock" ] || continue
+      for pid in $(lsof -t "$lock"); do kill "$pid"; done
+    done
+  fi
+fi
+if command -v herdr >/dev/null; then python3 -I scripts/smoke.py; fi
