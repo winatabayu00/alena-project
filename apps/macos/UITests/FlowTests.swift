@@ -151,6 +151,7 @@ final class FlowTests: XCTestCase {
         // The app remembers the last menu, so start from a known one.
         app.buttons["nav-plan"].click()
         XCTAssertTrue(app.buttons["nav-plan"].isSelected)
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "project-menu").firstMatch.exists, "a project can be added from the widget")
         XCTAssertTrue(app.buttons["chat-connect"].firstMatch.exists, "with no agent, the widget offers to connect")
         app.buttons["nav-review"].click()
         XCTAssertTrue(app.staticTexts["No report is waiting for review."].waitForExistence(timeout: 10))

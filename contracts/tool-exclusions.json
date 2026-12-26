@@ -41,7 +41,8 @@
         "workspaces.links",
         "agents.get",
         "agents.open_origin",
-        "agents.screen"
+        "agents.screen",
+        "runtimes.open_project"
       ]
     },
     {

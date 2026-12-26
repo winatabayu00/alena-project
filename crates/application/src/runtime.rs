@@ -53,6 +53,13 @@ pub trait RuntimeAdapter: Send + Sync {
     async fn wait_for_change(&self, panes: &[String]) -> Result<()>;
     async fn prompt(&self, pane_id: &str, text: &str) -> Delivery;
     async fn focus(&self, pane_id: &str) -> Result<()>;
+    /// A new workspace in this folder with a coding agent started in it. Returns its id.
+    async fn open_project(&self, _path: &str, _label: &str) -> Result<String> {
+        Err(AppError::new(
+            Code::UnsupportedCapability,
+            "this runtime cannot open a project",
+        ))
+    }
     /// Recent terminal text, for the owner to look at. Never stored.
     async fn screen(&self, _pane_id: &str) -> Result<String> {
         Err(AppError::new(
@@ -130,6 +137,13 @@ struct AgentList {
     workspace_id: Option<String>,
     cursor: Option<String>,
     limit: Option<i64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OpenProject {
+    workspace_id: String,
+    connection_id: String,
 }
 
 #[derive(Deserialize)]
@@ -415,6 +429,37 @@ impl App {
         }
         self.adapter(&connection).await?.focus(&pane).await?;
         Ok(json!({ "focused": true }))
+    }
+
+    /// An owner's click only. It runs outside a transaction and is never retried.
+    pub(crate) async fn open_project(&self, actor: &Actor, p: Value) -> Result<Value> {
+        let p: OpenProject = params(p)?;
+        let w = self
+            .read_as(
+                actor,
+                "workspaces.get",
+                json!({ "workspace_id": p.workspace_id }),
+            )
+            .await?;
+        let folder = w
+            .so("local_path")
+            .filter(|f| std::path::Path::new(f).is_dir())
+            .ok_or_else(|| AppError::bad("this workspace has no folder on this Mac"))?;
+        let external = self
+            .adapter(&p.connection_id)
+            .await?
+            .open_project(folder, w.s("name"))
+            .await?;
+        Box::pin(self.execute(
+            actor,
+            "workspaces.link_runtime",
+            json!({
+                "workspace_id": p.workspace_id, "connection_id": p.connection_id,
+                "external_workspace_id": external, "external_path": folder,
+                "idempotency_key": format!("open-project-{}", new_id()),
+            }),
+        ))
+        .await
     }
 
     pub(crate) async fn screen(&self, p: Value) -> Result<Value> {

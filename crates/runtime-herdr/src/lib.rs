@@ -280,6 +280,28 @@ impl RuntimeAdapter for HerdrAdapter {
         }
     }
 
+    async fn open_project(&self, path: &str, label: &str) -> Result<String> {
+        let out = self
+            .call(
+                "workspace.create",
+                json!({ "cwd": path, "label": label, "focus": true }),
+            )
+            .await?;
+        let (Some(workspace), Some(pane)) = (
+            out["workspace"]["workspace_id"].as_str(),
+            out["root_pane"]["pane_id"].as_str(),
+        ) else {
+            return Err(offline("workspace.create returned no pane"));
+        };
+        // Typed into the new shell; Claude's own trust prompt stays with the owner.
+        self.call(
+            "pane.send_input",
+            json!({ "pane_id": pane, "text": "claude", "keys": ["enter"] }),
+        )
+        .await?;
+        Ok(workspace.to_string())
+    }
+
     async fn screen(&self, pane_id: &str) -> Result<String> {
         let out = self
             .call(

@@ -5,6 +5,7 @@ import SwiftUI
 /// Permission prompts are answered in the terminal, never from here.
 struct AgentChat: View {
     @EnvironmentObject var store: AppStore
+    @EnvironmentObject var widgets: WidgetController
     @StateObject private var chosen = Box("")
     @StateObject private var text = Box("")
     /// shortcut: one conversation per agent for this app launch; older ones are in the Alena window.
@@ -14,7 +15,9 @@ struct AgentChat: View {
     @StateObject private var screen = Box("")
     @StateObject private var history = Box(false)
 
-    private var live: [Agent] { store.agents.filter { $0.fresh && $0.connectionStatus == "online" } }
+    private var live: [Agent] {
+        store.agents.filter { $0.fresh && $0.connectionStatus == "online" && (widgets.project.isEmpty || $0.workspaceId == widgets.project) }
+    }
     private var agent: Agent? { live.first { $0.id == chosen.v } ?? live.first }
 
     var body: some View {
@@ -61,6 +64,10 @@ struct AgentChat: View {
                 }
                 Text(L("Typed into this agent's terminal when you press Send.", "Diketik ke terminal agent ini saat Anda menekan Kirim."))
                     .font(.caption).foregroundStyle(Theme.muted)
+            } else if !widgets.project.isEmpty {
+                Text(L("No agent is running in this project.", "Belum ada agent di project ini.")).font(.callout).foregroundStyle(Theme.muted)
+                Button(L("Start Claude here", "Mulai Claude di sini")) { Task { await store.startAgent(in: widgets.project) } }
+                    .disabled(!store.writable)
             } else {
                 Text(L("No live agent. Run `herdr`, start `claude` inside it, then connect.", "Belum ada agent aktif. Jalankan `herdr`, buka `claude` di dalamnya, lalu hubungkan."))
                     .font(.callout).foregroundStyle(Theme.muted)
@@ -68,7 +75,10 @@ struct AgentChat: View {
                     .disabled(!store.writable)
                     .accessibilityIdentifier("chat-connect")
             }
-            if !problem.v.isEmpty { Text(verbatim: problem.v).font(.caption).foregroundStyle(Theme.errorText) }
+            // Also shows why adding a project or starting its agent failed.
+            if let error = problem.v.isEmpty ? store.errorMessage : problem.v {
+                Text(verbatim: error).font(.caption).foregroundStyle(Theme.errorText)
+            }
         }
         .padding(.horizontal, 20).padding(.top, 12)
         .task(id: "\(store.revision)-\(agent?.id ?? "")") { await load() }

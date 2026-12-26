@@ -15,6 +15,7 @@ use std::time::Duration;
 #[derive(Default)]
 pub struct Runtime {
     pub agents: Vec<AgentObservation>,
+    pub opened: Vec<(String, String)>,
     pub sent: Vec<(String, String)>,
     pub verified: bool,
     pub offline: bool,
@@ -66,6 +67,14 @@ impl RuntimeAdapter for Adapter {
         let mut r = self.0.lock().unwrap();
         r.sent.push((pane.into(), text.into()));
         r.delivery.clone().unwrap_or(Delivery::Sent)
+    }
+    async fn open_project(&self, path: &str, label: &str) -> Result<String> {
+        self.0
+            .lock()
+            .unwrap()
+            .opened
+            .push((path.into(), label.into()));
+        Ok("w1".into())
     }
     async fn screen(&self, pane: &str) -> Result<String> {
         Ok(format!("screen of {pane}"))
