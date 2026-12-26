@@ -469,23 +469,40 @@ impl App {
             .filter(|f| std::path::Path::new(f).is_dir())
             .ok_or_else(|| AppError::bad("this workspace has no folder on this Mac"))?;
         let adapter = self.adapter(&p.connection_id).await?;
-        // shortcut: one 30-day grant per started agent, left to expire; revoke old ones here if
-        // the list in Settings gets long.
+        let settings = self.read_as(actor, "settings.get", json!({})).await?;
+        let days = settings["values"]["agent_grant_days"]
+            .as_i64()
+            .unwrap_or(30);
         let label: String = format!("agent · {}", w.s("name"))
             .chars()
-            .take(80)
+            .take(60)
             .collect();
         let grant = Box::pin(self.execute(
             actor,
             "grants.create",
             json!({
                 "kind": "external_pm", "label": label, "workspace_ids": [p.workspace_id],
-                "ttl_hours": 24 * 30, "idempotency_key": format!("open-grant-{}", new_id()),
+                "ttl_hours": 24 * days, "idempotency_key": format!("open-grant-{}", new_id()),
             }),
         ))
         .await?;
-        let external = adapter
+        let external = match adapter
             .open_project(folder, w.s("name"), grant.s("mcp_config"))
+            .await
+        {
+            Ok(external) => external,
+            Err(e) => {
+                // Even if the agent did start, losing Alena access is the safe side.
+                Box::pin(self.execute(
+                    actor,
+                    "grants.revoke",
+                    json!({ "grant_id": grant["id"], "idempotency_key": format!("open-revoke-{}", new_id()) }),
+                ))
+                .await?;
+                return Err(e);
+            }
+        };
+        self.label_grant(actor, grant.s("id"), &format!("{label} ({external})"))
             .await?;
         Box::pin(self.execute(
             actor,
@@ -497,6 +514,18 @@ impl App {
             }),
         ))
         .await
+    }
+
+    /// Say which runtime workspace holds the credential, so the owner can tell grants apart.
+    async fn label_grant(&self, actor: &Actor, id: &str, label: &str) -> Result<()> {
+        let mut tx = self.begin(actor).await?;
+        exec(
+            tx.ctx().tx,
+            "UPDATE client_grants SET label=? WHERE id=?",
+            &[json!(label), json!(id)],
+        )
+        .await?;
+        tx.commit().await
     }
 
     pub(crate) async fn screen(&self, p: Value) -> Result<Value> {

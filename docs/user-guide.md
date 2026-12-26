@@ -63,3 +63,7 @@ Turn off "Open at login", quit all, delete the app, then delete the data folder 
 Backups, encrypted exports and folder sync contain the database **and** attached files. Restoring puts missing files back; it never overwrites one that is there. Encrypted copies are limited to 512 MiB.
 
 Restoring keeps this Mac's approval key, revokes agent and client tokens, and closes pending requests.
+
+## Agent access
+
+An agent Alena starts can see and edit tasks of that project only. In Settings you choose how long that lasts (1, 7 or 30 days), renew or revoke each access, and remove the inactive ones. Alena revokes it if the agent fails to start, and deletes the credential files of revoked or expired access.

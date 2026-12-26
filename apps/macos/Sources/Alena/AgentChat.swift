@@ -68,6 +68,8 @@ struct AgentChat: View {
                 Text(L("No agent is running in this project.", "Belum ada agent di project ini.")).font(.callout).foregroundStyle(Theme.muted)
                 Button(L("Start Claude here", "Mulai Claude di sini")) { Task { await store.startAgent(in: widgets.project) } }
                     .disabled(!store.writable)
+                Text(L("It gets Alena access to this project only, for \((store.settings["agent_grant_days"] as? Int) ?? 30) days. Change or revoke it in Settings.", "Ia mendapat akses Alena hanya ke project ini, selama \((store.settings["agent_grant_days"] as? Int) ?? 30) hari. Ubah atau cabut di Settings."))
+                    .font(.caption).foregroundStyle(Theme.muted)
             } else {
                 Text(L("No live agent. Run `herdr`, start `claude` inside it, then connect.", "Belum ada agent aktif. Jalankan `herdr`, buka `claude` di dalamnya, lalu hubungkan."))
                     .font(.callout).foregroundStyle(Theme.muted)

@@ -682,3 +682,126 @@ async fn the_owner_sees_who_asks_and_an_uncollected_answer_stops_being_queued() 
         "the run is not silently resumed"
     );
 }
+
+async fn project(h: &Harness) -> (String, Value) {
+    let dir = h.dir.path().to_string_lossy().into_owned();
+    let w = h
+        .ok(
+            "workspaces.create",
+            json!({ "name": "Shop", "mode": "project", "local_path": dir }),
+        )
+        .await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let c = h
+        .ok(
+            "runtimes.connect",
+            json!({ "name": "fake", "endpoint": "/tmp/fake.sock" }),
+        )
+        .await;
+    h.tick_until("runtimes.list", json!({}), |v| {
+        v["items"][0]["status"] == "online"
+    })
+    .await;
+    let params = json!({ "workspace_id": w, "connection_id": c["id"] });
+    (w, params)
+}
+
+async fn grants(h: &Harness) -> Vec<Value> {
+    h.ok("grants.list", json!({})).await["items"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+#[tokio::test]
+async fn a_failed_start_leaves_no_usable_credential() {
+    let h = Harness::new().await;
+    let (_, params) = project(&h).await;
+    h.runtime.lock().unwrap().open_fails = true;
+    h.err(&h.ui, "runtimes.open_project", params).await;
+    assert!(grants(&h).await[0]["revoked_at"].is_string());
+    let config = h.runtime.lock().unwrap().mcp_configs[0].clone();
+    assert!(!std::path::Path::new(&config).exists(), "files removed");
+}
+
+#[tokio::test]
+async fn the_owner_controls_how_long_agent_access_lasts_and_can_clear_it_out() {
+    let h = Harness::new().await;
+    let (_, params) = project(&h).await;
+    h.ok(
+        "settings.update",
+        json!({ "key": "agent_grant_days", "value": 1 }),
+    )
+    .await;
+    h.ok("runtimes.open_project", params).await;
+    let grant = grants(&h).await[0].clone();
+    assert!(
+        grant["label"].as_str().unwrap().contains("w1"),
+        "which runtime workspace: {grant}"
+    );
+    let until = |g: &Value| {
+        chrono::DateTime::parse_from_rfc3339(g["expires_at"].as_str().unwrap()).unwrap()
+    };
+    assert!(until(&grant) < chrono::Utc::now() + chrono::Duration::hours(25));
+    let id = grant["id"].clone();
+    h.ok("grants.renew", json!({ "grant_id": id, "ttl_hours": 168 }))
+        .await;
+    assert!(until(&grants(&h).await[0]) > chrono::Utc::now() + chrono::Duration::days(6));
+    assert_eq!(
+        h.err(
+            &h.cli,
+            "grants.renew",
+            json!({ "grant_id": id, "ttl_hours": 1 })
+        )
+        .await,
+        Code::Forbidden
+    );
+
+    h.ok("grants.revoke", json!({ "grant_id": id })).await;
+    assert_eq!(
+        h.err(
+            &h.ui,
+            "grants.renew",
+            json!({ "grant_id": id, "ttl_hours": 1 })
+        )
+        .await,
+        Code::InvalidTransition,
+        "revoked access never comes back"
+    );
+    h.ok("grants.remove_inactive", json!({})).await;
+    assert!(grants(&h).await.is_empty());
+}
+
+#[tokio::test]
+async fn expired_and_orphaned_credential_files_are_swept() {
+    let h = Harness::new().await;
+    let (_, params) = project(&h).await;
+    h.ok("runtimes.open_project", params).await;
+    let config = h.runtime.lock().unwrap().mcp_configs[0].clone();
+    let folder = std::path::Path::new(&config)
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let orphan = folder.join("00000000-0000-0000-0000-000000000000.token");
+    std::fs::write(&orphan, "x").unwrap();
+    h.app.maintain().await.unwrap();
+    assert!(
+        std::path::Path::new(&config).exists(),
+        "a live grant keeps its files"
+    );
+    assert!(!orphan.exists());
+    let db = h.dir.path().join("alena.db");
+    assert!(std::process::Command::new("sqlite3")
+        .arg(&db)
+        .arg("UPDATE client_grants SET expires_at='2000-01-01T00:00:00.000Z'")
+        .status()
+        .unwrap()
+        .success());
+    h.app.maintain().await.unwrap();
+    assert!(
+        !std::path::Path::new(&config).exists(),
+        "expired access leaves no file"
+    );
+}

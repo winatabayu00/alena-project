@@ -32,6 +32,7 @@ fn check_setting(key: &str, v: &Value) -> Result<()> {
         "quiet_hours" | "herdr" | "assistant_provider" | "pm_target" | "git" | "update" => {
             v.is_object() || v.is_null()
         }
+        "agent_grant_days" => matches!(v.as_i64(), Some(1 | 7 | 30)),
         "retention_days" => v.as_i64().is_some_and(|d| (7..=3650).contains(&d)),
         "backup_keep" => v.as_i64().is_some_and(|d| (1..=60).contains(&d)),
         _ => false,
@@ -352,6 +353,7 @@ impl App {
         }
         let db = self.db.read().await;
         let mut c = db.pool.acquire().await.map_err(db_err)?;
+        crate::auth::sweep_grant_files(&mut c, &self.data_dir).await?;
         let number = |v: Option<Value>, d: i64| v.and_then(|r| r["value"].as_i64()).unwrap_or(d);
         let keep = number(
             opt(

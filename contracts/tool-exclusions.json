@@ -44,7 +44,9 @@
         "agents.screen",
         "runtimes.open_project",
         "brainstorm.send",
-        "assistant.check"
+        "assistant.check",
+        "grants.renew",
+        "grants.remove_inactive"
       ]
     },
     {
