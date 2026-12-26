@@ -64,6 +64,7 @@ All model behavior was scripted by a fake provider. No real model was called.
 | Check | Status |
 |---|---|
 | Claude Code 2.1.358 detected through Herdr, `blocked` state, dispatch refused | Pass |
+| Claude Code (Haiku) added the printed `claude mcp add` command and listed the test workspace and task through MCP | Pass; read tools only, task creation and dispatch proposal not exercised |
 | Claude Code (Haiku) receives a task, sends progress and completion reports; task stops at `awaiting_review` | Pass, after the owner approved trusting a throwaway folder. Decision requests not exercised |
 | Anthropic API assistant | Blocked: needs the owner's API key and incurs cost |
 
