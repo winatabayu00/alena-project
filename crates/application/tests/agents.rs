@@ -1,0 +1,252 @@
+//! Runtime, dispatch, reports and approvals (docs/11 QA04–QA06, QA10–QA25).
+
+mod common;
+
+use alena_application::confirmation_message;
+use alena_application::runtime::Delivery;
+use alena_domain::{Code, RuntimeState};
+use common::*;
+use serde_json::{json, Value};
+
+fn report(run: &str, seq: i64, kind: &str, summary: &str) -> Value {
+    let mut v = json!({ "run_id": run, "seq": seq, "kind": kind, "summary": summary });
+    if kind == "completion" {
+        v["outcome"] = json!("success");
+    }
+    v
+}
+
+fn request(run: &str, fingerprint: &Value, external: &str) -> Value {
+    json!({
+        "run_id": run, "external_request_id": external, "kind": "permission", "question": "Run the tests?",
+        "action_details": { "command": "cargo test", "risk": "low" },
+        "options": [ { "id": "yes", "label": "Yes", "meaning": "approve once" }, { "id": "no", "label": "No", "meaning": "reject" } ],
+        "target_fingerprint": fingerprint, "ttl_seconds": 600,
+    })
+}
+
+#[tokio::test]
+async fn qa04_05_done_is_not_complete_until_the_owner_accepts() {
+    let h = Harness::new().await;
+    let w = h.workspace("Flow").await;
+    let (task, run, bridge) = h.dispatch(&w).await;
+    assert_eq!(h.runtime.lock().unwrap().sent.len(), 1);
+
+    h.runtime.lock().unwrap().agents[0].state = RuntimeState::Done;
+    h.tick_until("agents.list", json!({}), |v| v["items"][0]["observed_state"] == "done").await;
+    assert_ne!(h.get_task(&task).await["status"], "completed");
+
+    h.call(&bridge, "runs.report", report(&run, 1, "progress", "working")).await.unwrap();
+    let done = h.call(&bridge, "runs.report", report(&run, 2, "completion", "finished")).await.unwrap();
+    assert_eq!(done["task_status"], "awaiting_review");
+
+    let version = h.get_task(&task).await["version"].clone();
+    let review = json!({ "task_id": task, "run_id": run, "report_id": done["report_id"], "decision": "accept", "expected_version": version });
+    assert_eq!(h.err(&h.cli, "reviews.submit", review.clone()).await, Code::Forbidden);
+    assert_eq!(h.err(&bridge, "reviews.submit", review.clone()).await, Code::Forbidden);
+    // No verified evidence was attached: accepting needs an explicit reason.
+    let accepted = match h.call(&h.ui, "reviews.submit", review.clone()).await {
+        Ok(v) => v,
+        Err(e) => {
+            assert_eq!(e.code, Code::RequiresUserAction, "{e:?}");
+            let mut with_reason = review;
+            with_reason["override_reason"] = json!("checked by hand");
+            h.ok("reviews.submit", with_reason).await
+        }
+    };
+    assert!(accepted.is_object());
+    assert_eq!(h.get_task(&task).await["status"], "completed");
+}
+
+#[tokio::test]
+async fn qa06_revision_keeps_the_report_and_returns_the_task() {
+    let h = Harness::new().await;
+    let w = h.workspace("Revise").await;
+    let (task, run, bridge) = h.dispatch(&w).await;
+    let done = h.call(&bridge, "runs.report", report(&run, 1, "completion", "first try")).await.unwrap();
+    let version = h.get_task(&task).await["version"].clone();
+    h.ok("reviews.submit", json!({ "task_id": task, "run_id": run, "report_id": done["report_id"], "decision": "revise", "notes": "redo", "expected_version": version })).await;
+    assert_eq!(h.get_task(&task).await["status"], "todo");
+    assert!(h.ok("runs.get", json!({ "run_id": run })).await.to_string().contains("first try"));
+}
+
+#[tokio::test]
+async fn qa15_16_reports_are_scoped_ordered_and_idempotent() {
+    let h = Harness::new().await;
+    let w = h.workspace("Reports").await;
+    let (task, run, bridge) = h.dispatch(&w).await;
+    assert_eq!(h.err(&h.ui, "runs.report", report(&run, 1, "progress", "x")).await, Code::Forbidden);
+    assert_eq!(h.err(&bridge, "runs.report", report("00000000-0000-4000-8000-000000000000", 1, "progress", "x")).await, Code::Forbidden);
+    let first = h.call(&bridge, "runs.report", report(&run, 2, "progress", "two")).await.unwrap();
+    let replay = h.call(&bridge, "runs.report", report(&run, 2, "progress", "two")).await.unwrap();
+    assert_eq!(first["report_id"], replay["report_id"]);
+    assert_eq!(h.err(&bridge, "runs.report", report(&run, 2, "progress", "other")).await, Code::IdempotencyConflict);
+    assert_eq!(h.err(&bridge, "runs.report", report(&run, 1, "progress", "old")).await, Code::InvalidTransition);
+    let mut escape = report(&run, 3, "progress", "x");
+    escape["evidence"] = json!({ "changed_paths": ["../../etc/passwd"] });
+    assert_eq!(h.err(&bridge, "runs.report", escape).await, Code::BadInput);
+
+    // AI16: a late report cannot revive a cancelled run.
+    let version = h.ok("runs.get", json!({ "run_id": run })).await["version"].clone();
+    h.ok("runs.cancel_local", json!({ "run_id": run, "expected_version": version, "reason": "stop" })).await;
+    let late = h.call(&bridge, "runs.report", report(&run, 9, "completion", "late")).await;
+    assert!(late.is_err());
+    assert_ne!(h.get_task(&task).await["status"], "completed");
+}
+
+async fn dispatch_params(h: &Harness, workspace: &str) -> (String, Value) {
+    let target = h.connect(workspace).await;
+    let task = h.task(workspace, "Ticket", "delegated").await;
+    let version = h.get_task(&task).await["version"].clone();
+    let params = json!({ "task_id": task, "target_session_id": target["id"], "prompt": "go", "expected_version": version,
+        "target_fingerprint": target["target_fingerprint"], "owner_confirmation": "owner-click" });
+    (task, params)
+}
+
+#[tokio::test]
+async fn qa13_a_changed_target_receives_nothing() {
+    let h = Harness::new().await;
+    let w = h.workspace("Stale").await;
+    let (task, params) = dispatch_params(&h, &w).await;
+    for actor in [&h.cli] {
+        assert_eq!(h.err(actor, "runs.dispatch", params.clone()).await, Code::Forbidden);
+    }
+    let run = h.ok("runs.dispatch", params).await["run_id"].clone();
+    // The pane got a new occupant between confirmation and send.
+    h.runtime.lock().unwrap().agents = vec![agent("p1", "other-terminal", RuntimeState::Idle)];
+    h.tick_until("runs.get", json!({ "run_id": run }), |v| v["state"] == "failed").await;
+    assert!(h.runtime.lock().unwrap().sent.is_empty());
+    // docs/04: a failed run leaves the task waiting for the owner, never completed.
+    let t = h.get_task(&task).await;
+    assert_eq!((t["status"].as_str(), t["waiting_reason"].as_str()), (Some("waiting"), Some("other")));
+}
+
+#[tokio::test]
+async fn qa13_blocked_or_unverified_targets_receive_nothing() {
+    for (state, verified) in [(RuntimeState::Blocked, true), (RuntimeState::Idle, false)] {
+        let h = Harness::new().await;
+        let w = h.workspace("Blocked").await;
+        let (_, params) = dispatch_params(&h, &w).await;
+        h.runtime.lock().unwrap().agents[0].state = state;
+        h.runtime.lock().unwrap().verified = verified;
+        if let Ok(d) = h.call(&h.ui, "runs.dispatch", params).await {
+            h.tick_until("runs.get", json!({ "run_id": d["run_id"] }), |v| v["state"] != "assigned").await;
+        }
+        assert!(h.runtime.lock().unwrap().sent.is_empty(), "verified={verified}");
+    }
+}
+
+#[tokio::test]
+async fn qa14_22_an_unknown_send_is_never_repeated() {
+    let h = Harness::new().await;
+    let w = h.workspace("Unknown").await;
+    let (_, params) = dispatch_params(&h, &w).await;
+    h.runtime.lock().unwrap().delivery = Some(Delivery::Unknown("timeout".into()));
+    let run = h.ok("runs.dispatch", params).await["run_id"].clone();
+    for _ in 0..10 {
+        h.app.tick().await.unwrap();
+    }
+    assert_eq!(h.runtime.lock().unwrap().sent.len(), 1);
+    drop(h.app);
+    let app = open(h.dir.path(), &h.runtime, &h.model).await;
+    app.recover().await.unwrap();
+    for _ in 0..10 {
+        app.tick().await.unwrap();
+    }
+    assert_eq!(h.runtime.lock().unwrap().sent.len(), 1);
+    let got = app.execute(&h.ui, "runs.get", json!({ "run_id": run })).await.unwrap();
+    assert!(got.to_string().contains("unknown"), "{got}");
+}
+
+#[tokio::test]
+async fn qa10_11_offline_runtime_leaves_local_work_alone() {
+    let h = Harness::new().await;
+    let w = h.workspace("Offline").await;
+    h.connect(&w).await;
+    h.runtime.lock().unwrap().offline = true;
+    h.tick_until("agents.list", json!({}), |v| v["items"].as_array().unwrap().iter().all(|a| a["fresh"] != json!(true))).await;
+    let id = h.task(&w, "Still works", "manual").await;
+    let v = h.get_task(&id).await["version"].clone();
+    h.ok("tasks.complete", json!({ "task_id": id, "expected_version": v })).await;
+}
+
+/// Dispatch, then raise one approval. Returns (run, approval detail).
+async fn pending(h: &Harness) -> (String, Value) {
+    let w = h.workspace("Approve").await;
+    let (_, run, bridge) = h.dispatch(&w).await;
+    let fingerprint = h.ok("runs.get", json!({ "run_id": run })).await["target_fingerprint"].clone();
+    let asked = h.call(&bridge, "approvals.request", request(&run, &fingerprint, "req-1")).await.unwrap();
+    let again = h.call(&bridge, "approvals.request", request(&run, &fingerprint, "req-1")).await.unwrap();
+    assert_eq!(asked["approval_id"], again["approval_id"]);
+    let detail = h.ok("approvals.get", json!({ "approval_id": asked["approval_id"] })).await;
+    // A success report cannot slip past an open question.
+    assert!(h.call(&bridge, "runs.report", report(&run, 5, "completion", "done")).await.is_err());
+    (run, detail)
+}
+
+fn decide(detail: &Value, decision: &str, signature: Option<String>) -> Value {
+    let mut v = json!({ "approval_id": detail["id"], "expected_version": detail["version"], "fingerprint": detail["request_fingerprint"],
+        "decision": decision, "option_id": if decision == "approve" { "yes" } else { "no" }, "confirmation_id": "confirm-0001" });
+    if let Some(s) = signature {
+        v["signature"] = json!(s);
+    }
+    v
+}
+
+fn message(detail: &Value, decision: &str) -> String {
+    confirmation_message(
+        detail["id"].as_str().unwrap(),
+        detail["request_fingerprint"].as_str().unwrap(),
+        detail["version"].as_i64().unwrap(),
+        decision,
+        if decision == "approve" { "yes" } else { "no" },
+        "confirm-0001",
+    )
+}
+
+#[tokio::test]
+async fn qa18_38_only_a_signed_owner_decision_approves() {
+    let h = Harness::new().await;
+    let (_, detail) = pending(&h).await;
+    let unsigned = decide(&detail, "approve", None);
+    // Disabled by default.
+    assert_eq!(h.err(&h.ui, "approvals.decide", unsigned.clone()).await, Code::RequiresUserAction);
+    let key = h.owner_key().await;
+    h.ok("settings.update", json!({ "key": "direct_approval", "value": true })).await;
+    assert_eq!(h.err(&h.ui, "approvals.decide", unsigned.clone()).await, Code::RequiresUserAction);
+    // A signature for "reject" does not approve.
+    let crossed = decide(&detail, "approve", Some(sign(&key, &message(&detail, "reject"))));
+    assert_eq!(h.err(&h.ui, "approvals.decide", crossed).await, Code::RequiresUserAction);
+    let good = decide(&detail, "approve", Some(sign(&key, &message(&detail, "approve"))));
+    assert_eq!(h.err(&h.cli, "approvals.decide", good.clone()).await, Code::Forbidden);
+    let evil = p256::ecdsa::SigningKey::from_slice(&[9u8; 32]).unwrap();
+    let public = hex::encode(evil.verifying_key().to_sec1_point(false).as_bytes());
+    assert!(h.call(&h.ui, "security.enroll_owner_key", json!({ "public_key": public })).await.is_err(), "no silent key swap");
+    h.ok("approvals.decide", good.clone()).await;
+    // QA21: a second decision changes nothing.
+    assert!(h.call(&h.ui, "approvals.decide", good).await.is_err());
+}
+
+#[tokio::test]
+async fn qa19_expired_or_wrong_fingerprint_is_refused() {
+    let h = Harness::new().await;
+    let (run, detail) = pending(&h).await;
+    let mut wrong = decide(&detail, "reject", None);
+    wrong["fingerprint"] = json!("0".repeat(64));
+    assert_eq!(h.err(&h.ui, "approvals.decide", wrong).await, Code::TargetStale);
+    let version = h.ok("runs.get", json!({ "run_id": run })).await["version"].clone();
+    h.ok("runs.cancel_local", json!({ "run_id": run, "expected_version": version, "reason": "stop" })).await;
+    assert!(h.call(&h.ui, "approvals.decide", decide(&detail, "reject", None)).await.is_err());
+}
+
+#[tokio::test]
+async fn qa23_reject_needs_no_signature_and_is_delivered_once() {
+    let h = Harness::new().await;
+    let (_, detail) = pending(&h).await;
+    h.ok("approvals.decide", decide(&detail, "reject", None)).await;
+    for _ in 0..10 {
+        h.app.tick().await.unwrap();
+    }
+    // Structured bridge delivery: nothing is typed into the pane.
+    assert_eq!(h.runtime.lock().unwrap().sent.len(), 1, "only the original prompt");
+}

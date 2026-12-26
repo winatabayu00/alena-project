@@ -49,6 +49,13 @@ impl Db {
             std::fs::create_dir_all(dir).map_err(io_err)?;
         }
         let existed = path.exists();
+        // Created private before SQLite opens it; the WAL files inherit this mode.
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .map_err(io_err)?;
+        restrict(path)?;
         let pool = SqlitePoolOptions::new()
             .max_connections(4)
             .connect_with(options(path))

@@ -20,6 +20,7 @@ mod tasks;
 pub mod tools;
 mod workspaces;
 
+pub use approvals::confirmation_message;
 pub use policy::ActorKind;
 
 use alena_domain::{fmt_instant, AppError, Code, Result};
