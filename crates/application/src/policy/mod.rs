@@ -1,0 +1,130 @@
+//! Deny-by-default authorization (docs/13 §13.1–13.3).
+//! AI roles get exactly the intersection of the tool registry and `ai-policy.json`.
+
+use crate::Actor;
+use alena_domain::{AppError, Code, Result};
+use serde_json::Value;
+use std::collections::HashSet;
+use std::sync::LazyLock;
+
+pub const POLICY_JSON: &str = include_str!("../../../../contracts/ai-policy.json");
+pub const REGISTRY_JSON: &str = include_str!("../../../../contracts/tool-registry.json");
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ActorKind {
+    OwnerUi,
+    OwnerCli,
+    InternalAssistant,
+    ExternalPm,
+    AgentBridge,
+    ExternalPmBridge,
+}
+
+impl ActorKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::OwnerUi => "owner_ui",
+            Self::OwnerCli => "owner_cli",
+            Self::InternalAssistant => "internal_assistant",
+            Self::ExternalPm => "external_pm",
+            Self::AgentBridge => "agent_bridge",
+            Self::ExternalPmBridge => "external_pm_bridge",
+        }
+    }
+    pub fn is_owner(self) -> bool {
+        matches!(self, Self::OwnerUi | Self::OwnerCli)
+    }
+}
+
+/// (tool name, service method, role) triples allowed for AI actors.
+static AI_ALLOWED: LazyLock<HashSet<(ActorKind, String)>> = LazyLock::new(|| {
+    let (Ok(policy), Ok(registry)) = (
+        serde_json::from_str::<Value>(POLICY_JSON),
+        serde_json::from_str::<Value>(REGISTRY_JSON),
+    ) else {
+        return HashSet::new(); // fail closed
+    };
+    let mut out = HashSet::new();
+    if policy["policy_version"] != registry["schema_version"] {
+        return out; // AI24: mismatched versions expose nothing
+    }
+    let excluded: Vec<&str> = list(&policy["always_excluded_from_AI"]);
+    for kind in [
+        ActorKind::InternalAssistant,
+        ActorKind::ExternalPm,
+        ActorKind::AgentBridge,
+        ActorKind::ExternalPmBridge,
+    ] {
+        let allowed = list(&policy["roles"][kind.as_str()]["allowed_tools"]);
+        for tool in registry["tools"].as_array().into_iter().flatten() {
+            let (Some(name), Some(method)) =
+                (tool["name"].as_str(), tool["service_method"].as_str())
+            else {
+                continue;
+            };
+            if allowed.contains(&name)
+                && list(&tool["allowed_actor_kinds"]).contains(&kind.as_str())
+                && !excluded.contains(&method)
+            {
+                out.insert((kind, method.to_string()));
+            }
+        }
+    }
+    out
+});
+
+fn list(v: &Value) -> Vec<&str> {
+    v.as_array()
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default()
+}
+
+/// Reads an enrolled agent may make about its own run, beyond registry tools.
+const BRIDGE_EXTRA: &[&str] = &["system.health", "runs.get", "approvals.get"];
+
+/// Owner CLI never gets owner-confirmation methods.
+const CLI_DENIED: &[&str] = &[
+    "approvals.decide",
+    "reviews.submit",
+    "runs.dispatch",
+    "runtimes.connect",
+    "runtimes.disconnect",
+    "workspaces.link_runtime",
+    "settings.update",
+    "backup.restore_confirm",
+    "data.delete",
+    "security.enroll_owner_key",
+    "assistant.message",
+    "automation.enable",
+    "sync.configure",
+    "secrets.set",
+];
+
+pub fn authorize(actor: &Actor, method: &str) -> Result<()> {
+    let ok = match actor.kind {
+        // Bridge-only writes are never performed under an owner identity.
+        ActorKind::OwnerUi => !matches!(
+            method,
+            "runs.report" | "approvals.request" | "assistant.reply"
+        ),
+        ActorKind::OwnerCli => {
+            !CLI_DENIED.contains(&method)
+                && !matches!(
+                    method,
+                    "runs.report" | "approvals.request" | "assistant.reply"
+                )
+        }
+        kind => {
+            AI_ALLOWED.contains(&(kind, method.to_string()))
+                || (kind == ActorKind::AgentBridge && BRIDGE_EXTRA.contains(&method))
+        }
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err(AppError::new(
+            Code::Forbidden,
+            format!("{} may not call {method}", actor.kind.as_str()),
+        ))
+    }
+}

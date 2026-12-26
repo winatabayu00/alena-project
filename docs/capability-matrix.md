@@ -1,0 +1,15 @@
+# Capability matrix
+
+Recorded 2026-12-26. Only observed facts.
+
+| Item | Observed |
+|---|---|
+| macOS | 27.3 (26C62), arm64 |
+| Rust | 1.100.1 (Homebrew) |
+| Swift | 6.4.4 (Command Line Tools) |
+| Xcode | not installed yet |
+| Signing identity | none |
+| Herdr | 0.9.5 (Homebrew) |
+| XcodeGen | 2.49.1 |
+| Claude Code | 2.1.358 |
+| Codex CLI | 0.179.0 |

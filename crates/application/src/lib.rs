@@ -1,0 +1,329 @@
+//! Use cases. `App::execute` is the only write path for UI, CLI, MCP and assistant.
+
+pub mod auth;
+pub mod policy;
+pub mod sql;
+mod system;
+mod tasks;
+mod workspaces;
+
+pub use policy::ActorKind;
+
+use alena_domain::{fmt_instant, AppError, Code, Result};
+use alena_storage::{db_err, Db};
+use chrono::{DateTime, Duration, Utc};
+use serde::de::DeserializeOwned;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use sql::{exec, opt, Get};
+use sqlx::SqliteConnection;
+use std::path::PathBuf;
+use tokio::sync::{broadcast, Mutex, RwLock};
+
+/// Authenticated identity. Built by the transport from credentials, never from params.
+#[derive(Debug, Clone)]
+pub struct Actor {
+    pub kind: ActorKind,
+    pub id: String,
+    /// `None` = every workspace (owner). AI roles carry an explicit list.
+    pub workspaces: Option<Vec<String>>,
+    pub run_id: Option<String>,
+    pub conversation_id: Option<String>,
+}
+
+impl Actor {
+    pub fn owner(kind: ActorKind) -> Self {
+        Self {
+            kind,
+            id: kind.as_str().into(),
+            workspaces: None,
+            run_id: None,
+            conversation_id: None,
+        }
+    }
+}
+
+pub struct App {
+    pub(crate) db: RwLock<Db>,
+    pub data_dir: PathBuf,
+    write: Mutex<()>,
+    pub events: broadcast::Sender<i64>,
+    /// Changes whenever history is replaced (restore), forcing clients to resync.
+    epoch: RwLock<String>,
+    pub(crate) owner_ui_hash: String,
+    pub(crate) owner_cli_hash: String,
+}
+
+/// One command in one transaction.
+pub struct Ctx<'a> {
+    pub actor: &'a Actor,
+    pub now: DateTime<Utc>,
+    pub tx: &'a mut SqliteConnection,
+    pub correlation: String,
+    last_seq: i64,
+}
+
+impl Ctx<'_> {
+    pub fn stamp(&self) -> Value {
+        json!(fmt_instant(self.now))
+    }
+
+    /// Restricted actors may only touch workspaces in their grant.
+    pub fn scope(&self, workspace_id: &str) -> Result<()> {
+        match &self.actor.workspaces {
+            Some(list) if !list.iter().any(|w| w == workspace_id) => {
+                Err(AppError::forbidden("Workspace is outside this grant"))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Append the durable event in the same transaction as the change.
+    pub async fn emit(
+        &mut self,
+        event_type: &str,
+        kind: &str,
+        entity_id: &str,
+        version: i64,
+        workspace_id: Option<&str>,
+        payload: Value,
+    ) -> Result<i64> {
+        exec(
+            self.tx,
+            "INSERT INTO domain_events(event_id,event_type,aggregate_kind,entity_id,entity_version,\
+             workspace_id,actor_id,correlation_id,payload_json,occurred_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+            &[
+                json!(new_id()),
+                json!(event_type),
+                json!(kind),
+                json!(entity_id),
+                json!(version),
+                json!(workspace_id),
+                json!(self.actor.id),
+                json!(self.correlation),
+                json!(payload.to_string()),
+                self.stamp(),
+            ],
+        )
+        .await?;
+        self.last_seq = sql::count(self.tx, "SELECT last_insert_rowid()", &[]).await?;
+        Ok(self.last_seq)
+    }
+
+    /// Standard acknowledgement returned by every mutation.
+    pub fn ack(&self, id: &str, version: i64) -> Value {
+        json!({ "id": id, "version": version, "event_seq": self.last_seq })
+    }
+}
+
+pub fn new_id() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
+pub fn digest(text: &str) -> String {
+    hex::encode(Sha256::digest(text.as_bytes()))
+}
+
+pub fn params<T: DeserializeOwned>(value: Value) -> Result<T> {
+    let value = if value.is_null() { json!({}) } else { value };
+    serde_json::from_value(value).map_err(|e| AppError::bad(format!("invalid parameters: {e}")))
+}
+
+/// Methods that change state. They require an idempotency key.
+fn is_mutation(method: &str) -> bool {
+    let verb = method.rsplit('.').next().unwrap_or_default();
+    !matches!(
+        verb,
+        "list" | "get" | "daily" | "health" | "discover" | "preview" | "status" | "search"
+    )
+}
+
+impl App {
+    pub async fn open(data_dir: PathBuf) -> Result<App> {
+        let db = Db::open(&data_dir.join("alena.db")).await?;
+        let owner_ui_hash = digest(&auth::load_or_create_token(
+            &data_dir,
+            auth::OWNER_UI_TOKEN,
+        )?);
+        let owner_cli_hash = digest(&auth::load_or_create_token(
+            &data_dir,
+            auth::OWNER_CLI_TOKEN,
+        )?);
+        let app = App {
+            owner_ui_hash,
+            owner_cli_hash,
+            db: RwLock::new(db),
+            data_dir,
+            write: Mutex::new(()),
+            events: broadcast::channel(256).0,
+            epoch: RwLock::new(new_id()),
+        };
+        app.ensure_inbox().await?;
+        Ok(app)
+    }
+
+    pub async fn epoch(&self) -> String {
+        self.epoch.read().await.clone()
+    }
+
+    pub async fn execute(&self, actor: &Actor, method: &str, mut params: Value) -> Result<Value> {
+        policy::authorize(actor, method)?;
+        if method.starts_with("backup.") {
+            if let Some(o) = params.as_object_mut() {
+                o.remove("idempotency_key");
+            }
+            return self.backup_method(actor, method, params).await;
+        }
+        if method == "system.health" {
+            return self.health(actor).await;
+        }
+        if is_mutation(method) {
+            let key = params
+                .as_object_mut()
+                .and_then(|o| o.remove("idempotency_key"))
+                .and_then(|v| v.as_str().map(str::to_string))
+                .filter(|k| (8..=128).contains(&k.len()))
+                .ok_or_else(|| AppError::bad("idempotency_key (8..128 chars) is required"))?;
+            self.mutate(actor, method, &key, params).await
+        } else {
+            self.read(actor, method, params).await
+        }
+    }
+
+    async fn read(&self, actor: &Actor, method: &str, params: Value) -> Result<Value> {
+        let db = self.db.read().await;
+        let mut tx = db.pool.begin().await.map_err(db_err)?;
+        let mut ctx = Ctx {
+            actor,
+            now: Utc::now(),
+            tx: &mut tx,
+            correlation: new_id(),
+            last_seq: 0,
+        };
+        let mut out = self.dispatch(&mut ctx, method, params).await?;
+        if method == "snapshot.get" {
+            out["epoch"] = json!(self.epoch().await);
+        }
+        Ok(out)
+    }
+
+    async fn mutate(&self, actor: &Actor, method: &str, key: &str, params: Value) -> Result<Value> {
+        let _guard = self.write.lock().await;
+        let db = self.db.read().await;
+        // serde_json maps are ordered, so this digest is canonical.
+        let digest = digest(&params.to_string());
+        let mut tx = db.pool.begin().await.map_err(db_err)?;
+        let prior = opt(
+            &mut tx,
+            "SELECT request_digest,result_json FROM idempotency_keys WHERE actor_id=? AND method=? AND key=?",
+            &[json!(actor.id), json!(method), json!(key)],
+        )
+        .await?;
+        if let Some(prior) = prior {
+            return if prior.s("request_digest") == digest {
+                Ok(prior["result"].clone())
+            } else {
+                Err(AppError::new(
+                    Code::IdempotencyConflict,
+                    "idempotency_key was used with a different request",
+                ))
+            };
+        }
+        let now = Utc::now();
+        let mut ctx = Ctx {
+            actor,
+            now,
+            tx: &mut tx,
+            correlation: new_id(),
+            last_seq: 0,
+        };
+        let out = self.dispatch(&mut ctx, method, params).await?;
+        let seq = ctx.last_seq;
+        // One-time secrets are never cached.
+        let mut cached = out.clone();
+        if let Some(o) = cached.as_object_mut() {
+            o.remove("secret");
+        }
+        exec(
+            &mut tx,
+            "INSERT INTO idempotency_keys VALUES(?,?,?,?,?,?,?)",
+            &[
+                json!(actor.id),
+                json!(method),
+                json!(key),
+                json!(digest),
+                json!(cached.to_string()),
+                json!(fmt_instant(now)),
+                json!(fmt_instant(now + Duration::days(7))),
+            ],
+        )
+        .await?;
+        tx.commit().await.map_err(db_err)?;
+        if seq > 0 {
+            let _ = self.events.send(seq);
+        }
+        Ok(out)
+    }
+
+    async fn dispatch(&self, ctx: &mut Ctx<'_>, method: &str, p: Value) -> Result<Value> {
+        match method.split('.').next().unwrap_or_default() {
+            "workspaces" => workspaces::handle(ctx, method, p).await,
+            "tasks" | "subtasks" | "snapshot" | "events" => tasks::handle(ctx, method, p).await,
+            "settings" | "widgets" => system::handle(ctx, method, p).await,
+            "grants" => auth::handle(ctx, method, p).await,
+            _ => Err(AppError::new(
+                Code::UnsupportedCapability,
+                format!("unknown method {method}"),
+            )),
+        }
+    }
+
+    async fn health(&self, actor: &Actor) -> Result<Value> {
+        let db = self.db.read().await;
+        let ok = sqlx::query("SELECT 1").execute(&db.pool).await.is_ok();
+        let mut out = json!({
+            "daemon": "ok", "version": env!("CARGO_PKG_VERSION"),
+            "database": if ok { "ok" } else { "unavailable" },
+        });
+        if actor.kind.is_owner() {
+            out["data_dir"] = json!(self.data_dir);
+            out["pid"] = json!(std::process::id());
+        }
+        Ok(out)
+    }
+
+    async fn ensure_inbox(&self) -> Result<()> {
+        let db = self.db.read().await;
+        let now = json!(fmt_instant(Utc::now()));
+        let mut c = db.pool.acquire().await.map_err(db_err)?;
+        exec(
+            &mut c,
+            "INSERT OR IGNORE INTO workspaces(id,name,mode,timezone,created_at,updated_at) \
+             SELECT ?,'Inbox','inbox','Asia/Jakarta',?,? WHERE NOT EXISTS \
+             (SELECT 1 FROM workspaces WHERE mode='inbox' AND archived_at IS NULL)",
+            &[json!(new_id()), now.clone(), now],
+        )
+        .await?;
+        Ok(())
+    }
+}
+
+/// Filled in by the run slice (Phase 3).
+pub(crate) async fn runs_cancel_for_task(_ctx: &mut Ctx<'_>, _task_id: &str) -> Result<()> {
+    Ok(())
+}
+
+impl App {
+    /// Startup recovery: a send that was in flight may have happened (docs/03 §3.9).
+    pub async fn recover(&self) -> Result<()> {
+        let db = self.db.read().await;
+        let mut c = db.pool.acquire().await.map_err(db_err)?;
+        exec(
+            &mut c,
+            "UPDATE jobs SET state='unknown' WHERE state='claimed'",
+            &[],
+        )
+        .await?;
+        Ok(())
+    }
+}

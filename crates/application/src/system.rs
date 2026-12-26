@@ -1,0 +1,383 @@
+//! Health, settings, widget layout, backup/restore and retention.
+
+use crate::sql::{all, count, exec, one, opt, Get};
+use crate::{new_id, params, Actor, App, Ctx};
+use alena_domain::{self as domain, fmt_instant, AppError, Code, Result};
+use alena_storage::{self as storage, db_err, io_err, Db};
+use chrono::{Duration, Utc};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::path::PathBuf;
+
+/// Preference keys the owner may change, each with its validator.
+fn check_setting(key: &str, v: &Value) -> Result<()> {
+    let ok = match key {
+        "timezone" => v.as_str().is_some_and(|s| domain::timezone(s).is_ok()),
+        "locale" => matches!(v.as_str(), Some("id" | "en")),
+        "assistant_mode" => matches!(v.as_str(), Some("off" | "external_pm" | "internal")),
+        "assistant_allow_writes"
+        | "direct_approval"
+        | "notifications"
+        | "onboarded"
+        | "dialog_parser"
+        | "calendar"
+        | "island"
+        | "island_fullscreen" => v.is_boolean(),
+        "widgets_all_spaces" => v.is_boolean(),
+        "quiet_hours" | "herdr" | "assistant_provider" | "pm_target" | "git" => {
+            v.is_object() || v.is_null()
+        }
+        "retention_days" => v.as_i64().is_some_and(|d| (7..=3650).contains(&d)),
+        "backup_keep" => v.as_i64().is_some_and(|d| (1..=60).contains(&d)),
+        _ => false,
+    };
+    if ok && v.to_string().len() <= 4096 {
+        Ok(())
+    } else {
+        Err(AppError::bad(format!(
+            "unsupported setting or value: {key}"
+        )))
+    }
+}
+
+pub async fn setting(ctx: &mut Ctx<'_>, key: &str) -> Result<Value> {
+    Ok(opt(
+        ctx.tx,
+        "SELECT value_json FROM settings WHERE key=?",
+        &[json!(key)],
+    )
+    .await?
+    .map(|r| r["value"].clone())
+    .unwrap_or(Value::Null))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SettingUpdate {
+    key: String,
+    value: Value,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Widget {
+    id: Option<String>,
+    widget_type: String,
+    workspace_id: Option<String>,
+    visible: bool,
+    locked: bool,
+    mode: String,
+    layout_profile: Option<String>,
+    display_ref: Option<String>,
+    frame: Value,
+    #[serde(default)]
+    config: Value,
+    expected_version: Option<i64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WidgetId {
+    id: String,
+}
+
+pub async fn handle(ctx: &mut Ctx<'_>, method: &str, p: Value) -> Result<Value> {
+    match method {
+        "settings.get" => {
+            let rows = all(
+                ctx.tx,
+                "SELECT key,value_json,version FROM settings ORDER BY key",
+                &[],
+            )
+            .await?;
+            let mut values = serde_json::Map::new();
+            for r in &rows {
+                values.insert(r.s("key").into(), r["value"].clone());
+            }
+            Ok(json!({ "values": values }))
+        }
+        "settings.update" => {
+            let p: SettingUpdate = params(p)?;
+            check_setting(&p.key, &p.value)?;
+            exec(
+                ctx.tx,
+                "INSERT INTO settings(key,value_json,version,updated_at) VALUES(?,?,1,?) \
+                 ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, version=version+1, updated_at=excluded.updated_at",
+                &[json!(p.key), json!(p.value.to_string()), ctx.stamp()],
+            )
+            .await?;
+            let version = count(
+                ctx.tx,
+                "SELECT version FROM settings WHERE key=?",
+                &[json!(p.key)],
+            )
+            .await?;
+            ctx.emit(
+                "settings.changed",
+                "settings",
+                &p.key,
+                version,
+                None,
+                json!({}),
+            )
+            .await?;
+            Ok(ctx.ack(&p.key, version))
+        }
+        "widgets.list" => Ok(
+            json!({ "items": all(ctx.tx, "SELECT * FROM widget_instances ORDER BY created_at, id", &[]).await? }),
+        ),
+        "widgets.upsert" => {
+            let p: Widget = params(p)?;
+            if !["desktop", "floating"].contains(&p.mode.as_str()) {
+                return Err(AppError::bad("mode must be desktop or floating"));
+            }
+            for k in ["x", "y", "w", "h"] {
+                if !p.frame[k]
+                    .as_f64()
+                    .is_some_and(|n| n.is_finite() && n.abs() < 100_000.0)
+                {
+                    return Err(AppError::bad("frame needs finite x,y,w,h"));
+                }
+            }
+            if p.config.to_string().len() > 4096 || p.frame.to_string().len() > 1024 {
+                return Err(AppError::bad("widget config too large"));
+            }
+            if let Some(w) = &p.workspace_id {
+                crate::workspaces::find(ctx, w).await?;
+            }
+            let id = p.id.unwrap_or_else(new_id);
+            let prior = opt(
+                ctx.tx,
+                "SELECT version FROM widget_instances WHERE id=?",
+                &[json!(id)],
+            )
+            .await?;
+            let version = match &prior {
+                Some(w) => {
+                    if p.expected_version.is_some_and(|v| v != w.i("version")) {
+                        return Err(AppError::conflict(w.i("version")));
+                    }
+                    w.i("version") + 1
+                }
+                None => 1,
+            };
+            let now = ctx.stamp();
+            exec(
+                ctx.tx,
+                "INSERT INTO widget_instances(id,widget_type,workspace_id,visible,locked,mode,layout_profile,display_ref,frame_json,config_json,version,created_at,updated_at) \
+                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET workspace_id=excluded.workspace_id, visible=excluded.visible, \
+                 locked=excluded.locked, mode=excluded.mode, layout_profile=excluded.layout_profile, display_ref=excluded.display_ref, \
+                 frame_json=excluded.frame_json, config_json=excluded.config_json, version=excluded.version, updated_at=excluded.updated_at",
+                &[
+                    json!(id),
+                    json!(domain::text("widget_type", &p.widget_type, 40)?),
+                    json!(p.workspace_id),
+                    json!(p.visible),
+                    json!(p.locked),
+                    json!(p.mode),
+                    json!(p.layout_profile.unwrap_or_else(|| "default".into())),
+                    json!(p.display_ref),
+                    json!(p.frame.to_string()),
+                    json!(if p.config.is_null() { "{}".into() } else { p.config.to_string() }),
+                    json!(version),
+                    now.clone(),
+                    now,
+                ],
+            )
+            .await?;
+            ctx.emit("widget.changed", "widget", &id, version, None, json!({}))
+                .await?;
+            Ok(ctx.ack(&id, version))
+        }
+        "widgets.delete" => {
+            let p: WidgetId = params(p)?;
+            one(
+                ctx.tx,
+                "widget",
+                "SELECT id FROM widget_instances WHERE id=?",
+                &[json!(p.id)],
+            )
+            .await?;
+            exec(
+                ctx.tx,
+                "DELETE FROM widget_instances WHERE id=?",
+                &[json!(p.id)],
+            )
+            .await?;
+            ctx.emit("widget.deleted", "widget", &p.id, 0, None, json!({}))
+                .await?;
+            Ok(ctx.ack(&p.id, 0))
+        }
+        _ => Err(AppError::new(Code::UnsupportedCapability, "unknown method")),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BackupCreate {
+    label: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Restore {
+    path: String,
+    #[serde(default)]
+    confirm: bool,
+}
+
+impl App {
+    pub(crate) fn backup_dir(&self) -> PathBuf {
+        self.data_dir.join("backups")
+    }
+
+    /// Backup and restore run outside the command transaction.
+    pub(crate) async fn backup_method(
+        &self,
+        _actor: &Actor,
+        method: &str,
+        p: Value,
+    ) -> Result<Value> {
+        match method {
+            "backup.create" => {
+                let p: BackupCreate = params(p)?;
+                let auto = p.label.as_deref() == Some("auto");
+                let path = self
+                    .create_backup(if auto { "auto" } else { "manual" })
+                    .await?;
+                Ok(json!({ "path": path }))
+            }
+            "backup.list" => {
+                let mut items: Vec<String> = std::fs::read_dir(self.backup_dir())
+                    .map(|d| {
+                        d.flatten()
+                            .map(|e| e.path().display().to_string())
+                            .filter(|p| p.ends_with(".db"))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                items.sort();
+                Ok(json!({ "items": items }))
+            }
+            "backup.restore_preview" => {
+                let p: Restore = params(p)?;
+                let (ok, workspaces, tasks, version) =
+                    storage::inspect(PathBuf::from(&p.path).as_path()).await?;
+                Ok(json!({
+                    "integrity_ok": ok, "workspaces": workspaces, "tasks": tasks,
+                    "schema_version": version, "compatible": ok && version <= storage::supported_version(),
+                }))
+            }
+            "backup.restore_confirm" => {
+                let p: Restore = params(p)?;
+                if !p.confirm {
+                    return Err(AppError::new(
+                        Code::RequiresUserAction,
+                        "confirm=true is required",
+                    ));
+                }
+                let source = PathBuf::from(&p.path);
+                let (ok, _, _, version) = storage::inspect(&source).await?;
+                if !ok || version > storage::supported_version() {
+                    return Err(AppError::bad("Backup is damaged or from a newer version"));
+                }
+                let mut db = self.db.write().await;
+                let live = db.path.clone();
+                db.close().await;
+                let stamp = Utc::now().format("%Y%m%dT%H%M%S").to_string();
+                let kept = storage::swap_in(&live, &source, &stamp);
+                *db = Db::open(&live).await?;
+                let kept = kept?;
+                // In-flight sends from the restored history must never be replayed.
+                let mut c = db.pool.acquire().await.map_err(db_err)?;
+                exec(
+                    &mut c,
+                    "UPDATE jobs SET state='unknown' WHERE state IN ('queued','claimed')",
+                    &[],
+                )
+                .await?;
+                exec(
+                    &mut c,
+                    "UPDATE agent_grants SET revoked_at=? WHERE revoked_at IS NULL",
+                    &[json!(fmt_instant(Utc::now()))],
+                )
+                .await?;
+                *self.epoch.write().await = new_id();
+                Ok(json!({ "restored": true, "previous_database": kept }))
+            }
+            _ => Err(AppError::new(Code::UnsupportedCapability, "unknown method")),
+        }
+    }
+
+    pub async fn create_backup(&self, label: &str) -> Result<String> {
+        let dir = self.backup_dir();
+        std::fs::create_dir_all(&dir).map_err(io_err)?;
+        let stamp = Utc::now().format("%Y%m%dT%H%M%S%3f");
+        let path = dir.join(format!("alena-{label}-{stamp}.db"));
+        let db = self.db.read().await;
+        db.backup_to(&path).await?;
+        Ok(path.display().to_string())
+    }
+
+    /// Daily rolling backup, event pruning and key expiry (docs/04 §4.6).
+    pub async fn maintain(&self) -> Result<()> {
+        let today = Utc::now().format("%Y%m%d").to_string();
+        let prefix = "alena-auto-";
+        let mut autos: Vec<PathBuf> = std::fs::read_dir(self.backup_dir())
+            .map(|d| d.flatten().map(|e| e.path()).collect())
+            .unwrap_or_default();
+        autos.retain(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with(prefix))
+        });
+        autos.sort();
+        let has_today = autos
+            .iter()
+            .any(|p| p.to_string_lossy().contains(&format!("{prefix}{today}")));
+        if !has_today {
+            autos.push(PathBuf::from(self.create_backup("auto").await?));
+        }
+        let db = self.db.read().await;
+        let mut c = db.pool.acquire().await.map_err(db_err)?;
+        let number = |v: Option<Value>, d: i64| v.and_then(|r| r["value"].as_i64()).unwrap_or(d);
+        let keep = number(
+            opt(
+                &mut c,
+                "SELECT value_json FROM settings WHERE key='backup_keep'",
+                &[],
+            )
+            .await?,
+            7,
+        );
+        let days = number(
+            opt(
+                &mut c,
+                "SELECT value_json FROM settings WHERE key='retention_days'",
+                &[],
+            )
+            .await?,
+            90,
+        );
+        let excess = autos.len().saturating_sub(keep as usize);
+        for old in autos.into_iter().take(excess) {
+            let _ = std::fs::remove_file(old);
+        }
+        let now = Utc::now();
+        exec(
+            &mut c,
+            "DELETE FROM idempotency_keys WHERE expires_at<?",
+            &[json!(fmt_instant(now))],
+        )
+        .await?;
+        // Decisions and reviews keep their audit events; only routine change events are pruned.
+        exec(
+            &mut c,
+            "DELETE FROM domain_events WHERE occurred_at<? AND event_type NOT LIKE 'approval.%' AND event_type NOT LIKE 'review.%' \
+             AND event_type NOT IN ('task.completed','task.reopened')",
+            &[json!(fmt_instant(now - Duration::days(days)))],
+        )
+        .await?;
+        Ok(())
+    }
+}

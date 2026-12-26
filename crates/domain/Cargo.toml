@@ -1,0 +1,10 @@
+[package]
+name = "alena-domain"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+chrono = "0.4.46"
+chrono-tz = "0.10.4"
+serde = { version = "1.0.230", features = ["derive"] }
+thiserror = "2.0.24"

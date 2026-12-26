@@ -1,0 +1,45 @@
+//! `alenad`: one per user. Owns the database, policy and event log.
+
+use alena_application::App;
+use std::sync::Arc;
+use std::time::Duration;
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_ansi(false)
+        .init();
+    let dir = alena_ipc::data_dir();
+    std::fs::create_dir_all(&dir)?;
+    // Held for the whole process lifetime: a second daemon exits here.
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join("alenad.lock"))?;
+    if lock.try_lock().is_err() {
+        tracing::info!("another alenad already owns this data directory");
+        return Ok(());
+    }
+    let app = Arc::new(App::open(dir).await?);
+    app.recover().await?;
+    let background = app.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(3600));
+        loop {
+            tick.tick().await;
+            if let Err(e) = background.maintain().await {
+                tracing::warn!(error = %e, "maintenance failed");
+            }
+        }
+    });
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    tokio::select! {
+        r = alena_ipc::serve(app.clone()) => r?,
+        _ = tokio::signal::ctrl_c() => {}
+        _ = term.recv() => {}
+    }
+    let _ = std::fs::remove_file(alena_ipc::socket_path(&app.data_dir));
+    Ok(())
+}

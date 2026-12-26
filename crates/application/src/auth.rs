@@ -1,0 +1,194 @@
+//! Credential -> actor. Actor identity never comes from request parameters.
+
+use crate::sql::{all, exec, one, opt, Get};
+use crate::{digest, new_id, params, Actor, ActorKind, App, Ctx};
+use alena_domain::{self as domain, fmt_instant, AppError, Code, Result};
+use alena_storage::{db_err, io_err, restrict};
+use chrono::{Duration, Utc};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::path::Path;
+
+pub const OWNER_UI_TOKEN: &str = "owner_ui.token";
+pub const OWNER_CLI_TOKEN: &str = "owner_cli.token";
+
+/// 256-bit random secret as hex.
+pub fn new_secret() -> Result<String> {
+    let mut b = [0u8; 32];
+    getrandom::fill(&mut b)
+        .map_err(|_| AppError::new(Code::InternalError, "no system randomness"))?;
+    Ok(hex::encode(b))
+}
+
+pub(crate) fn load_or_create_token(dir: &Path, name: &str) -> Result<String> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let path = dir.join(name);
+    if let Ok(existing) = std::fs::read_to_string(&path) {
+        let t = existing.trim().to_string();
+        if t.len() == 64 {
+            restrict(&path)?;
+            return Ok(t);
+        }
+        std::fs::remove_file(&path).map_err(io_err)?;
+    }
+    let secret = new_secret()?;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)
+        .and_then(|mut f| f.write_all(secret.as_bytes()))
+        .map_err(io_err)?;
+    Ok(secret)
+}
+
+fn denied() -> AppError {
+    AppError::new(
+        Code::AuthRequired,
+        "Credential is missing, expired or revoked",
+    )
+}
+
+impl App {
+    pub async fn authenticate(&self, token: &str) -> Result<Actor> {
+        // Compare digests so the comparison time does not depend on the secret.
+        let hash = digest(token);
+        if hash == self.owner_ui_hash {
+            return Ok(Actor::owner(ActorKind::OwnerUi));
+        }
+        if hash == self.owner_cli_hash {
+            return Ok(Actor::owner(ActorKind::OwnerCli));
+        }
+        let db = self.db.read().await;
+        let mut c = db.pool.acquire().await.map_err(db_err)?;
+        let now = json!(fmt_instant(Utc::now()));
+        if let Some(g) = opt(
+            &mut c,
+            "SELECT g.id, g.run_id, t.workspace_id FROM agent_grants g JOIN task_runs r ON r.id=g.run_id \
+             JOIN tasks t ON t.id=r.task_id WHERE g.token_hash=? AND g.revoked_at IS NULL AND g.expires_at>?",
+            &[json!(hash), now.clone()],
+        )
+        .await?
+        {
+            return Ok(Actor {
+                kind: ActorKind::AgentBridge,
+                id: format!("grant:{}", g.s("id")),
+                workspaces: Some(vec![g.s("workspace_id").into()]),
+                run_id: Some(g.s("run_id").into()),
+                conversation_id: None,
+            });
+        }
+        let g = opt(
+            &mut c,
+            "SELECT * FROM client_grants WHERE token_hash=? AND revoked_at IS NULL AND expires_at>?",
+            &[json!(hash), now],
+        )
+        .await?
+        .ok_or_else(denied)?;
+        let kind = match g.s("kind") {
+            "external_pm" => ActorKind::ExternalPm,
+            "external_pm_bridge" => ActorKind::ExternalPmBridge,
+            "internal_assistant" => ActorKind::InternalAssistant,
+            _ => return Err(denied()),
+        };
+        Ok(Actor {
+            kind,
+            id: format!("grant:{}", g.s("id")),
+            workspaces: serde_json::from_value(g["workspaces"].clone()).map_err(|_| denied())?,
+            run_id: None,
+            conversation_id: g.so("conversation_id").map(str::to_string),
+        })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Create {
+    kind: String,
+    label: String,
+    workspace_ids: Vec<String>,
+    conversation_id: Option<String>,
+    ttl_hours: Option<i64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Id {
+    grant_id: String,
+}
+
+/// Owner-managed grants for PM and MCP clients. The secret is returned exactly once.
+pub async fn handle(ctx: &mut Ctx<'_>, method: &str, p: Value) -> Result<Value> {
+    match method {
+        "grants.create" => {
+            let p: Create = params(p)?;
+            if !["external_pm", "external_pm_bridge", "internal_assistant"]
+                .contains(&p.kind.as_str())
+            {
+                return Err(AppError::bad("unsupported grant kind"));
+            }
+            if p.workspace_ids.is_empty() {
+                return Err(AppError::bad("select at least one workspace"));
+            }
+            for w in &p.workspace_ids {
+                crate::workspaces::active(ctx, w).await?;
+            }
+            let id = new_id();
+            let secret = new_secret()?;
+            let ttl = p.ttl_hours.unwrap_or(24).clamp(1, 24 * 30);
+            exec(
+                ctx.tx,
+                "INSERT INTO client_grants VALUES(?,?,?,?,?,?,?,NULL,?)",
+                &[
+                    json!(id),
+                    json!(p.kind),
+                    json!(domain::text("label", &p.label, 80)?),
+                    json!(digest(&secret)),
+                    json!(serde_json::to_string(&p.workspace_ids).unwrap_or_default()),
+                    json!(p.conversation_id),
+                    json!(fmt_instant(ctx.now + Duration::hours(ttl))),
+                    ctx.stamp(),
+                ],
+            )
+            .await?;
+            ctx.emit(
+                "grant.created",
+                "grant",
+                &id,
+                1,
+                None,
+                json!({ "kind": p.kind }),
+            )
+            .await?;
+            let mut out = ctx.ack(&id, 1);
+            out["secret"] = json!(secret);
+            Ok(out)
+        }
+        "grants.list" => Ok(json!({ "items": all(
+            ctx.tx,
+            "SELECT id,kind,label,workspaces_json,conversation_id,expires_at,revoked_at,created_at FROM client_grants ORDER BY created_at DESC",
+            &[],
+        ).await? })),
+        "grants.revoke" => {
+            let p: Id = params(p)?;
+            one(
+                ctx.tx,
+                "grant",
+                "SELECT id FROM client_grants WHERE id=?",
+                &[json!(p.grant_id)],
+            )
+            .await?;
+            exec(
+                ctx.tx,
+                "UPDATE client_grants SET revoked_at=? WHERE id=?",
+                &[ctx.stamp(), json!(p.grant_id)],
+            )
+            .await?;
+            ctx.emit("grant.revoked", "grant", &p.grant_id, 1, None, json!({}))
+                .await?;
+            Ok(ctx.ack(&p.grant_id, 1))
+        }
+        _ => Err(AppError::new(Code::UnsupportedCapability, "unknown method")),
+    }
+}

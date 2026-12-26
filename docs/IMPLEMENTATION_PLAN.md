@@ -1,0 +1,158 @@
+# Alena — Rencana Implementasi Penuh (Phase 0–7)
+
+## Context
+Repo `alena-project` baru berisi dokumen (commit `7a0bea0`). Owner meminta semua docs diimplementasikan secara otonom, testing menyeluruh di akhir, checklist diperbarui tiap task selesai, dan laporan hanya di akhir. Hasil yang dituju: aplikasi macOS Alena yang bisa dipakai, dengan bukti uji, dan daftar jujur apa yang belum bisa dibuktikan.
+
+**Spec:** `README.md`, `AGENTS.md`, `AI_RULES.md`, `docs/00–13`, `contracts/`, `prompts/`, `examples/`. Plan ini tidak mengulang isi spec; tiap task menunjuk bagiannya.
+
+## Keputusan owner
+- Cakupan: Phase 0 sampai 7 semuanya.
+- Xcode dipasang owner. Herdr dipasang (`brew install herdr`, stable 0.9.5).
+- Git: commit per task di branch `feat/implementation`, push tiap akhir phase. `main` tidak disentuh.
+- Testing dikerjakan di akhir (Phase T). Ini menggantikan urutan TDD dan gate test per phase di `docs/10`. Risikonya: cacat fondasi baru ketahuan di akhir.
+- Laporan hanya di akhir.
+
+## Ruling selama eksekusi
+- R1: ledger eksekusi adalah file ini; skrip ledger `superpowers` dan TDD per task tidak dipakai (testing di Phase T, keputusan owner).
+
+- R2: application service memakai sqlx langsung lewat helper `sql.rs`, tanpa trait `Repository`; `storage` hanya pool, migrasi, backup. Biaya kalau salah: ganti database berarti mengubah `application`.
+- R3: `execute(actor, method, params) -> JSON` menggantikan enum `Command`/`CommandAck`; ack tetap `{id, version, event_seq}`.
+
+## Aturan eksekusi
+1. Task pertama: salin plan ini ke `docs/IMPLEMENTATION_PLAN.md`. Centang task di commit yang sama dengan kodenya. File itu adalah status untuk melanjutkan setelah context habis.
+2. `[x]` = terimplementasi dan build/clippy bersih. Belum berarti teruji. Status uji hanya di matriks Phase T.
+3. Per task, hanya cek compile: `cargo build`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --check`, dan `xcodebuild ... build` untuk Swift.
+4. Item yang terhalang ditandai `[BLOCKED: alasan]`, lalu lanjut ke item lain. Tidak ada placeholder yang tampak berfungsi.
+5. Aturan `AGENTS.md` dan `AI_RULES.md` tetap berlaku: tanpa auto-approve, tanpa retry aksi eksternal yang hasilnya tidak diketahui, tanpa mengubah konfigurasi global agent.
+6. Repo PUBLIC: fixture, log, dan screenshot disanitasi sebelum commit.
+7. Instalasi yang dicakup persetujuan plan ini: `brew install herdr xcodegen`, dan crate Rust di `Cargo.toml`. Selain itu tidak ada instalasi global.
+8. Xcode dipakai lewat `DEVELOPER_DIR`, tanpa mengubah `xcode-select`. Selama Xcode belum ada, kerjakan task Rust dulu.
+
+## Arsitektur dan kontrak bersama
+Rust core (Tokio, SQLx/SQLite, Clap, serde, thiserror, tracing) + SwiftUI/AppKit. Layout repo persis `docs/03` §3.4. Mulai dengan `crates/{domain,application,storage,protocol,ipc}` + `apps/{daemon,cli}`; `runtime-herdr`, `agent-bridge`, `assistant` dibuat saat phase-nya tiba. Project Xcode digenerate dari `apps/macos/project.yml`.
+
+Interface yang dipakai lintas task:
+- `Actor { kind: ActorKind, id: Uuid, scopes: Vec<Scope> }`, dengan `ActorKind` sesuai `contracts/ai-policy.json`.
+- `application::execute(actor: &Actor, cmd: Command) -> Result<CommandAck, AppError>`: satu-satunya jalur tulis untuk UI, CLI, MCP, dan assistant.
+- `CommandAck { entity_id, version, event_seq }`.
+- `AppError.code()` mengembalikan kode di `docs/05` §5.2.
+- Trait `Repository`, `RuntimeAdapter`, `AssistantProvider`, `SecretStore` sesuai `docs/03` §3.4.
+- Nama method RPC persis katalog `docs/05` §5.2.
+
+## Checklist
+
+### Phase 0 — Spike dan fondasi (`docs/10` §10.2)
+- [x] 0.1 Simpan plan ke repo, buat branch, `.gitignore`.
+- [x] 0.2 Matriks environment di `docs/capability-matrix.md`; pasang herdr dan xcodegen. (T00.1)
+- [ ] 0.3 Cargo workspace + `alenad` `system.health` + app Swift yang memanggilnya lewat Unix socket; `scripts/build.sh`. (T00.2)
+- [ ] 0.4 Spike window desktop borderless + menu bar. (T00.3, `docs/08` §8.3, §8.7)
+- [ ] 0.5 Spike socket, lock, login item, dan autentikasi owner UI; tulis ADR. Kalau tidak terbukti aman, direct approval tetap nonaktif. (T00.4, `docs/09` §9.2)
+- [ ] 0.6 Probe Herdr read-only di named session terisolasi; fixture tersanitasi di `tests/fixtures/herdr/`. (T00.5, `docs/06` §6.1)
+- [ ] 0.7 CI `.github/workflows/ci.yml` (Linux + macOS). (T00.6)
+
+### Phase 1 — Core lokal (§10.3)
+- [x] 1.1 `crates/domain`: entity, state machine task/run/approval, error stabil. (`docs/04` §4.1–4.4)
+- [x] 1.2 `crates/storage` + `migrations/` dari `contracts/schema.sql`: WAL, foreign keys, versioning. (§4.5)
+- [x] 1.3 `protocol` + `ipc`: NDJSON, handshake, grant, batas ukuran, peer UID. (`docs/05` §5.1, `docs/09` §9.2)
+- [x] 1.4 Mutasi atomik: entity, event, idempotency, job dalam satu transaksi; subscription + resync.
+- [x] 1.5 Policy deny-by-default di `application/src/policy/`, memuat `contracts/ai-policy.json`. (`docs/13` §13.1–13.3)
+- [x] 1.6 Workspace, task, subtask, tag, filter Today/Inbox, aturan tanggal/DST.
+- [x] 1.7 CLI `alena` + `--json` + exit status. (§5.3)
+- [x] 1.8 Backup, restore preview/confirm, retensi. (§4.6)
+- [ ] 1.9 Swift IPC client, DTO, store/reducer. (`docs/08` §8.2)
+
+### Phase 2 — UI dan desktop (§10.4, `docs/02`, `docs/08`)
+- [ ] 2.1 First run, sidebar, Today, Inbox, Workspace detail, mode demo terpisah.
+- [ ] 2.2 Task editor, quick add, checklist, prioritas, tanggal.
+- [ ] 2.3 Widget registry/manager; widget Today dan Workspace.
+- [ ] 2.4 Layout per display/profile, menu bar, lifecycle daemon.
+- [ ] 2.5 Notifikasi, aksesibilitas, dark/light, lokal ID/EN.
+
+### Phase 3 — Agent runtime dan laporan (§10.5, `docs/06`)
+- [ ] 3.1 Port `RuntimeAdapter`, fake adapter, capability registry.
+- [ ] 3.2 `runtime-herdr`: discovery, snapshot, CLI fallback.
+- [ ] 3.3 Event, recovery, staleness, backpressure.
+- [ ] 3.4 Mapping workspace, widget Agents, Open origin.
+- [ ] 3.5 Proposal dan dispatch run, job worker, revalidasi target.
+- [ ] 3.6 Enrollment/grant, `alena agent report|request|decision`.
+- [ ] 3.7 UI laporan, evidence, attachment aman.
+- [ ] 3.8 Uji nyata dengan satu provider (Claude Code atau Codex) di direktori sementara; isi capability matrix.
+
+### Phase 4 — Decision center, PM, ringkasan (§10.6)
+- [ ] 4.1 Approval domain: fingerprint, expiry, konfirmasi satu kali.
+- [ ] 4.2 Delivery lewat structured bridge; status delivery terpisah; reconciliation.
+- [ ] 4.3 Widget attention; parser dialog opt-in, gagal tertutup.
+- [ ] 4.4 Decision center, inspector laporan, review accept/revise.
+- [ ] 4.5 External PM: target terpin, korelasi balasan, widget Assistant.
+- [ ] 4.6 Ringkasan harian deterministik + ekspor Markdown/JSON.
+- [ ] 4.7 Tool registry + `alena mcp serve`; cek CI registry vs policy. (`docs/05` §5.4)
+- [ ] 4.8 Template `prompts/` berversi.
+
+### Phase 5 — Paket dan rilis (§10.7, `docs/11` §11.4)
+- [ ] 5.1 Instrumentasi dan benchmark NFR.
+- [ ] 5.2 Recovery, upgrade path, ekspor/hapus data, diagnostik tersensor.
+- [ ] 5.3 Helper di dalam bundle, login item opt-in, instalasi CLI manual.
+- [ ] 5.4 `.app` + `.dmg` + SHA-256. Notarisasi: [BLOCKED: tidak ada Developer ID].
+- [ ] 5.5 User guide, troubleshooting, changelog, rollback.
+
+### Phase 6 — AI internal dan fitur lanjutan (§10.8)
+- [ ] 6.1 Port provider + provider Anthropic + fake; kunci di Keychain; default Off; consent dan preview konteks. (`docs/07` §7.3)
+- [ ] 6.2 Tool loop terbatas, proposal, memory yang bisa dihapus.
+- [ ] 6.3 Notes, ideas, templates, search.
+- [ ] 6.4 Scheduler, focus timer, Calendar opt-in.
+- [ ] 6.5 Git/PR read-only.
+- [ ] 6.6 Panel Dynamic Island.
+- [ ] 6.7 Analytics dan katalog widget.
+
+### Phase 7 — Future (§10.9)
+Docs belum merinci phase ini, jadi 7.0 menulis mini-spec dulu di `docs/14-phase7-spec.md`.
+- [ ] 7.0 Mini-spec + ADR.
+- [ ] 7.1 Automation rules: dry-run, katalog aksi terbatas, approval untuk aksi eksternal.
+- [ ] 7.2 Adapter standalone dan tmux + contract test fixture.
+- [ ] 7.3 Ekstensi WidgetKit. Bisa terhalang signing.
+- [ ] 7.4 Backup terenkripsi.
+- [ ] 7.5 Sync opsional berbasis folder pilihan owner, terenkripsi, tanpa server. (interpretasi saya)
+- [ ] 7.6 Daemon + CLI build di Linux sebagai "cross-platform shell", tanpa GUI. (interpretasi saya)
+- [ ] 7.7 SDK adapter: trait, dokumentasi, contoh. Tanpa memuat plugin sembarang.
+- [ ] 7.8 Update manifest bertanda tangan, opt-in, tanpa auto-install.
+
+### Phase T — Testing menyeluruh (`docs/11`, `docs/13` §13.6)
+- [ ] T.1 Unit Rust: transisi, validasi, tanggal, idempotency, role guard.
+- [ ] T.2 Integrasi storage: migrasi, transaksi, disk penuh/terkunci, backup/restore.
+- [ ] T.3 Kontrak IPC: golden dari `examples/rpc-examples.json`, auth, gap, race, frame besar.
+- [ ] T.4 Adapter: fake + fixture Herdr.
+- [ ] T.5 Security/AI: AI01–AI30, prompt injection, redaksi.
+- [ ] T.6 Swift unit + XCUITest.
+- [ ] T.7 Acceptance QA01–QA40.
+- [ ] T.8 Tambahan: QA41–QA45 (Review Focus), fuzz parser NDJSON, property test state machine, upgrade dari DB versi sebelumnya.
+- [ ] T.9 Benchmark NFR `docs/11` §11.3.
+- [ ] T.10 Perbaiki semua temuan, jalankan ulang seluruh suite.
+- [ ] T.11 `docs/test-results.md`: Pass/Fail/Blocked/N-A dengan bukti, OS, versi.
+- [ ] T.12 Review seluruh branch oleh reviewer terpisah, perbaiki temuan, push, laporan akhir.
+
+## Review Focus (diuji sebagai QA41–QA45)
+1. Mac sleep melewati tengah malam atau timezone berubah: Today dan overdue dihitung ulang tanpa menggandakan atau menghilangkan task.
+2. `alenad` kedua dijalankan, atau socket basi setelah crash: tepat satu daemon hidup, DB tidak rusak.
+3. Disk penuh saat commit: tidak ada ack sukses, data lama utuh, UI menampilkan error.
+4. Judul task berisi emoji, newline, markdown, atau teks seperti perintah shell: tampil literal, tidak pernah dieksekusi, batas 1–200 karakter benar.
+5. App versi baru bertemu daemon versi lama yang masih jalan: ditolak dengan pesan jelas, tanpa tulis parsial.
+
+## Perkiraan halangan (akan masuk laporan akhir sebagai Blocked)
+- Notarisasi dan Gatekeeper: perlu Apple Developer ID.
+- Direct approval: tetap nonaktif kalau autentikasi owner tidak terbukti (tanpa Developer ID kemungkinan besar begitu).
+- Multi-monitor, notch, VoiceOver, Spaces/Stage Manager, dan uji oleh owner: perlu tindakan Anda di perangkat fisik.
+- Dialog izin macOS (notifikasi, Calendar) dan API key provider internal: perlu Anda.
+- Uji Herdr dengan agent nyata memakai kuota Claude/Codex Anda (prompt minimal).
+
+## Eksekusi
+Dikerjakan langsung di sesi ini (`superpowers:executing-plans`), karena task-nya saling bergantung pada interface yang sama. Reviewer independen di akhir (T.12).
+
+## Verifikasi
+```bash
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+xcodebuild -project apps/macos/Alena.xcodeproj -scheme Alena -destination 'platform=macOS' test
+scripts/package.sh
+```
+Lalu jalankan app dan CLI end-to-end: buat task, centang, restart daemon, cek tetap tercentang; hubungkan Herdr, dispatch, terima laporan, review, ringkasan harian.
