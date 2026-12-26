@@ -415,7 +415,8 @@ impl App {
     pub async fn tick(self: &std::sync::Arc<Self>) -> Result<()> {
         let actor = Actor::owner(ActorKind::OwnerUi);
         let due = self
-            .query("SELECT COUNT(*) AS n FROM approval_requests WHERE status='pending' AND expires_at<=?", &[json!(fmt_instant(Utc::now()))])
+            .query("SELECT COUNT(*) AS n FROM approval_requests a LEFT JOIN approval_decisions d ON d.approval_id=a.id LEFT JOIN jobs j ON j.decision_id=d.id \
+                    WHERE a.expires_at<=? AND (a.status='pending' OR j.state='queued')", &[json!(fmt_instant(Utc::now()))])
             .await?;
         if due.first().is_some_and(|r| r.i("n") > 0) {
             let mut tx = self.begin(&actor).await?;

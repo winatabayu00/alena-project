@@ -616,3 +616,69 @@ async fn opening_a_project_starts_an_agent_in_its_folder_and_links_it() {
         Code::BadInput
     );
 }
+
+#[tokio::test]
+async fn an_agent_is_told_how_to_ask_and_how_to_collect_the_answer() {
+    let h = Harness::new().await;
+    let w = h.workspace("Ask").await;
+    let (task, _) = dispatch_params(&h, &w).await;
+    let preview = h
+        .ok("runs.dispatch_preview", json!({ "task_id": task }))
+        .await;
+    let appended = preview["appended"].as_str().unwrap();
+    for needed in [
+        "external_request_id",
+        "action_details",
+        "options",
+        "agent decision --run",
+    ] {
+        assert!(appended.contains(needed), "{needed}: {appended}");
+    }
+}
+
+#[tokio::test]
+async fn the_owner_sees_who_asks_and_an_uncollected_answer_stops_being_queued() {
+    let h = Harness::new().await;
+    let (run, detail) = pending(&h).await;
+    for field in [
+        "workspace_name",
+        "agent_name",
+        "task_title",
+        "run_id",
+        "external_pane_id",
+        "created_at",
+        "expires_at",
+    ] {
+        assert!(detail[field].is_string(), "{field}: {detail}");
+    }
+    h.ok("approvals.decide", decide(&detail, "reject", None))
+        .await;
+    let listed = h.ok("approvals.list", json!({})).await["items"][0].clone();
+    assert_eq!(
+        (
+            listed["decision"].as_str(),
+            listed["delivery_state"].as_str()
+        ),
+        (Some("reject"), Some("queued")),
+        "{listed}"
+    );
+    // The agent never comes back for it.
+    let db = h.dir.path().join("alena.db");
+    let past = std::process::Command::new("sqlite3")
+        .arg(&db)
+        .arg("UPDATE approval_requests SET expires_at='2000-01-01T00:00:00.000Z'")
+        .status()
+        .unwrap();
+    assert!(past.success());
+    h.tick_until(
+        "approvals.get",
+        json!({ "approval_id": detail["id"] }),
+        |v| v["decision"]["delivery_state"] == "failed",
+    )
+    .await;
+    assert_eq!(
+        h.ok("runs.get", json!({ "run_id": run })).await["state"],
+        "blocked",
+        "the run is not silently resumed"
+    );
+}

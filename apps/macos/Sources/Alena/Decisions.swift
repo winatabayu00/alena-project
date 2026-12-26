@@ -1,6 +1,33 @@
 import AlenaKit
 import SwiftUI
 
+/// The owner's decision and whether the agent has it are two different facts.
+@MainActor
+func decisionLabel(_ status: String, _ decision: String?) -> String {
+    switch (status, decision) {
+    case ("decided", "approve"), ("decided", "select"): L("Approved", "Disetujui")
+    case ("decided", "reject"): L("Rejected", "Ditolak")
+    case ("pending", _): L("Waiting for you", "Menunggu Anda")
+    case ("expired", _): L("Expired", "Kedaluwarsa")
+    case ("stale", _): L("Stale: the agent changed", "Usang: agent berubah")
+    case ("cancelled", _): L("Cancelled", "Dibatalkan")
+    default: status
+    }
+}
+
+@MainActor
+func deliveryLabel(_ state: String?) -> String? {
+    switch state {
+    case nil: nil
+    case "queued": L("not collected by the agent yet", "belum diambil agent")
+    case "succeeded": L("delivered to the agent", "sudah diterima agent")
+    case "failed": L("not delivered", "tidak terkirim")
+    case "unknown": L("delivery unknown", "pengiriman tidak diketahui")
+    case "cancelled": L("delivery cancelled", "pengiriman dibatalkan")
+    default: state
+    }
+}
+
 struct DecisionsScreen: View {
     @EnvironmentObject var store: AppStore
     @StateObject private var selected = Box<ApprovalSummary?>(nil)
@@ -26,7 +53,9 @@ struct DecisionsScreen: View {
             HStack {
                 VStack(alignment: .leading) {
                     Text(verbatim: a.question).lineLimit(2)
-                    Text(verbatim: "\(a.taskTitle ?? "") · \(a.kind) · \(a.risk) · \(a.status) · \(L("expires", "kedaluwarsa")) \(a.expiresAt)")
+                    Text(verbatim: [a.workspaceName, a.agentName, a.taskTitle].compactMap { $0 }.joined(separator: " · "))
+                        .font(.caption).foregroundStyle(.secondary)
+                    Text(verbatim: [a.risk, decisionLabel(a.status, a.decision), deliveryLabel(a.deliveryState), a.status == "pending" ? "\(L("expires", "kedaluwarsa")) \(a.expiresAt)" : nil].compactMap { $0 }.joined(separator: " · "))
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -67,11 +96,23 @@ struct DecisionSheet: View {
         VStack(alignment: .leading, spacing: 10) {
             if let a = approval.v {
                 Text(verbatim: a.question).font(.title3).textSelection(.enabled)
-                Text(verbatim: "\(a.kind) · \(a.risk) · \(a.status) · \(a.source)").font(.caption)
+                Text(verbatim: "\(a.kind) · \(a.risk) · \(a.source)").font(.caption)
+                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 3) {
+                    fact(L("Project", "Project"), a.workspaceName)
+                    fact(L("Agent", "Agent"), a.agentName)
+                    fact(L("Task", "Tugas"), a.taskTitle)
+                    fact(L("Run", "Run"), a.runId)
+                    fact(L("Terminal", "Terminal"), a.externalPaneId)
+                    fact(L("Asked", "Diminta"), a.createdAt)
+                    fact(L("Expires", "Kedaluwarsa"), a.expiresAt)
+                    fact(L("Decision", "Keputusan"), [decisionLabel(a.status, a.decision?.decision), a.decision?.optionId].compactMap { $0 }.joined(separator: " · "))
+                    fact(L("Delivery", "Pengiriman"), deliveryLabel(a.decision?.deliveryState))
+                }
+                .font(.caption)
                 Text(L("Exact action requested", "Aksi persis yang diminta")).font(.headline)
                 ScrollView { Text(verbatim: action.v).font(.body.monospaced()).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
                     .frame(minHeight: 80, maxHeight: 200)
-                Text(verbatim: "target \(a.targetFingerprint.prefix(12)) · request \(a.requestFingerprint.prefix(12)) · \(L("expires", "kedaluwarsa")) \(a.expiresAt)")
+                Text(verbatim: "target \(a.targetFingerprint.prefix(12)) · request \(a.requestFingerprint.prefix(12))")
                     .font(.caption).foregroundStyle(.secondary)
                 if a.status == "pending" {
                     TextField(L("Reason (optional)", "Alasan (opsional)"), text: $reason.v)
@@ -108,6 +149,15 @@ struct DecisionSheet: View {
         .padding()
         .frame(minWidth: 520, minHeight: 380)
         .task(id: store.revision) { await load() }
+    }
+
+    @ViewBuilder private func fact(_ name: String, _ value: String?) -> some View {
+        if let value {
+            GridRow {
+                Text(verbatim: name).foregroundStyle(.secondary)
+                Text(verbatim: value).textSelection(.enabled)
+            }
+        }
     }
 
     private func load() async {

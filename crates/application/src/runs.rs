@@ -198,7 +198,11 @@ fn report_instructions(run_id: &str, task_id: &str) -> String {
     let cli = crate::auth::shell_quote(&crate::auth::cli_path());
     format!(
         "\n\n---\nAlena run {run_id} (task {task_id}). Report with:\n  {cli} agent report --run {run_id} --seq 1 --kind progress --summary \"...\"\n\
-         Finish with --kind completion --outcome success|partial|failure|unknown. Ask decisions with `{cli} agent request --run {run_id} --request-file FILE`.\n\
+         Finish with --kind completion --outcome success|partial|failure|unknown. \n\
+         Need the owner to decide? Write FILE as JSON: {{\"external_request_id\":\"q1\",\"kind\":\"permission\" or \"choice\",\"question\":\"...\",\
+         \"action_details\":{{\"command\":\"the exact action\"}},\"options\":[{{\"id\":\"yes\",\"label\":\"Yes\",\"meaning\":\"what it allows\"}}]}}\n\
+         then run `{cli} agent request --run {run_id} --request-file FILE` and poll `{cli} agent decision --run {run_id} --request APPROVAL_ID` \
+         until it returns a decision. No decision, or an expired request, means do not do it.\n\
          A report never completes the task; the owner reviews it."
     )
 }

@@ -144,6 +144,10 @@ public struct ApprovalSummary: Decodable, Identifiable, Sendable {
     public let canDirectRespond: Int
     public let taskTitle: String?
     public let workspaceId: String?
+    public let workspaceName: String?
+    public let agentName: String?
+    public let decision: String?
+    public let deliveryState: String?
 }
 
 public struct ApprovalDetail: Decodable, Identifiable, Sendable {
@@ -165,6 +169,19 @@ public struct ApprovalDetail: Decodable, Identifiable, Sendable {
     public let expiresAt: String
     public let canDirectRespond: Int
     public let source: String
+    public let workspaceName: String?
+    public let agentName: String?
+    public let taskTitle: String?
+    public let runId: String?
+    public let externalPaneId: String?
+    public let createdAt: String?
+    public struct Outcome: Decodable, Sendable {
+        public let decision: String
+        public let optionId: String?
+        public let decidedAt: String?
+        public let deliveryState: String?
+    }
+    public let decision: Outcome?
 }
 
 public struct Conversation: Decodable, Identifiable, Sendable {
