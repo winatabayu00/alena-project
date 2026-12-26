@@ -1,0 +1,10 @@
+# Changelog
+
+## 0.1.0 (unreleased)
+- Local daemon, CLI and macOS app: workspaces, tasks, reviews, reports, backup and restore.
+- Desktop widgets, menu bar, optional status island, notifications, English and Indonesian.
+- Herdr, file-inbox and tmux adapters; confirmed dispatch; structured agent reports and approval requests.
+- Optional assistant (external PM or Anthropic API) with a bounded tool registry and MCP server.
+- Notes, templates, search, focus timer, time blocks, analytics, read-only Git.
+- Automation rules, encrypted backup, folder sync, signed update check.
+- Known gaps: not notarized, no WidgetKit widget, no terminal dialog parsing, no Linux GUI.

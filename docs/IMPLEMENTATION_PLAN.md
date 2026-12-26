@@ -98,11 +98,11 @@ Interface yang dipakai lintas task:
 - [x] 4.8 Template `prompts/` berversi.
 
 ### Phase 5 — Paket dan rilis (§10.7, `docs/11` §11.4)
-- [ ] 5.1 Instrumentasi dan benchmark NFR.
+- [x] 5.1 Instrumentasi dan benchmark NFR.
 - [x] 5.2 Recovery, upgrade path, ekspor/hapus data, diagnostik tersensor.
 - [x] 5.3 Helper di dalam bundle, login item opt-in, instalasi CLI manual.
 - [x] 5.4 `.app` + `.dmg` + SHA-256. Notarisasi: [BLOCKED: tidak ada Developer ID].
-- [ ] 5.5 User guide, troubleshooting, changelog, rollback.
+- [x] 5.5 User guide, troubleshooting, changelog, rollback.
 
 ### Phase 6 — AI internal dan fitur lanjutan (§10.8)
 - [x] 6.1 Port provider + provider Anthropic + fake; kunci di Keychain; default Off; consent dan preview konteks. (`docs/07` §7.3)
@@ -115,14 +115,14 @@ Interface yang dipakai lintas task:
 
 ### Phase 7 — Future (§10.9)
 Docs belum merinci phase ini, jadi 7.0 menulis mini-spec dulu di `docs/14-phase7-spec.md`.
-- [ ] 7.0 Mini-spec + ADR.
+- [x] 7.0 Mini-spec + ADR.
 - [x] 7.1 Automation rules: dry-run, katalog aksi terbatas, approval untuk aksi eksternal.
 - [x] 7.2 Adapter standalone dan tmux + contract test fixture.
-- [ ] 7.3 Ekstensi WidgetKit. Bisa terhalang signing.
+- [ ] 7.3 Ekstensi WidgetKit. [BLOCKED: butuh target Xcode + App Group bersertifikat; lihat docs/14]
 - [x] 7.4 Backup terenkripsi.
 - [x] 7.5 Sync opsional berbasis folder pilihan owner, terenkripsi, tanpa server. (interpretasi saya)
-- [ ] 7.6 Daemon + CLI build di Linux sebagai "cross-platform shell", tanpa GUI. (interpretasi saya)
-- [ ] 7.7 SDK adapter: trait, dokumentasi, contoh. Tanpa memuat plugin sembarang.
+- [x] 7.6 Daemon + CLI build di Linux sebagai "cross-platform shell", tanpa GUI. (interpretasi saya)
+- [x] 7.7 SDK adapter: trait, dokumentasi, contoh. Tanpa memuat plugin sembarang.
 - [x] 7.8 Update manifest bertanda tangan, opt-in, tanpa auto-install.
 
 ### Phase T — Testing menyeluruh (`docs/11`, `docs/13` §13.6)

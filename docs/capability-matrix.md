@@ -13,3 +13,5 @@ Recorded 2026-12-26. Only observed facts.
 | XcodeGen | 2.49.1 |
 | Claude Code | 2.1.358 |
 | Codex CLI | 0.179.0 |
+| tmux | not installed; adapter parser covered by fixtures only |
+| Linux | daemon and CLI checked in CI only |

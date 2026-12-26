@@ -1,0 +1,41 @@
+# Alena user guide
+
+## Install
+1. Build: `scripts/package.sh` creates `dist/Alena-<version>.dmg` and its `.sha256`.
+2. Verify: `cd dist && shasum -a 256 -c Alena-<version>.dmg.sha256`.
+3. Drag `Alena.app` to Applications.
+
+The build is ad-hoc signed and not notarized. Gatekeeper will refuse a copy downloaded from the internet. Build it on the Mac that runs it.
+
+Command line, optional and manual: `ln -s /Applications/Alena.app/Contents/Resources/alena ~/bin/alena`.
+
+## First run
+Choose starter widgets or **Try the demo**. The demo uses a separate data folder. Agents, the assistant and notifications stay off until you turn them on.
+
+## Daily use
+- **Today / Inbox / Workspaces**: add, check off and edit tasks. Agent "idle" or "done" never completes a task; you review the report.
+- **Widgets**: turn on in Settings. Drag by the header. Lock or float each one.
+- **Agents**: connect a Herdr session, a file inbox or tmux, link it to a workspace, then dispatch with a confirmation.
+- **Decisions**: agent requests appear here. Approving needs Touch ID or your password and must be enabled in Settings. Otherwise answer in the agent's own terminal.
+- **Assistant**: off by default. *External PM* sends to a coding-agent session you pick. *Internal* uses the Anthropic API with your key, billed by Anthropic. The default model keeps data for 30 days, and server-side model fallback is enabled, so a declined request may be answered by another Claude model.
+
+## Data
+Everything is in `~/Library/Application Support/Alena`. Settings offers backup, restore, export, encrypted export, folder sync and erase. Daily backups keep the last seven.
+
+## Troubleshooting
+| Symptom | Check |
+|---|---|
+| "Disconnected" | `alena status`. Quit and reopen the app; it starts `alenad`. Only one daemon runs per data folder. |
+| Widgets missing | Menu bar → Show widgets, or Restore a widget. |
+| Dispatch refused | The agent or its pane changed. Refresh and confirm again. |
+| Delivery "unknown" | Alena will not resend. Look at the terminal, then reconcile the run. |
+| Approve button absent | Direct approval is off, or this request only supports answering in the terminal. |
+| No notifications | Allow Alena in System Settings → Notifications; check quiet hours. |
+| Problem report | Settings → Export diagnostics. It contains counts and states, not task text. |
+
+## Upgrade and rollback
+- Quit all from the menu bar, then replace the app. The database migrates on start and keeps `alena.pre-migration.db`.
+- An older version cannot open a newer database. To roll back: quit all, restore the old app, then copy `alena.pre-migration.db` over `alena.db` and delete `alena.db-wal` and `alena.db-shm`. Changes made after the upgrade are lost.
+
+## Uninstall
+Turn off "Open at login", quit all, delete the app, then delete the data folder if you no longer need it. The API key is in Keychain under `app.alena.anthropic`.

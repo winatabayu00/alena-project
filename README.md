@@ -62,3 +62,9 @@ User dapat memasang aplikasi pada MacBook, membuat workspace + task secara manua
 
 ## Catatan scope
 Project belum ada di repository yang terverifikasi pada saat dokumen dibuat. Jangan mengklaim code sudah diimplementasikan. Minimum macOS 14, single-user, local distribution, target waktu/ukuran di dokumen adalah baseline usulan; verifikasi OS dan hardware user pada milestone pertama. Apple Silicon target utama, Intel target tambahan jika resource tersedia. Referensi DeskWidgets MIT; jika mengambil kode, pertahankan pemberitahuan lisensi dan atribusi; UI Alena dibuat berbeda.
+
+## Using and extending
+- [User guide](docs/user-guide.md)
+- [Adapter SDK](docs/adapter-sdk.md)
+- [Phase 7 scope](docs/14-phase7-spec.md)
+- [Implementation status](docs/IMPLEMENTATION_PLAN.md)
