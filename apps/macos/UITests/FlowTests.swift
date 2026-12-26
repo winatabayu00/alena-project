@@ -124,6 +124,45 @@ final class FlowTests: XCTestCase {
         app.terminate()
     }
 
+    func testTheSixMenusSwitchViewsAndKeepTheDraft() throws {
+        let app = try app()
+        app.launchEnvironment["ALENA_FLOAT_WIDGETS"] = "1"
+        // The app remembers the last menu, so start from a known one.
+        app.launchArguments = ["-route", "plan"]
+        onboard(app)
+        let main = mainWindow(app)
+        let field = main.textFields["Add a task…"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        main.checkBoxes["Agent"].firstMatch.click()
+        field.click()
+        field.typeText("Hand me over\n")
+        XCTAssertTrue(main.staticTexts["Hand me over"].firstMatch.waitForExistence(timeout: 10))
+        app.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(main.waitForNonExistence(timeout: 10))
+
+        for route in ["plan", "delegate", "monitor", "approve", "review", "report"] {
+            XCTAssertTrue(app.buttons["nav-\(route)"].waitForExistence(timeout: 10), "\(route) is always there")
+        }
+        XCTAssertTrue(app.buttons["nav-plan"].isSelected)
+        app.buttons["nav-review"].click()
+        XCTAssertTrue(app.staticTexts["No report is waiting for review."].waitForExistence(timeout: 10))
+        app.buttons["nav-delegate"].click()
+        XCTAssertTrue(app.buttons["nav-delegate"].isSelected)
+        let candidate = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Hand me over'")).firstMatch
+        XCTAssertTrue(candidate.waitForExistence(timeout: 10))
+        candidate.click()
+        let prompt = app.textFields.matching(NSPredicate(format: "value CONTAINS 'Hand me over'")).firstMatch
+        XCTAssertTrue(prompt.waitForExistence(timeout: 10))
+        prompt.click()
+        app.typeKey(.rightArrow, modifierFlags: .command)
+        app.typeText(" carefully")
+        app.buttons["nav-monitor"].click()
+        XCTAssertTrue(app.staticTexts["No agent is working right now."].waitForExistence(timeout: 10))
+        app.buttons["nav-delegate"].click()
+        XCTAssertTrue(app.textFields.matching(NSPredicate(format: "value CONTAINS 'carefully'")).firstMatch.waitForExistence(timeout: 10), "the draft survives")
+        app.terminate()
+    }
+
     private func scroll(_ window: XCUIElement, to element: XCUIElement) {
         let form = window.scrollViews.element(boundBy: window.scrollViews.count - 1)
         // Well inside the visible part: a field at the very edge does not take focus.

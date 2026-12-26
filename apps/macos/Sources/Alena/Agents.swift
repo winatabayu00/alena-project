@@ -7,8 +7,12 @@ struct DispatchSheet: View {
     @Environment(\.dismiss) private var dismiss
     let task: TaskItem
     var proposal: Proposal?
+    /// Set when shown inside the workspace instead of as a sheet.
+    var close: (() -> Void)?
     @StateObject private var target = Box("")
     @StateObject private var prompt = Box("")
+
+    private func finish() { if let close { close() } else { dismiss() } }
 
     var body: some View {
         let usable = store.agents.filter { $0.fresh && $0.connectionStatus == "online" && $0.workspaceId == task.workspaceId }
@@ -31,7 +35,7 @@ struct DispatchSheet: View {
                 .font(.caption).foregroundStyle(.secondary)
             HStack {
                 Spacer()
-                Button(L("Cancel", "Batal")) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(L("Cancel", "Batal")) { finish() }.keyboardShortcut(.cancelAction)
                 Button(L("Send to agent", "Kirim ke agent")) {
                     guard let agent else { return }
                     var params: [String: Any] = [
@@ -40,14 +44,14 @@ struct DispatchSheet: View {
                         "owner_confirmation": UUID().uuidString,
                     ]
                     if let proposal { params["proposal_id"] = proposal.id }
-                    Task { if await store.send("runs.dispatch", params) { dismiss() } }
+                    Task { if await store.send("runs.dispatch", params) { finish() } }
                 }
                 .disabled(agent == nil || prompt.v.isEmpty || !["idle", "done"].contains(agent?.observedState ?? "") || !store.writable)
             }
             if let error = store.errorMessage { Text(error).foregroundStyle(.red) }
         }
         .formStyle(.grouped)
-        .frame(minWidth: 520, minHeight: 420)
+        .frame(minWidth: close == nil ? 520 : nil, minHeight: close == nil ? 420 : nil)
         .onAppear {
             target.v = proposal?.agentSessionId ?? ""
             prompt.v = proposal?.prompt ?? [task.title, task.description].filter { !$0.isEmpty }.joined(separator: "\n\n")

@@ -208,31 +208,30 @@ struct ActivityWidget: View {
     }
 }
 
-/// Deterministic daily overview. It states only what the daemon returned and never sends anything itself.
+/// The central view of the workspace: one of the six menu destinations.
 struct AssistantWidget: View {
     @EnvironmentObject var store: AppStore
-    @StateObject private var delegating = Box<TaskItem?>(nil)
-    @StateObject private var editing = Box<TaskItem?>(nil)
-    @StateObject private var deciding = Box<ApprovalSummary?>(nil)
-    @StateObject private var reviewing = Box<Run?>(nil)
+    @EnvironmentObject var widgets: WidgetController
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var chatting = Box(false)
 
-    private var open: [TaskItem] { store.today.items.filter { !$0.isDone && $0.status != "cancelled" } }
-    private var priority: TaskItem? {
-        let rank = ["urgent": 0, "high": 1, "normal": 2, "low": 3]
-        return open.min { (rank[$0.priority] ?? 2, $0.isManual ? 1 : 0) < (rank[$1.priority] ?? 2, $1.isManual ? 1 : 0) }
-    }
     private var assistantOn: Bool { (store.string("assistant_mode") ?? "off") != "off" }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    Text(greeting).font(.system(size: 27, weight: .semibold))
-                    state
+            // All six stay alive, so a draft or a scroll position survives switching.
+            ZStack {
+                ForEach(Route.allCases) { route in
+                    let active = widgets.route == route
+                    view(route)
+                        .opacity(active ? 1 : 0)
+                        .disabled(!active)
+                        .allowsHitTesting(active)
+                        .accessibilityHidden(!active)
                 }
-                .padding(20).frame(maxWidth: .infinity, alignment: .leading)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: widgets.route)
             Theme.separator.frame(height: 1).padding(.horizontal, 20)
             HStack {
                 Label(L("Rust core · this Mac", "Rust core · Mac ini"), systemImage: "link")
@@ -242,10 +241,6 @@ struct AssistantWidget: View {
             }
             .font(.callout).foregroundStyle(Theme.muted).padding(20)
         }
-        .sheet(item: $delegating.v) { DispatchSheet(task: $0).environmentObject(store) }
-        .sheet(item: $editing.v) { TaskEditor(task: $0).environmentObject(store) }
-        .sheet(item: $deciding.v) { DecisionSheet(id: $0.id).environmentObject(store) }
-        .sheet(item: $reviewing.v) { RunInspector(run: $0).environmentObject(store) }
         .sheet(isPresented: $chatting.v) {
             VStack {
                 AssistantScreen(compact: true)
@@ -253,6 +248,56 @@ struct AssistantWidget: View {
             }
             .frame(width: 460, height: 520).environmentObject(store)
         }
+    }
+
+    @ViewBuilder private func view(_ route: Route) -> some View {
+        switch route {
+        case .plan: PlanView()
+        case .delegate: DelegateView()
+        case .monitor: RunList(runs: store.runs.filter { ["assigned", "running", "blocked"].contains($0.state) }, empty: L("No agent is working right now.", "Tidak ada agent yang sedang bekerja."))
+        case .approve: DecisionsScreen().scrollContentBackground(.hidden)
+        case .review: RunList(runs: store.runsToReview, empty: L("No report is waiting for review.", "Tidak ada laporan yang menunggu review."))
+        case .report: ReportsScreen()
+        }
+    }
+}
+
+/// Deterministic daily overview. It states only what the daemon returned and never sends anything itself.
+struct PlanView: View {
+    @EnvironmentObject var store: AppStore
+    @EnvironmentObject var widgets: WidgetController
+    @StateObject private var editing = Box<TaskItem?>(nil)
+
+    private var open: [TaskItem] { store.today.items.filter { !$0.isDone && $0.status != "cancelled" } }
+    private var priority: TaskItem? {
+        let rank = ["urgent": 0, "high": 1, "normal": 2, "low": 3]
+        return open.min { (rank[$0.priority] ?? 2, $0.isManual ? 1 : 0) < (rank[$1.priority] ?? 2, $1.isManual ? 1 : 0) }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                Text(greeting).font(.system(size: 27, weight: .semibold))
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Alena").font(.headline)
+                    Text(verbatim: summary)
+                }.inset()
+                if let task = priority {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(L("Priority", "Prioritas")).font(.callout).foregroundStyle(Theme.muted)
+                        Text(verbatim: task.title).font(.headline).lineLimit(3)
+                        Text(verbatim: "\(task.workspaceName ?? "") · \(priorityText(task.priority))").font(.callout).foregroundStyle(Theme.muted)
+                    }.inset()
+                    if !task.isManual, !store.agents.isEmpty {
+                        primary(L("Prepare delegation", "Siapkan delegasi"), "arrow.right") { widgets.route = .delegate }
+                    } else {
+                        primary(L("Open the task", "Buka task"), "arrow.right") { editing.v = task }
+                    }
+                }
+            }
+            .padding(20).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .sheet(item: $editing.v) { TaskEditor(task: $0).environmentObject(store) }
     }
 
     private var greeting: String {
@@ -263,54 +308,54 @@ struct AssistantWidget: View {
         return "\(part)\(name)."
     }
 
-    /// One state at a time, most urgent first: approve, review, monitor, plan.
-    @ViewBuilder private var state: some View {
-        if let approval = store.pendingApprovals.first {
-            message(L("An agent is waiting for your decision.", "Agent menunggu keputusan Anda."))
-            card(L("Decision", "Keputusan"), approval.question, approval.taskTitle ?? "")
-            primary(L("Review the request", "Lihat permintaan"), "shield") { deciding.v = approval }
-        } else if let run = store.runs.first(where: { $0.taskStatus == "awaiting_review" && $0.state == "reported" }) {
-            message(L("A report is ready. The task is not done until you accept it.", "Laporan siap. Task belum selesai sebelum Anda terima."))
-            card(L("Review", "Tinjau"), run.taskTitle ?? "", run.agentName ?? "")
-            primary(L("Review the result", "Tinjau hasil"), "doc.text.magnifyingglass") { reviewing.v = run }
-        } else if let run = store.runs.first(where: { ["assigned", "running", "blocked"].contains($0.state) }) {
-            message(L("Work is with an agent. Only its reports are shown here.", "Pekerjaan ada di agent. Hanya laporannya yang ditampilkan."))
-            card(run.agentName ?? "Agent", run.taskTitle ?? "", statusText(run.state))
-            primary(L("View the run", "Lihat run"), "terminal") { reviewing.v = run }
-        } else {
-            message(summary)
-            if let task = priority {
-                card(L("Priority", "Prioritas"), task.title, "\(task.workspaceName ?? "") · \(priorityText(task.priority))")
-                if !task.isManual, !store.agents.isEmpty {
-                    primary(L("Prepare delegation", "Siapkan delegasi"), "arrow.right") { delegating.v = task }
-                } else {
-                    primary(L("Open the task", "Buka task"), "arrow.right") { editing.v = task }
-                }
-            }
-        }
-    }
-
     private var summary: String {
         guard let task = priority else { return L("Nothing open for today. Plan your next piece of work.", "Tidak ada pekerjaan terbuka hari ini. Rencanakan pekerjaan berikutnya.") }
         return L("\(open.count) open today. Top priority: \(task.title).", "Ada \(open.count) pekerjaan terbuka. Prioritas utama: \(task.title).")
     }
 
-    private func message(_ text: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Alena").font(.headline)
-            Text(verbatim: text)
-        }.inset()
-    }
-
-    private func card(_ label: String, _ title: String, _ detail: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(verbatim: label).font(.callout).foregroundStyle(Theme.muted)
-            Text(verbatim: title).font(.headline).lineLimit(3)
-            Text(verbatim: detail).font(.callout).foregroundStyle(Theme.muted)
-        }.inset()
-    }
-
     private func primary(_ title: String, _ icon: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) { Label(title, systemImage: icon) }.buttonStyle(PrimaryButtonStyle()).disabled(!store.writable)
+    }
+}
+
+/// Pick a delegated task, then check the exact target and prompt before the owner sends it.
+struct DelegateView: View {
+    @EnvironmentObject var store: AppStore
+    @StateObject private var chosen = Box("")
+
+    // shortcut: only today's tasks are offered; other dates are dispatched from the Alena window.
+    private var candidates: [TaskItem] { store.today.items.filter { !$0.isManual && !$0.isDone && $0.status != "cancelled" } }
+
+    var body: some View {
+        if let task = candidates.first(where: { $0.id == chosen.v }) {
+            DispatchSheet(task: task, close: { chosen.v = "" }).id(task.id).scrollContentBackground(.hidden)
+        } else if candidates.isEmpty {
+            EmptyHint(text: L("No task for an agent today. Add one with the Agent switch.", "Belum ada tugas untuk agent hari ini. Tambahkan dengan sakelar Agent."))
+                .frame(maxHeight: .infinity, alignment: .top)
+        } else {
+            Separated(items: candidates) { task in
+                Button { chosen.v = task.id } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(verbatim: task.title).lineLimit(2)
+                        Text(verbatim: "\(task.workspaceName ?? "") · \(statusText(task.status))").font(.callout).foregroundStyle(Theme.muted)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+}
+
+struct RunList: View {
+    let runs: [Run]
+    let empty: String
+
+    var body: some View {
+        if runs.isEmpty {
+            EmptyHint(text: empty).frame(maxHeight: .infinity, alignment: .top)
+        } else {
+            Separated(items: runs) { RunRow(run: $0) }
+        }
     }
 }
