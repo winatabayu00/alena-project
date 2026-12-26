@@ -34,7 +34,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     });
-    app.set_factory(Arc::new(alena_runtime_herdr::HerdrFactory::default()));
+    app.set_factory(Arc::new(alena_runtime_extra::Adapters {
+        fallback: Box::new(alena_runtime_herdr::HerdrFactory::default()),
+    }));
     app.set_provider(Arc::new(alena_assistant::Claude));
     let worker = app.clone();
     tokio::spawn(async move {

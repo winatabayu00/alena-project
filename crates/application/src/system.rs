@@ -24,7 +24,7 @@ fn check_setting(key: &str, v: &Value) -> Result<()> {
         | "island"
         | "island_fullscreen" => v.is_boolean(),
         "widgets_all_spaces" => v.is_boolean(),
-        "quiet_hours" | "herdr" | "assistant_provider" | "pm_target" | "git" => {
+        "quiet_hours" | "herdr" | "assistant_provider" | "pm_target" | "git" | "update" => {
             v.is_object() || v.is_null()
         }
         "retention_days" => v.as_i64().is_some_and(|d| (7..=3650).contains(&d)),

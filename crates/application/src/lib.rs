@@ -4,9 +4,11 @@ mod approvals;
 mod assistant;
 mod attachments;
 pub mod auth;
+mod automation;
 mod data;
 mod orchestrator;
 pub mod policy;
+pub mod portable;
 mod productivity;
 pub mod provider;
 mod reports;
@@ -300,6 +302,10 @@ impl App {
             tools::validate(method, &params)?;
         }
         match method {
+            "backup.export_encrypted" | "backup.import_encrypted" | "sync.push" | "sync.pull" => {
+                return self.portable(method, params).await
+            }
+            "update.check" => return self.check_update().await,
             "data.export" => return self.export_data().await,
             "data.delete" => return self.delete_data(actor, params).await,
             "system.diagnostics" => return self.diagnostics().await,
@@ -354,7 +360,8 @@ impl App {
             tx.commit().await?;
         }
         self.supervise_runtimes().await?;
-        self.run_jobs().await
+        self.run_jobs().await?;
+        self.run_automation().await
     }
 
     async fn read(&self, actor: &Actor, method: &str, params: Value) -> Result<Value> {
@@ -441,6 +448,7 @@ impl App {
             "workspaces" => workspaces::handle(ctx, method, p).await,
             "runs" | "reviews" => runs::handle(self, ctx, method, p).await,
             "approvals" | "security" => approvals::handle(ctx, method, p).await,
+            "automation" => automation::handle(ctx, method, p).await,
             "attachments" => attachments::handle(ctx, &self.data_dir, method, p).await,
             "notes" | "templates" | "library" | "focus" | "schedule" | "analytics" => {
                 productivity::handle(ctx, method, p).await

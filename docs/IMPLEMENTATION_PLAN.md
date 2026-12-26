@@ -116,14 +116,14 @@ Interface yang dipakai lintas task:
 ### Phase 7 — Future (§10.9)
 Docs belum merinci phase ini, jadi 7.0 menulis mini-spec dulu di `docs/14-phase7-spec.md`.
 - [ ] 7.0 Mini-spec + ADR.
-- [ ] 7.1 Automation rules: dry-run, katalog aksi terbatas, approval untuk aksi eksternal.
-- [ ] 7.2 Adapter standalone dan tmux + contract test fixture.
+- [x] 7.1 Automation rules: dry-run, katalog aksi terbatas, approval untuk aksi eksternal.
+- [x] 7.2 Adapter standalone dan tmux + contract test fixture.
 - [ ] 7.3 Ekstensi WidgetKit. Bisa terhalang signing.
-- [ ] 7.4 Backup terenkripsi.
-- [ ] 7.5 Sync opsional berbasis folder pilihan owner, terenkripsi, tanpa server. (interpretasi saya)
+- [x] 7.4 Backup terenkripsi.
+- [x] 7.5 Sync opsional berbasis folder pilihan owner, terenkripsi, tanpa server. (interpretasi saya)
 - [ ] 7.6 Daemon + CLI build di Linux sebagai "cross-platform shell", tanpa GUI. (interpretasi saya)
 - [ ] 7.7 SDK adapter: trait, dokumentasi, contoh. Tanpa memuat plugin sembarang.
-- [ ] 7.8 Update manifest bertanda tangan, opt-in, tanpa auto-install.
+- [x] 7.8 Update manifest bertanda tangan, opt-in, tanpa auto-install.
 
 ### Phase T — Testing menyeluruh (`docs/11`, `docs/13` §13.6)
 - [ ] T.1 Unit Rust: transisi, validasi, tanggal, idempotency, role guard.

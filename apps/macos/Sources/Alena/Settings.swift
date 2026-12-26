@@ -30,7 +30,9 @@ struct SettingsScreen: View {
             runtime
             assistant
             safety
+            AutomationSection()
             data
+            PortableSection()
         }
         .formStyle(.grouped)
         .task(id: store.revision) { await load() }
@@ -123,6 +125,9 @@ struct SettingsScreen: View {
         }
     }
 
+    @StateObject private var otherKind = Box("standalone")
+    @StateObject private var otherPath = Box("")
+
     private var runtime: some View {
         Section(L("Workspace links to Herdr", "Tautan workspace ke Herdr")) {
             Picker(L("Workspace", "Workspace"), selection: $linkWorkspace.v) {
@@ -144,6 +149,16 @@ struct SettingsScreen: View {
                 Button(L("Link", "Tautkan")) {
                     write("workspaces.link_runtime", ["workspace_id": linkWorkspace.v, "connection_id": connection.v, "external_workspace_id": external.v])
                 }.disabled(connection.v.isEmpty || external.v.isEmpty)
+            }
+            HStack {
+                Picker(L("Other runtime", "Runtime lain"), selection: $otherKind.v) {
+                    Text(L("File inbox", "Kotak file")).tag("standalone")
+                    Text(L("tmux (view only)", "tmux (lihat saja)")).tag("tmux")
+                }
+                TextField(L("Folder or socket path", "Path folder atau socket"), text: $otherPath.v)
+                Button(L("Connect", "Hubungkan")) {
+                    write("runtimes.connect", ["kind": otherKind.v, "name": otherKind.v, "endpoint": otherPath.v])
+                }.disabled(!otherPath.v.hasPrefix("/"))
             }
             HStack {
                 TextField(L("Git repository folder for this workspace", "Folder repository Git untuk workspace ini"), text: $repo.v)

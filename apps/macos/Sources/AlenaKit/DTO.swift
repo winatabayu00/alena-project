@@ -285,3 +285,12 @@ public struct Attachment: Decodable, Identifiable, Sendable {
     public let byteSize: Int
     public let path: String
 }
+
+public struct AutomationRule: Decodable, Identifiable, Sendable {
+    public let id: String
+    public let name: String
+    public let workspaceId: String
+    public let triggerEvent: String
+    public let enabled: Int
+    public let lastError: String?
+}
