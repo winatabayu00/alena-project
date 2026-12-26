@@ -27,18 +27,20 @@ final class FlowTests: XCTestCase {
         XCTAssertTrue(start.waitForExistence(timeout: 20), "onboarding")
         start.click()
 
-        let field = app.textFields["Add a task…"].firstMatch
+        // Desktop widgets repeat these controls, so look only in the management window.
+        let main = app.windows.matching(NSPredicate(format: "identifier BEGINSWITH 'main'")).firstMatch
+        let field = main.textFields["Add a task…"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.click()
         field.typeText("Write UI test\n")
-        let complete = app.buttons["Complete Write UI test"].firstMatch
+        let complete = main.buttons["Complete Write UI test"].firstMatch
         XCTAssertTrue(complete.waitForExistence(timeout: 10), "shown after the daemon confirmed")
         complete.click()
-        XCTAssertTrue(app.buttons["Reopen Write UI test"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(main.buttons["Reopen Write UI test"].firstMatch.waitForExistence(timeout: 10))
 
         app.terminate()
         app.launch()
-        XCTAssertTrue(app.buttons["Reopen Write UI test"].firstMatch.waitForExistence(timeout: 20), "persisted")
+        XCTAssertTrue(main.buttons["Reopen Write UI test"].firstMatch.waitForExistence(timeout: 20), "persisted")
         XCTAssertFalse(app.buttons["Start"].exists, "onboarding does not repeat")
         app.terminate()
     }

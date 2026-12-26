@@ -79,3 +79,15 @@ All model behavior was scripted by a fake provider. No real model was called.
 | idle CPU after 60 s | 0.0% | combined < 2% |
 
 Not measured: app cold start, UI latency, app memory and CPU, 100k events, 10 agents, 10-minute idle.
+
+## Visual review (UI blueprint)
+macOS 27.3, dark, widgets rendered offscreen from the app's own panels and compared with the reference image.
+
+| Item | Status |
+|---|---|
+| Alena labels, dark teal and mint, three columns | Pass |
+| Primary button, status pills, default positions | Pass in the offscreen render |
+| Status pill, hover, on-desktop transparency and shadows | Not checked on a real screen |
+| Keyboard, VoiceOver, Reduce Motion, contrast, second display | Not checked: needs a person |
+
+Deviations: SF Symbol `bird` stands in for the brand mark; the Today widget keeps a quick-add field; agent pills use Alena's state names.

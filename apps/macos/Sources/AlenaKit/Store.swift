@@ -163,11 +163,15 @@ public final class AppStore: ObservableObject {
     }
 
     public func seedDemo() async {
-        guard demo, let inbox = inbox?.id, today.items.isEmpty else { return }
-        await send("workspaces.create", ["name": "Demo project", "mode": "project"])
-        let project = workspaces.first { $0.mode == "project" }?.id ?? inbox
-        for title in ["Read the demo checklist", "Try completing this task", "Open the Today widget"] {
-            await addTask(title, workspace: project, today: true)
+        guard demo, inbox != nil, today.items.isEmpty else { return }
+        for (name, mode) in [("TicketHub", "project"), ("Asterion", "project"), ("Personal", "personal")] {
+            await send("workspaces.create", ["name": name, "mode": mode])
         }
+        func id(_ name: String) -> String? { workspaces.first { $0.name == name }?.id }
+        guard let date = today.localDate, let hub = id("TicketHub"), let asterion = id("Asterion"), let personal = id("Personal") else { return }
+        await send("tasks.create", ["workspace_id": personal, "title": "Review catatan kemarin", "plan_date": date])
+        await send("tasks.create", ["workspace_id": hub, "title": "Integrasi AI Tools", "plan_date": date, "priority": "high", "kind": "delegated"])
+        await send("tasks.create", ["workspace_id": asterion, "title": "Review strategi XAUUSD", "plan_date": date])
+        if let note = today.items.first(where: { $0.title == "Review catatan kemarin" }) { await toggle(note) }
     }
 }

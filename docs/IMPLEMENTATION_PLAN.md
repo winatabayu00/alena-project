@@ -167,8 +167,8 @@ scripts/package.sh
 Lalu jalankan app dan CLI end-to-end: buat task, centang, restart daemon, cek tetap tercentang; hubungkan Herdr, dispatch, terima laporan, review, ringkasan harian.
 
 ### UI blueprint (`docs/design/ui-blueprint/`)
-- [ ] U.1 Token tema dan chrome panel bersama.
-- [ ] U.2 Widget Today, Workspaces, Personal assistant, Agents, Activity sesuai referensi.
-- [ ] U.3 Komposisi default tiga kolom + reset layout; status pill.
-- [ ] U.4 Main window dan menu bar memakai token yang sama.
-- [ ] U.5 Screenshot dibandingkan dengan referensi; checklist visual dicatat di `docs/test-results.md`.
+- [x] U.1 Token tema dan chrome panel bersama.
+- [x] U.2 Widget Today, Workspaces, Personal assistant, Agents, Activity sesuai referensi.
+- [x] U.3 Komposisi default tiga kolom + reset layout; status pill.
+- [x] U.4 Main window dan menu bar memakai token yang sama.
+- [x] U.5 Screenshot dibandingkan dengan referensi; checklist visual dicatat di `docs/test-results.md`.

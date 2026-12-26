@@ -14,7 +14,7 @@ func L(_ en: String, _ id: String) -> String {
     return language.hasPrefix("id") ? id : en
 }
 
-let accent = Color(red: 0.18, green: 0.55, blue: 0.36)
+let accent = Theme.mint
 
 func statusText(_ status: String) -> String {
     switch status {
@@ -25,6 +25,15 @@ func statusText(_ status: String) -> String {
     case "completed": L("Done", "Selesai")
     case "cancelled": L("Cancelled", "Dibatalkan")
     default: status.replacingOccurrences(of: "_", with: " ")
+    }
+}
+
+func priorityText(_ priority: String) -> String {
+    switch priority {
+    case "urgent": L("Urgent", "Mendesak")
+    case "high": L("High priority", "Prioritas tinggi")
+    case "low": L("Low priority", "Prioritas rendah")
+    default: L("Normal priority", "Prioritas normal")
     }
 }
 

@@ -2,35 +2,82 @@ import AlenaKit
 import SwiftUI
 
 enum WidgetKind: String, CaseIterable, Identifiable {
-    case today, workspace, agents, approval, report, assistant, focus, notes
+    case today, workspace, assistant, agents, activity, approval, report, focus, notes
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .today: L("Today", "Hari ini")
-        case .workspace: L("Workspaces", "Workspace")
-        case .agents: L("Agents", "Agent")
+        case .today: "Today"
+        case .workspace: "Workspaces"
+        case .agents: "Agents"
         case .approval: L("Attention", "Perhatian")
         case .report: L("Reports", "Laporan")
-        case .assistant: L("Assistant", "Asisten")
+        case .assistant: "Personal assistant"
+        case .activity: L("Activity", "Aktivitas")
         case .focus: L("Focus", "Fokus")
         case .notes: L("Notes", "Catatan")
         }
     }
 
-    var size: (NSSize, NSSize) {
+    var icon: String {
         switch self {
-        case .today: (NSSize(width: 300, height: 340), NSSize(width: 200, height: 160))
-        case .workspace: (NSSize(width: 260, height: 260), NSSize(width: 180, height: 120))
-        case .agents: (NSSize(width: 300, height: 250), NSSize(width: 200, height: 140))
-        case .approval: (NSSize(width: 380, height: 280), NSSize(width: 220, height: 120))
-        case .report: (NSSize(width: 340, height: 300), NSSize(width: 200, height: 150))
-        case .assistant: (NSSize(width: 360, height: 380), NSSize(width: 280, height: 180))
-        case .focus: (NSSize(width: 220, height: 150), NSSize(width: 160, height: 96))
-        case .notes: (NSSize(width: 300, height: 280), NSSize(width: 200, height: 150))
+        case .today: "checklist"
+        case .workspace: "folder"
+        case .assistant: "bird"
+        case .agents: "cpu"
+        case .activity: "waveform.path.ecg"
+        case .approval: "exclamationmark.shield"
+        case .report: "doc.text"
+        case .focus: "timer"
+        case .notes: "note.text"
         }
     }
+
+    /// Default and minimum size in points (UI_DESIGN_SPEC §3).
+    var size: (NSSize, NSSize) {
+        switch self {
+        case .today: (NSSize(width: 300, height: 420), NSSize(width: 250, height: 200))
+        case .workspace: (NSSize(width: 300, height: 250), NSSize(width: 250, height: 140))
+        case .assistant: (NSSize(width: 450, height: 660), NSSize(width: 350, height: 320))
+        case .agents: (NSSize(width: 300, height: 440), NSSize(width: 250, height: 180))
+        case .activity: (NSSize(width: 300, height: 200), NSSize(width: 250, height: 120))
+        case .approval: (NSSize(width: 380, height: 280), NSSize(width: 250, height: 140))
+        case .report: (NSSize(width: 340, height: 300), NSSize(width: 250, height: 150))
+        case .focus: (NSSize(width: 250, height: 170), NSSize(width: 180, height: 120))
+        case .notes: (NSSize(width: 300, height: 280), NSSize(width: 250, height: 150))
+        }
+    }
+}
+
+/// Three columns as in the reference; narrower screens shrink, then drop to two columns.
+func defaultLayout(in area: NSRect) -> [WidgetKind: NSRect] {
+    let wide = area.width >= 2 * Theme.sideWidth + Theme.assistantWidth + 2 * Theme.gap + 2 * Theme.outerMargin
+    let side: CGFloat = wide ? Theme.sideWidth : 250
+    let center: CGFloat = wide ? Theme.assistantWidth : 350
+    let three = area.width >= 2 * side + center + 2 * Theme.gap
+    let total = three ? 2 * side + center + 2 * Theme.gap : side + center + Theme.gap
+    let left = area.minX + max(0, (area.width - total) / 2)
+    // Room above the columns for the status pill.
+    let top = area.maxY - 64
+    let room = top - area.minY - 12
+    func fit(_ first: CGFloat, _ second: CGFloat) -> (CGFloat, CGFloat) {
+        let scale = min(1, (room - Theme.gap) / (first + second))
+        return (first * scale, second * scale)
+    }
+    let (today, workspaces) = fit(420, 250)
+    var frames: [WidgetKind: NSRect] = [
+        .today: NSRect(x: left, y: top - today, width: side, height: today),
+        .workspace: NSRect(x: left, y: top - today - Theme.gap - workspaces, width: side, height: workspaces),
+        .assistant: NSRect(x: left + side + Theme.gap, y: top - min(660, room), width: center, height: min(660, room)),
+    ]
+    if three {
+        let (agents, activity) = fit(440, 200)
+        let x = left + side + center + 2 * Theme.gap
+        frames[.agents] = NSRect(x: x, y: top - agents, width: side, height: agents)
+        frames[.activity] = NSRect(x: x, y: top - agents - Theme.gap - activity, width: side, height: activity)
+    }
+    return frames
 }
 
 final class WidgetPanel: NSPanel {
@@ -51,51 +98,62 @@ struct DragHandle: NSViewRepresentable {
 
 struct WidgetHost: View {
     @EnvironmentObject var store: AppStore
+    @StateObject private var hovering = Box(false)
     let kind: WidgetKind
     let locked: Bool
     let close: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text(kind.title).font(.headline)
-                if store.connection != .online { Image(systemName: "bolt.horizontal.circle").accessibilityLabel(L("Disconnected", "Terputus")) }
+            HStack(spacing: 10) {
+                Image(systemName: kind.icon)
+                Text(verbatim: kind.title).font(.headline)
                 Spacer()
-                Button(action: close) { Image(systemName: "xmark") }.buttonStyle(.plain)
-                    .accessibilityLabel(L("Hide widget", "Sembunyikan widget"))
+                trailing
+                if hovering.v {
+                    Button(action: close) { Image(systemName: "xmark") }.buttonStyle(.plain)
+                        .accessibilityLabel(L("Hide widget", "Sembunyikan widget"))
+                }
             }
-            .padding(8)
+            .padding(.horizontal, 20).frame(height: 56)
             .background(DragHandle(locked: locked))
+            Theme.separator.frame(height: 1)
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .foregroundStyle(Theme.text)
+        .tint(Theme.mint)
+        .background(Theme.panel)
+        .clipShape(RoundedRectangle(cornerRadius: Theme.widgetRadius))
+        .overlay(RoundedRectangle(cornerRadius: Theme.widgetRadius).stroke(Theme.border, lineWidth: 1))
+        .environment(\.colorScheme, .dark)
+        .onHover { hovering.v = $0 }
+    }
+
+    @ViewBuilder private var trailing: some View {
+        if store.connection != .online {
+            Pill(text: L("Offline", "Terputus"), background: Theme.errorBackground, foreground: Theme.errorText)
+        } else {
+            switch kind {
+            case .today: Text(verbatim: "\(store.today.completed ?? 0)/\(store.today.total ?? 0)").foregroundStyle(Theme.muted).monospacedDigit()
+            case .agents: Text(verbatim: store.agents.first?.connectionName ?? "").foregroundStyle(Theme.muted)
+            case .assistant: if store.demo { Pill(text: "Demo", background: Theme.successBackground, foreground: Theme.mint) }
+            default: EmptyView()
+            }
+        }
     }
 
     @ViewBuilder private var content: some View {
         switch kind {
-        case .today: TaskListScreen(scope: .today)
-        case .workspace:
-            List(store.workspaces) { w in
-                HStack {
-                    Text(verbatim: w.name)
-                    Spacer()
-                    Text(L("\(w.openCount ?? 0) open", "\(w.openCount ?? 0) terbuka")).foregroundStyle(.secondary)
-                }
-            }.scrollContentBackground(.hidden)
-        case .agents:
-            List(store.agents) { agent in
-                HStack {
-                    Text(verbatim: agent.displayName)
-                    Spacer()
-                    AgentStateLabel(agent: agent)
-                }
-            }
-            .overlay { if store.agents.isEmpty { EmptyHint(text: L("No agents linked.", "Belum ada agent.")) } }
-        case .approval: DecisionsScreen()
+        case .today: TodayWidget()
+        case .workspace: WorkspacesWidget()
+        case .assistant: AssistantWidget()
+        case .agents: AgentsWidget()
+        case .activity: ActivityWidget()
+        case .approval: DecisionsScreen().scrollContentBackground(.hidden)
         case .report:
             List(store.runs.filter { $0.latestReportId != nil }.prefix(10).map { $0 }) { RunRow(run: $0) }
+                .scrollContentBackground(.hidden)
                 .overlay { if !store.runs.contains(where: { $0.latestReportId != nil }) { EmptyHint(text: L("No reports yet.", "Belum ada laporan.")) } }
-        case .assistant: AssistantScreen(compact: true)
         case .focus: FocusView()
         case .notes: NotesWidget()
         }
@@ -140,19 +198,65 @@ final class WidgetController: NSObject, ObservableObject, NSWindowDelegate {
 
     func isShown(_ kind: WidgetKind) -> Bool { store.widgets.contains { $0.widgetType == kind.rawValue && $0.visible != 0 } }
 
+    /// Put the given widgets where the reference has them, creating the ones not there yet.
+    func arrange(_ kinds: [WidgetKind]) {
+        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+        let layout = defaultLayout(in: screen.visibleFrame)
+        for kind in kinds {
+            guard let r = layout[kind] else { continue }
+            let frame = WidgetFrame(x: r.minX, y: r.minY, w: r.width, h: r.height)
+            if let existing = store.widgets.first(where: { $0.widgetType == kind.rawValue }) {
+                save(existing, visible: true, frame: frame, display: screen.displayUUID)
+            } else {
+                create(kind, frame: frame)
+            }
+        }
+    }
+
+    #if DEBUG
+    /// Draws our own panels into one PNG for visual review, without any screen capture.
+    func snapshot(to url: URL) {
+        let shown = panels.values.filter(\.isVisible)
+        guard let first = shown.first else { return }
+        let bounds = shown.reduce(first.frame) { $0.union($1.frame) }.insetBy(dx: -24, dy: -24)
+        let image = NSImage(size: bounds.size)
+        let parts = shown.compactMap { panel -> (NSBitmapImageRep, NSRect)? in
+            guard let view = panel.contentView, let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            return (bitmap, panel.frame.offsetBy(dx: -bounds.minX, dy: -bounds.minY))
+        }
+        image.lockFocus()
+        NSGradient(colors: [NSColor(Theme.backgroundStart), NSColor(Theme.backgroundMiddle), NSColor(Theme.backgroundEnd)])?
+            .draw(in: NSRect(origin: .zero, size: bounds.size), angle: -45)
+        for (bitmap, frame) in parts { bitmap.draw(in: frame) }
+        image.unlockFocus()
+        if let data = image.tiffRepresentation, let png = NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:]) {
+            try? png.write(to: url)
+        }
+    }
+    #endif
+
+    func resetLayout() {
+        arrange(store.widgets.filter { $0.visible != 0 }.compactMap { WidgetKind(rawValue: $0.widgetType) })
+    }
+
+    private func create(_ kind: WidgetKind, frame: WidgetFrame) {
+        let params: [String: Any] = [
+            "widget_type": kind.rawValue, "visible": true, "locked": false, "mode": "desktop",
+            "display_ref": NSScreen.main?.displayUUID ?? "", "frame": ["x": frame.x, "y": frame.y, "w": frame.w, "h": frame.h], "config": [:] as [String: Any],
+        ]
+        Task { await store.send("widgets.upsert", params) }
+    }
+
     func setShown(_ kind: WidgetKind, _ shown: Bool) {
         if let existing = store.widgets.first(where: { $0.widgetType == kind.rawValue }) {
             save(existing, visible: shown)
-        } else if shown {
-            let area = (NSScreen.main ?? NSScreen.screens[0]).visibleFrame
+        } else if shown, let screen = NSScreen.main ?? NSScreen.screens.first {
+            let area = screen.visibleFrame
             let offset = Double(store.widgets.count) * 28
             let size = kind.size.0
-            let frame = WidgetFrame(x: area.minX + 40 + offset, y: area.maxY - size.height - 40 - offset, w: size.width, h: size.height)
-            let params: [String: Any] = [
-                "widget_type": kind.rawValue, "visible": true, "locked": false, "mode": "desktop",
-                "display_ref": NSScreen.main?.displayUUID ?? "", "frame": ["x": frame.x, "y": frame.y, "w": frame.w, "h": frame.h], "config": [:] as [String: Any],
-            ]
-            Task { await store.send("widgets.upsert", params) }
+            let r = defaultLayout(in: area)[kind] ?? NSRect(x: area.minX + 40 + offset, y: area.maxY - size.height - 40 - offset, width: size.width, height: size.height)
+            create(kind, frame: WidgetFrame(x: r.minX, y: r.minY, w: r.width, h: r.height))
         }
     }
 
@@ -194,6 +298,10 @@ final class WidgetController: NSObject, ObservableObject, NSWindowDelegate {
         }
         for w in wanted {
             guard let kind = WidgetKind(rawValue: w.widgetType) else { continue }
+            if let existing = panels[w.id], NSEvent.pressedMouseButtons == 0, saving[w.id] == nil {
+                let target = visibleRect(w)
+                if existing.frame != target { existing.setFrame(target, display: true) }
+            }
             let panel = panels[w.id] ?? WidgetPanel(contentRect: visibleRect(w), styleMask: [.borderless, .nonactivatingPanel, .resizable], backing: .buffered, defer: false)
             let signature = "\(w.locked)-\(w.mode)-\(store.flag("widgets_all_spaces", default: true))"
             if rendered[w.id] != signature {
@@ -238,6 +346,7 @@ final class WidgetController: NSObject, ObservableObject, NSWindowDelegate {
             saving[id] = Task { [weak self] in
                 // Debounce: one write after the drag settles.
                 try? await Task.sleep(for: .milliseconds(600))
+                defer { if !Task.isCancelled { self?.saving[id] = nil } }
                 guard !Task.isCancelled, let self, let w = self.store.widgets.first(where: { $0.id == id }) else { return }
                 let r = panel.frame
                 let frame = WidgetFrame(x: r.minX, y: r.minY, w: r.width, h: r.height)

@@ -36,12 +36,15 @@ struct MainView: View {
                 ConnectionBanner()
                 detail.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            .scrollContentBackground(.hidden)
+            .background(Theme.panel)
         }
         .sheet(isPresented: Binding(get: { store.connection == .online && !store.demo && !store.flag("onboarded") }, set: { _ in })) {
             Onboarding().environmentObject(store)
         }
         .frame(minWidth: 820, minHeight: 520)
         .tint(accent)
+        .preferredColorScheme(.dark)
     }
 
     @ViewBuilder private var detail: some View {
@@ -86,14 +89,14 @@ struct WorkspaceFooter: View {
 struct Onboarding: View {
     @EnvironmentObject var store: AppStore
     @EnvironmentObject var widgets: WidgetController
-    @StateObject private var starter = Box<Set<String>>(["today"])
+    @StateObject private var starter = Box<Set<String>>(["today", "workspace", "assistant", "agents", "activity"])
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(L("Welcome to Alena", "Selamat datang di Alena")).font(.title)
             Text(L("Your tasks stay on this Mac. Agents, AI and notifications are optional and off until you turn them on.", "Tugas Anda tersimpan di Mac ini. Agent, AI dan notifikasi bersifat opsional dan mati sampai Anda aktifkan."))
             Text(L("Starter desktop widgets", "Widget desktop awal")).font(.headline)
-            ForEach([WidgetKind.today, .workspace, .agents, .assistant]) { kind in
+            ForEach([WidgetKind.today, .workspace, .assistant, .agents, .activity]) { kind in
                 Toggle(kind.title, isOn: Binding(get: { starter.v.contains(kind.rawValue) }, set: { on in
                     if on { starter.v.insert(kind.rawValue) } else { starter.v.remove(kind.rawValue) }
                 }))
@@ -108,7 +111,7 @@ struct Onboarding: View {
                 }
                 Spacer()
                 Button(L("Start", "Mulai")) {
-                    for raw in starter.v { if let kind = WidgetKind(rawValue: raw) { widgets.setShown(kind, true) } }
+                    widgets.arrange(starter.v.compactMap { WidgetKind(rawValue: $0) })
                     Task {
                         await store.send("settings.update", ["key": "timezone", "value": TimeZone.current.identifier])
                         await store.send("settings.update", ["key": "onboarded", "value": true])
@@ -140,6 +143,7 @@ struct MenuContent: View {
                 NSApp.activate(ignoringOtherApps: true)
             }
             Button(widgets.hidden ? L("Show widgets", "Tampilkan widget") : L("Hide widgets", "Sembunyikan widget")) { widgets.hidden.toggle() }
+            Button(L("Reset widget layout", "Atur ulang posisi widget")) { widgets.resetLayout() }
             Menu(L("Restore a widget", "Pulihkan widget")) {
                 ForEach(WidgetKind.allCases) { kind in Button(kind.title) { widgets.setShown(kind, true) } }
             }
@@ -190,6 +194,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         NSApp.setActivationPolicy(.regular)
         MainActor.assumeIsolated { AppModel.shared.start() }
+        #if DEBUG
+        if let path = ProcessInfo.processInfo.environment["ALENA_SNAPSHOT"] {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(3))
+                AppModel.shared.widgets.arrange([.today, .workspace, .assistant, .agents, .activity])
+                try? await Task.sleep(for: .seconds(3))
+                AppModel.shared.widgets.snapshot(to: URL(fileURLWithPath: path))
+                NSApp.terminate(nil)
+            }
+        }
+        #endif
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_: NSApplication) -> Bool { false }

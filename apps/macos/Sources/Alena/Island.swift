@@ -15,11 +15,16 @@ struct IslandView: View {
                 resized(expanded.v)
             } label: {
                 HStack(spacing: 10) {
-                    Image(systemName: store.pendingApprovals.isEmpty ? "checkmark.circle" : "exclamationmark.bubble.fill")
-                    Text(verbatim: "\(store.today.completed ?? 0)/\(store.today.total ?? 0)")
-                    if !store.pendingApprovals.isEmpty { Text(L("\(store.pendingApprovals.count) waiting", "\(store.pendingApprovals.count) menunggu")) }
+                    Image(systemName: "bird")
+                    Text(store.pendingApprovals.isEmpty
+                        ? L("\(store.today.completed ?? 0) of \(store.today.total ?? 0) tasks done · Daily plan", "\(store.today.completed ?? 0) dari \(store.today.total ?? 0) task selesai · Daily plan")
+                        : L("\(store.pendingApprovals.count) decisions waiting", "\(store.pendingApprovals.count) keputusan menunggu"))
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
                     if store.focus?.state == "running" { Image(systemName: "timer") }
+                    Circle().fill(store.connection != .online ? Theme.errorText : store.pendingApprovals.isEmpty ? Theme.mint : Theme.attentionText).frame(width: 9, height: 9)
                 }
+                .padding(.horizontal, 8)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(L("Alena status", "Status Alena"))
@@ -32,8 +37,8 @@ struct IslandView: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.black.opacity(0.85), in: RoundedRectangle(cornerRadius: 18))
-        .foregroundStyle(.white)
+        .background(Theme.statusPill, in: RoundedRectangle(cornerRadius: 22))
+        .foregroundStyle(Theme.text)
         .environment(\.colorScheme, .dark)
     }
 }
@@ -69,7 +74,7 @@ final class IslandController {
     /// Centered under the notch or menu bar.
     private func place(expanded: Bool) {
         guard let panel, let screen = NSScreen.main else { return }
-        let size = expanded ? NSSize(width: 320, height: 220) : NSSize(width: 220, height: 36)
+        let size = expanded ? NSSize(width: 420, height: 230) : NSSize(width: 420, height: 44)
         let top = screen.visibleFrame.maxY - 4
         panel.setFrame(NSRect(x: screen.frame.midX - size.width / 2, y: top - size.height, width: size.width, height: size.height), display: true)
     }
