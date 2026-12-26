@@ -68,6 +68,8 @@ pub struct App {
     pub(crate) owner_cli_hash: String,
     factory: std::sync::OnceLock<std::sync::Arc<dyn runtime::AdapterFactory>>,
     provider: std::sync::OnceLock<std::sync::Arc<dyn provider::AssistantProvider>>,
+    /// Connection generations that already have a sync loop.
+    pub(crate) looping: std::sync::Mutex<std::collections::HashSet<String>>,
     pub(crate) adapters:
         RwLock<std::collections::HashMap<String, std::sync::Arc<dyn runtime::RuntimeAdapter>>>,
 }
@@ -212,6 +214,7 @@ impl App {
             owner_cli_hash,
             factory: Default::default(),
             provider: Default::default(),
+            looping: Default::default(),
             adapters: Default::default(),
             db: RwLock::new(db),
             data_dir,
@@ -325,6 +328,9 @@ impl App {
             return self.backup_method(actor, method, params).await;
         }
         if method == "agents.open_origin" {
+            if let Some(o) = params.as_object_mut() {
+                o.remove("idempotency_key");
+            }
             return self.open_origin(params).await;
         }
         if method == "system.health" {

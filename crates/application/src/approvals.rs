@@ -301,8 +301,11 @@ async fn request(ctx: &mut Ctx<'_>, p: Value) -> Result<Value> {
         };
     }
     let id = new_id();
-    let level = risk(&question, &p.action_details);
-    let direct = level != "R3";
+    // Option wording is what the owner would be agreeing to, so it counts too.
+    let level = risk(&question, &json!([&p.action_details, &options]));
+    // Nothing can be approved here without saying exactly what it does.
+    let described = p.action_details.as_object().is_some_and(|d| !d.is_empty());
+    let direct = level != "R3" && described;
     let expires = fmt_instant(ctx.now + Duration::seconds(p.ttl_seconds.clamp(30, 3600)));
     exec(
         ctx.tx,
@@ -382,6 +385,12 @@ async fn decide(ctx: &mut Ctx<'_>, p: Value) -> Result<Value> {
                 "Direct approval is disabled; answer in the original terminal",
             ));
         }
+        if !connected(ctx, &a).await? {
+            return Err(AppError::new(
+                Code::TargetStale,
+                "The agent runtime is disconnected; nothing was sent",
+            ));
+        }
         let key = crate::system::setting(ctx, "owner_key").await?;
         let message = confirmation_message(
             &p.approval_id,
@@ -444,6 +453,16 @@ async fn decide(ctx: &mut Ctx<'_>, p: Value) -> Result<Value> {
     Ok(out)
 }
 
+async fn connected(ctx: &mut Ctx<'_>, approval: &Value) -> Result<bool> {
+    Ok(count(
+        ctx.tx,
+        "SELECT COUNT(*) FROM agent_sessions s JOIN runtime_connections c ON c.id=s.connection_id WHERE s.id=? AND c.status='online'",
+        &[json!(approval.s("agent_session_id"))],
+    )
+    .await?
+        == 1)
+}
+
 /// The agent collects its answer. Revalidates, then hands it over once.
 async fn consume(ctx: &mut Ctx<'_>, p: Value) -> Result<Value> {
     let p: ApprovalId = params(p)?;
@@ -457,6 +476,17 @@ async fn consume(ctx: &mut Ctx<'_>, p: Value) -> Result<Value> {
     if job.s("state") != "queued" {
         return Ok(
             json!({ "approval_id": p.approval_id, "status": "decided", "delivery_state": job["state"], "decision": Value::Null }),
+        );
+    }
+    let rejected = count(
+        ctx.tx,
+        "SELECT COUNT(*) FROM approval_decisions WHERE approval_id=? AND decision='reject'",
+        &[json!(p.approval_id)],
+    )
+    .await?;
+    if rejected == 0 && !connected(ctx, &a).await? {
+        return Ok(
+            json!({ "approval_id": p.approval_id, "status": "decided", "delivery_state": "queued", "decision": Value::Null }),
         );
     }
     let active = count(

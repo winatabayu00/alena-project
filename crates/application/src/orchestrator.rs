@@ -63,7 +63,7 @@ impl App {
             .map_err(fail)?
             .iter()
             .rev()
-            .map(|r| (r.s("sender_kind") == "owner", r.s("content").to_string()))
+            .map(|r| (r.s("sender_kind") == "owner", redact(r.s("content"))))
             .collect();
 
         let specs: Vec<ToolSpec> = tools::list_for(&actor)

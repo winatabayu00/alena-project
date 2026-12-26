@@ -19,6 +19,8 @@ pub struct Runtime {
     pub verified: bool,
     pub offline: bool,
     pub delivery: Option<Delivery>,
+    pub probe_delay_ms: u64,
+    pub adapters: usize,
 }
 
 pub type Shared = Arc<Mutex<Runtime>>;
@@ -28,6 +30,8 @@ struct Adapter(Shared);
 #[async_trait]
 impl RuntimeAdapter for Adapter {
     async fn probe(&self) -> Result<RuntimeInfo> {
+        let delay = self.0.lock().unwrap().probe_delay_ms;
+        tokio::time::sleep(Duration::from_millis(delay)).await;
         let r = self.0.lock().unwrap();
         if r.offline {
             return Err(alena_domain::AppError::new(
@@ -75,6 +79,7 @@ impl AdapterFactory for Factory {
         vec![]
     }
     fn create(&self, _: &Endpoint) -> Result<Arc<dyn RuntimeAdapter>> {
+        self.0.lock().unwrap().adapters += 1;
         Ok(Arc::new(Adapter(self.0.clone())))
     }
 }

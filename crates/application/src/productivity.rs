@@ -428,7 +428,41 @@ pub async fn handle(ctx: &mut Ctx<'_>, method: &str, p: Value) -> Result<Value> 
 
 /// Run a read-only Git command. Repository config must not be able to execute programs.
 async fn git(dir: &str, args: &[&str]) -> Result<String> {
-    let run = tokio::process::Command::new("git")
+    // Content filters run during `status`, so every configured one is blanked for this call.
+    // Listing configuration executes nothing.
+    let listed = tokio::process::Command::new("git")
+        .args([
+            "-C",
+            dir,
+            "config",
+            "--includes",
+            "--name-only",
+            "-z",
+            "--get-regexp",
+            r"^filter\..*\.(clean|smudge|process|required)$",
+        ])
+        .kill_on_drop(true)
+        .output();
+    let listed = tokio::time::timeout(std::time::Duration::from_secs(10), listed)
+        .await
+        .map_err(|_| AppError::new(Code::AdapterUnavailable, "git timed out"))?
+        .map_err(|_| AppError::new(Code::AdapterUnavailable, "git is not available"))?;
+    let mut command = tokio::process::Command::new("git");
+    let filters = String::from_utf8_lossy(&listed.stdout);
+    let mut overrides = 0;
+    for name in filters.split('\0').filter(|n| !n.is_empty()) {
+        let value = if name.ends_with(".required") {
+            "false"
+        } else {
+            ""
+        };
+        command
+            .env(format!("GIT_CONFIG_KEY_{overrides}"), name)
+            .env(format!("GIT_CONFIG_VALUE_{overrides}"), value);
+        overrides += 1;
+    }
+    command.env("GIT_CONFIG_COUNT", overrides.to_string());
+    let run = command
         .args([
             "-C",
             dir,
@@ -516,7 +550,14 @@ impl App {
             })?;
         let status = git(
             dir,
-            &["status", "--porcelain=v2", "--branch", "--no-renames"],
+            &[
+                "status",
+                "--porcelain=v2",
+                "--branch",
+                "--no-renames",
+                // A submodule has its own configuration, which is not read above.
+                "--ignore-submodules=all",
+            ],
         )
         .await?;
         let log = git(

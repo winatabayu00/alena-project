@@ -69,12 +69,11 @@ pub trait AdapterFactory: Send + Sync {
 }
 
 pub fn occupant_key(a: &AgentObservation) -> String {
-    digest(&format!(
-        "{}\n{}\n{}",
-        a.terminal_id,
-        a.agent,
-        a.session_ref.as_deref().unwrap_or("")
-    ))
+    identity(&a.terminal_id, &a.agent, a.session_ref.as_deref())
+}
+
+fn identity(terminal: &str, agent: &str, session: Option<&str>) -> String {
+    digest(&format!("{terminal}\n{agent}\n{}", session.unwrap_or("")))
 }
 
 /// Immutable identity of a dispatch or approval target.
@@ -418,9 +417,9 @@ impl App {
         let rows = self.query("SELECT * FROM runtime_connections", &[]).await?;
         for c in rows {
             let id = c.s("id").to_string();
-            let wanted = c.s("status") != "offline" || self.adapters.read().await.contains_key(&id);
-            let running = self.adapters.read().await.contains_key(&id);
-            if c.s("status") == "connecting" || (wanted && !running && c.s("status") != "offline") {
+            let generation = c.s("generation").to_string();
+            let running = self.looping.lock().is_ok_and(|l| l.contains(&generation));
+            if c.s("status") != "offline" && !running {
                 let Some(factory) = self.factory() else {
                     continue;
                 };
@@ -436,10 +435,19 @@ impl App {
                     .write()
                     .await
                     .insert(id.clone(), adapter.clone());
+                if let Ok(mut l) = self.looping.lock() {
+                    l.insert(generation.clone());
+                }
                 let app = self.clone();
-                let generation = c.s("generation").to_string();
                 let name = c.s("name").to_string();
-                tokio::spawn(async move { app.sync_loop(id, generation, name, adapter).await });
+                tokio::spawn(async move {
+                    app.clone()
+                        .sync_loop(id, generation.clone(), name, adapter)
+                        .await;
+                    if let Ok(mut l) = app.looping.lock() {
+                        l.remove(&generation);
+                    }
+                });
             }
         }
         Ok(())
@@ -573,7 +581,25 @@ impl App {
         .await?;
         let mut seen = vec![];
         for a in &snapshot.agents {
-            let key = occupant_key(a);
+            let mut key = occupant_key(a);
+            let mut session_ref = a.session_ref.clone();
+            // A runtime may name the session only after the agent started. That is the same
+            // occupant, so its identity (and every request bound to it) must not change.
+            let unnamed = identity(&a.terminal_id, &a.agent, None);
+            if let Some(old) = known.iter().find(|o| {
+                o.s("external_pane_id") == a.pane_id
+                    && o.s("connection_generation") == generation
+                    && o.s("occupant_key") == unnamed
+            }) {
+                let learned = old["capabilities"]["session_ref"].as_str();
+                if a.session_ref.is_none()
+                    || learned.is_none()
+                    || learned == a.session_ref.as_deref()
+                {
+                    key = unnamed.clone();
+                    session_ref = session_ref.or_else(|| learned.map(str::to_string));
+                }
+            }
             let link = opt(
                 ctx.tx,
                 "SELECT id FROM workspace_links WHERE connection_id=? AND external_workspace_id=? AND revoked_at IS NULL",
@@ -607,7 +633,7 @@ impl App {
                 .name
                 .clone()
                 .unwrap_or_else(|| format!("{} {}", a.agent, a.pane_id));
-            let meta = json!({ "external_workspace_id": a.external_workspace_id, "cwd": a.cwd })
+            let meta = json!({ "external_workspace_id": a.external_workspace_id, "cwd": a.cwd, "session_ref": session_ref })
                 .to_string();
             let session = match prior {
                 Some(old) => {

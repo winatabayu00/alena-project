@@ -283,25 +283,27 @@ impl App {
                 }
                 let mut db = self.db.write().await;
                 let live = db.path.clone();
+                let candidate = live.with_extension("restore-check.db");
+                let trust = {
+                    let mut c = db.pool.acquire().await.map_err(db_err)?;
+                    all(
+                        &mut c,
+                        "SELECT key, value_json, version, updated_at FROM settings WHERE key IN ('owner_key','direct_approval')",
+                        &[],
+                    )
+                    .await?
+                };
+                let prepared = prepare_restore(&source, &candidate, &trust).await;
+                if let Err(e) = prepared {
+                    remove_database(&candidate);
+                    return Err(e);
+                }
                 db.close().await;
                 let stamp = Utc::now().format("%Y%m%dT%H%M%S").to_string();
-                let kept = storage::swap_in(&live, &source, &stamp);
+                let kept = storage::swap_in(&live, &candidate, &stamp);
                 *db = Db::open(&live).await?;
+                remove_database(&candidate);
                 let kept = kept?;
-                // In-flight sends from the restored history must never be replayed.
-                let mut c = db.pool.acquire().await.map_err(db_err)?;
-                exec(
-                    &mut c,
-                    "UPDATE jobs SET state='unknown' WHERE state IN ('queued','claimed')",
-                    &[],
-                )
-                .await?;
-                exec(
-                    &mut c,
-                    "UPDATE agent_grants SET revoked_at=? WHERE revoked_at IS NULL",
-                    &[json!(fmt_instant(Utc::now()))],
-                )
-                .await?;
                 *self.epoch.write().await = new_id();
                 Ok(json!({ "restored": true, "previous_database": kept }))
             }
@@ -380,4 +382,64 @@ impl App {
         .await?;
         Ok(())
     }
+}
+
+fn remove_database(path: &std::path::Path) {
+    for suffix in ["", "-wal", "-shm"] {
+        let mut file = path.as_os_str().to_owned();
+        file.push(suffix);
+        let _ = std::fs::remove_file(file);
+    }
+}
+
+/// Migrate a copy of the backup and strip everything a file must not decide: who may approve,
+/// which clients are trusted, and which sends or requests are still open.
+async fn prepare_restore(
+    source: &std::path::Path,
+    candidate: &std::path::Path,
+    trust: &[Value],
+) -> Result<()> {
+    remove_database(candidate);
+    std::fs::copy(source, candidate).map_err(io_err)?;
+    let db = Db::open(candidate).await?;
+    let mut c = db.pool.acquire().await.map_err(db_err)?;
+    let now = json!(fmt_instant(Utc::now()));
+    exec(
+        &mut c,
+        "DELETE FROM settings WHERE key IN ('owner_key','direct_approval')",
+        &[],
+    )
+    .await?;
+    for row in trust {
+        exec(
+            &mut c,
+            "INSERT INTO settings(key,value_json,version,updated_at) VALUES(?,?,?,?)",
+            &[
+                row["key"].clone(),
+                json!(row["value"].to_string()),
+                row["version"].clone(),
+                row["updated_at"].clone(),
+            ],
+        )
+        .await?;
+    }
+    exec(
+        &mut c,
+        "UPDATE jobs SET state='unknown' WHERE state IN ('queued','claimed')",
+        &[],
+    )
+    .await?;
+    for table in ["agent_grants", "client_grants"] {
+        exec(
+            &mut c,
+            &format!("UPDATE {table} SET revoked_at=? WHERE revoked_at IS NULL"),
+            std::slice::from_ref(&now),
+        )
+        .await?;
+    }
+    exec(&mut c, "UPDATE approval_requests SET status='stale', closed_at=?, updated_at=? WHERE status='pending'", &[now.clone(), now]).await?;
+    exec(&mut c, "PRAGMA wal_checkpoint(TRUNCATE)", &[]).await?;
+    drop(c);
+    db.close().await;
+    Ok(())
 }
