@@ -101,6 +101,7 @@ const CLI_DENIED: &[&str] = &[
     "security.enroll_owner_key",
     "assistant.message",
     "agents.screen",
+    "runtimes.open_project",
     "automation.enable",
     "sync.configure",
     "secrets.set",

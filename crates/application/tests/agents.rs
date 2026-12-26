@@ -525,3 +525,57 @@ async fn the_screen_is_owner_only_and_pinned() {
         Code::TargetStale
     );
 }
+
+/// "Add project": the owner's folder gets an agent, linked to that workspace.
+#[tokio::test]
+async fn opening_a_project_starts_an_agent_in_its_folder_and_links_it() {
+    let h = Harness::new().await;
+    let dir = h.dir.path().to_string_lossy().into_owned();
+    let w = h
+        .ok(
+            "workspaces.create",
+            json!({ "name": "Shop", "mode": "project", "local_path": dir }),
+        )
+        .await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let c = h
+        .ok(
+            "runtimes.connect",
+            json!({ "name": "fake", "endpoint": "/tmp/fake.sock" }),
+        )
+        .await;
+    h.tick_until("runtimes.list", json!({}), |v| {
+        v["items"][0]["status"] == "online"
+    })
+    .await;
+    let params = json!({ "workspace_id": w, "connection_id": c["id"] });
+    assert_eq!(
+        h.err(&h.cli, "runtimes.open_project", params.clone()).await,
+        Code::Forbidden
+    );
+    assert!(h.runtime.lock().unwrap().opened.is_empty());
+
+    h.runtime.lock().unwrap().agents = vec![agent("p1", "t1", RuntimeState::Idle)];
+    h.ok("runtimes.open_project", params).await;
+    assert_eq!(
+        h.runtime.lock().unwrap().opened,
+        vec![(dir, "Shop".to_string())]
+    );
+    h.tick_until("agents.list", json!({ "workspace_id": w }), |v| {
+        v["items"].as_array().is_some_and(|a| !a.is_empty())
+    })
+    .await;
+
+    let bare = h.workspace("No folder").await;
+    assert_eq!(
+        h.err(
+            &h.ui,
+            "runtimes.open_project",
+            json!({ "workspace_id": bare, "connection_id": c["id"] })
+        )
+        .await,
+        Code::BadInput
+    );
+}

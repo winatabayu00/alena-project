@@ -9,6 +9,7 @@ public struct Workspace: Decodable, Identifiable, Hashable, Sendable {
     public let timezone: String
     public let version: Int
     public let openCount: Int?
+    public let localPath: String?
 }
 
 public struct TaskItem: Decodable, Identifiable, Hashable, Sendable {

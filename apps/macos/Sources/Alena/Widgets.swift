@@ -52,6 +52,7 @@ struct WidgetHost: View {
                 Image(systemName: kind.icon)
                 Text(verbatim: kind.title).font(.headline)
                 Spacer()
+                ProjectMenu()
                 trailing
                 if hovering.v {
                     Button(action: close) { Image(systemName: "xmark") }.buttonStyle(.plain)
@@ -121,6 +122,10 @@ final class WidgetController: NSObject, ObservableObject, NSWindowDelegate {
     /// Which of the six views the assistant widget shows. Only a view: it changes no task or run.
     @Published var route = Route(rawValue: UserDefaults.standard.string(forKey: "route") ?? "") ?? .plan {
         didSet { UserDefaults.standard.set(route.rawValue, forKey: "route") }
+    }
+    /// The project the widget is focused on; empty means all of them.
+    @Published var project = UserDefaults.standard.string(forKey: "project") ?? "" {
+        didSet { UserDefaults.standard.set(project, forKey: "project") }
     }
     /// Menu bar "hide all" leaves the saved layout untouched.
     @Published var hidden = false { didSet { sync() } }

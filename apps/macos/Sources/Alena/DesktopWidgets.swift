@@ -86,7 +86,7 @@ struct PlanView: View {
     @StateObject private var scope = Box("today")
 
     private var listScope: TaskListScreen.Scope {
-        scope.v == "today" ? .today : scope.v == "inbox" ? .inbox : .workspace(scope.v)
+        !widgets.project.isEmpty ? .workspace(widgets.project) : scope.v == "today" ? .today : scope.v == "inbox" ? .inbox : .workspace(scope.v)
     }
 
     var body: some View {
@@ -101,14 +101,16 @@ struct PlanView: View {
                         primary(L("Open the priority task", "Buka task prioritas"), "arrow.right") { editing.v = task }
                     }
                 }
-                Picker(L("List", "Daftar"), selection: $scope.v) {
-                    Text(L("Today", "Hari ini")).tag("today")
-                    Text("Inbox").tag("inbox")
-                    ForEach(store.workspaces.filter { $0.mode != "inbox" }) { Text(verbatim: $0.name).tag($0.id) }
+                if widgets.project.isEmpty {
+                    Picker(L("List", "Daftar"), selection: $scope.v) {
+                        Text(L("Today", "Hari ini")).tag("today")
+                        Text("Inbox").tag("inbox")
+                        ForEach(store.workspaces.filter { $0.mode != "inbox" }) { Text(verbatim: $0.name).tag($0.id) }
+                    }
                 }
             }
             .padding([.horizontal, .top], 20)
-            TaskListScreen(scope: listScope).id(scope.v).scrollContentBackground(.hidden)
+            TaskListScreen(scope: listScope).id(widgets.project + scope.v).scrollContentBackground(.hidden)
         }
         .sheet(item: $editing.v) { TaskEditor(task: $0).environmentObject(store) }
     }
@@ -134,6 +136,7 @@ struct PlanView: View {
 /// Pick a delegated task, then check the exact target and prompt before the owner sends it.
 struct DelegateView: View {
     @EnvironmentObject var store: AppStore
+    @EnvironmentObject var widgets: WidgetController
     @StateObject private var chosen = Box("")
 
     @StateObject private var candidates = Box<[TaskItem]>([])
@@ -159,11 +162,13 @@ struct DelegateView: View {
                 }
             }
         }
-        .task(id: store.revision) {
+        .task(id: "\(store.revision)-\(widgets.project)") {
             // shortcut: the first 200 tasks; page when a workspace list grows past that.
             guard let list = await store.fetch(TaskList.self, "tasks.list", ["limit": 200]) else { return }
             // A task with a live run cannot be dispatched again, so it is not offered.
-            candidates.v = list.items.filter { !$0.isManual && ["todo", "waiting"].contains($0.status) }
+            candidates.v = list.items.filter {
+                !$0.isManual && ["todo", "waiting"].contains($0.status) && (widgets.project.isEmpty || $0.workspaceId == widgets.project)
+            }
         }
     }
 }

@@ -333,6 +333,13 @@ impl App {
             }
             return self.open_origin(params).await;
         }
+        if method == "runtimes.open_project" {
+            if let Some(o) = params.as_object_mut() {
+                o.remove("idempotency_key");
+            }
+            policy::authorize(actor, method)?;
+            return self.open_project(actor, params).await;
+        }
         if method == "agents.screen" {
             if let Some(o) = params.as_object_mut() {
                 o.remove("idempotency_key");
