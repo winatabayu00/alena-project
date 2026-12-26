@@ -101,6 +101,28 @@ async fn qa06_revision_keeps_the_report_and_returns_the_task() {
         .await
         .to_string()
         .contains("first try"));
+    let history = h.ok("runs.get", json!({ "run_id": run })).await["reviews"].clone();
+    assert_eq!(
+        (
+            history[0]["decision"].as_str(),
+            history[0]["notes"].as_str()
+        ),
+        (Some("revise"), Some("redo")),
+        "{history}"
+    );
+    let daily = h
+        .ok(
+            "reports.daily",
+            json!({ "local_date": chrono::Utc::now().date_naive().to_string(), "timezone": "UTC" }),
+        )
+        .await;
+    let text = daily["markdown"].as_str().unwrap();
+    for section in [
+        "## Blocked or waiting (0)",
+        "## Waiting for your review (0)",
+    ] {
+        assert!(text.contains(section), "{section}: {text}");
+    }
 }
 
 #[tokio::test]

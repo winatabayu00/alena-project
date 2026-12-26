@@ -98,6 +98,14 @@ public struct RunDetail: Decodable, Sendable {
     public let id: String
     public let state: String
     public let reports: [Report]
+    public struct Review: Decodable, Sendable {
+        public let runId: String
+        public let decision: String
+        public let notes: String?
+        public let overrideReason: String?
+        public let reviewedAt: String
+    }
+    public let reviews: [Review]?
 }
 
 public struct Agent: Decodable, Identifiable, Hashable, Sendable {

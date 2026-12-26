@@ -676,6 +676,15 @@ pub async fn handle(app: &App, ctx: &mut Ctx<'_>, method: &str, p: Value) -> Res
                 )
                 .await?
             );
+            // Every decision on the task, so a revision's history stays visible on the next run.
+            run["reviews"] = json!(
+                all(
+                    ctx.tx,
+                    "SELECT run_id,report_id,decision,notes,override_reason,reviewed_at FROM review_records WHERE task_id=? ORDER BY reviewed_at DESC LIMIT 50",
+                    &[task["id"].clone()]
+                )
+                .await?
+            );
             if ctx.actor.kind.is_owner() {
                 run["jobs"] = json!(all(ctx.tx, "SELECT id,kind,state,outcome_json,updated_at FROM jobs WHERE run_id=? ORDER BY created_at", &[json!(p.run_id)]).await?);
             }
