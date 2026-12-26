@@ -19,7 +19,9 @@ public final class RPCConnection: @unchecked Sendable {
     private var nextID = 0
     public let directory: URL
 
-    public init(directory: URL) { self.directory = directory }
+    private let dedicated: Bool
+    public init(directory: URL) { (self.directory, dedicated) = (directory, false) }
+    private init(dedicated directory: URL) { (self.directory, dedicated) = (directory, true) }
     deinit { if fd >= 0 { Darwin.close(fd) } }
 
     private static let readVerbs: Set<String> = [
@@ -30,8 +32,18 @@ public final class RPCConnection: @unchecked Sendable {
         !readVerbs.contains(method.split(separator: ".").last.map(String.init) ?? "")
     }
 
+    /// These can take seconds, so each gets its own connection and nothing queues behind it.
+    static func isSlow(_ method: String) -> Bool {
+        ["backup.", "sync.", "data."].contains { method.hasPrefix($0) } || ["git.status", "update.check", "system.diagnostics"].contains(method)
+    }
+
     /// Mutations get a fresh idempotency key. A lost response is reported, never resent.
     public func call(_ method: String, _ params: [String: Any] = [:]) async throws -> Data {
+        if !dedicated, Self.isSlow(method) {
+            let own = RPCConnection(dedicated: directory)
+            defer { own.close() }
+            return try await own.call(method, params)
+        }
         var params = params
         if Self.isMutation(method), params["idempotency_key"] == nil, !method.hasPrefix("session.") {
             params["idempotency_key"] = UUID().uuidString

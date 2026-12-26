@@ -40,6 +40,24 @@ final class ContractTests: XCTestCase {
 
     private struct Ack: Decodable { let id: String }
 
+    /// A slow request (key derivation here) must not hold back the rest of the app.
+    func testASlowCallDoesNotDelayAQuickOne() async throws {
+        _ = try await rpc.call("snapshot.get")
+        let order = Order()
+        let sealed = home.appendingPathComponent("slow.enc").path
+        let client = rpc!
+        async let slow: Void = {
+            _ = try await client.call("backup.export_encrypted", ["path": sealed, "passphrase": "correct horse battery"])
+            await order.add("slow")
+        }()
+        try await Task.sleep(for: .milliseconds(20))
+        _ = try await client.call("snapshot.get")
+        await order.add("quick")
+        try await slow
+        let finished = await order.items
+        XCTAssertEqual(finished, ["quick", "slow"])
+    }
+
     func testEveryScreenDecodesRealResponses() async throws {
         let workspace = try await get(Ack.self, "workspaces.create", ["name": "Swift", "mode": "project", "timezone": "Asia/Jakarta"]).id
         let task = try await get(Ack.self, "tasks.create", ["workspace_id": workspace, "title": "Decode me", "plan_date": "2026-01-01"]).id
@@ -117,4 +135,9 @@ final class ContractTests: XCTestCase {
         XCTAssertFalse(isQuiet(night, now: clock("12:00")))
         XCTAssertFalse(isQuiet(nil, now: clock("23:30")))
     }
+}
+
+private actor Order {
+    var items: [String] = []
+    func add(_ item: String) { items.append(item) }
 }
