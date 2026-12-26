@@ -60,7 +60,6 @@ alena/
   tests/fixtures/
   scripts/
   docs/
-  .github/workflows/
 ```
 Start with first five crates and two binaries; split engine modules into crates only when code/dependency/test isolation justifies it. Prefer a single application service layer with domain modules task/workspace/run/approval/report; avoid prematurely creating dozens of crates. Dependency direction: domain → none; application → domain; storage/runtime/assistant → ports/protocol where needed; composition root wires everything. Swift depends on versioned DTO/RPC only. No cyclic crates.
 
