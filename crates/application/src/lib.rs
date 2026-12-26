@@ -5,6 +5,7 @@ mod assistant;
 pub mod auth;
 mod orchestrator;
 pub mod policy;
+mod productivity;
 pub mod provider;
 mod reports;
 mod runs;
@@ -296,6 +297,9 @@ impl App {
         if !actor.kind.is_owner() && tools::by_method(method).is_some() {
             tools::validate(method, &params)?;
         }
+        if method == "git.status" {
+            return self.git_status(params).await;
+        }
         if method.starts_with("secrets.") {
             return self.secret(method, params);
         }
@@ -429,6 +433,9 @@ impl App {
             "workspaces" => workspaces::handle(ctx, method, p).await,
             "runs" | "reviews" => runs::handle(self, ctx, method, p).await,
             "approvals" | "security" => approvals::handle(ctx, method, p).await,
+            "notes" | "templates" | "library" | "focus" | "schedule" | "analytics" => {
+                productivity::handle(ctx, method, p).await
+            }
             "assistant" | "conversations" | "memory" => {
                 assistant::handle(self, ctx, method, p).await
             }
