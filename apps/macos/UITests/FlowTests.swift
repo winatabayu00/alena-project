@@ -95,10 +95,11 @@ final class FlowTests: XCTestCase {
         app.typeText("After\n")
         XCTAssertTrue(main.outlines.staticTexts["After"].waitForExistence(timeout: 10), "sidebar shows the new name")
 
-        let token = main.buttons["Create a 24-hour token for the workspace chosen above"]
+        let token = main.buttons["Create a token for the workspace chosen above"]
         scroll(main, to: token)
         token.click()
-        XCTAssertTrue(main.buttons["Hide"].waitForExistence(timeout: 10), "secret shown once")
+        let command = main.staticTexts.matching(NSPredicate(format: "value BEGINSWITH 'claude mcp add alena'")).firstMatch
+        XCTAssertTrue(command.waitForExistence(timeout: 10), "ready-to-copy command")
         main.buttons["Revoke"].firstMatch.click()
         XCTAssertTrue(main.buttons["Revoke"].firstMatch.waitForNonExistence(timeout: 10))
 

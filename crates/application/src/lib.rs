@@ -466,7 +466,7 @@ impl App {
             "reports" => reports::handle(ctx, method, p).await,
             "tasks" | "subtasks" | "snapshot" | "events" => tasks::handle(ctx, method, p).await,
             "settings" | "widgets" => system::handle(ctx, method, p).await,
-            "grants" => auth::handle(ctx, method, p).await,
+            "grants" => auth::handle(ctx, &self.data_dir, method, p).await,
             _ => Err(AppError::new(
                 Code::UnsupportedCapability,
                 format!("unknown method {method}"),

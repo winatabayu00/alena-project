@@ -43,6 +43,27 @@ pub(crate) fn load_or_create_token(dir: &Path, name: &str) -> Result<String> {
     Ok(secret)
 }
 
+/// Where the `alena` CLI is: inside the app bundle, or beside the daemon in a source build.
+pub(crate) fn cli_path() -> String {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| cli_in(exe.parent()?))
+        .unwrap_or_else(|| "alena".into())
+}
+
+fn cli_in(dir: &Path) -> Option<String> {
+    // Order matters: `MacOS/Alena` (the app) equals `alena` on a case-insensitive disk.
+    ["../Resources/alena", "alena"]
+        .iter()
+        .map(|p| dir.join(p))
+        .find(|p| p.is_file())
+        .map(|p| p.canonicalize().unwrap_or(p).display().to_string())
+}
+
+pub(crate) fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', r"'\''"))
+}
+
 /// Private (0600) credential file under `grants/`, replacing any previous one.
 pub(crate) fn write_grant_file(dir: &Path, name: &str, secret: &str) -> Result<String> {
     use std::io::Write;
@@ -137,7 +158,7 @@ struct Id {
 }
 
 /// Owner-managed grants for PM and MCP clients. The secret is returned exactly once.
-pub async fn handle(ctx: &mut Ctx<'_>, method: &str, p: Value) -> Result<Value> {
+pub async fn handle(ctx: &mut Ctx<'_>, dir: &Path, method: &str, p: Value) -> Result<Value> {
     match method {
         "grants.create" => {
             let p: Create = params(p)?;
@@ -180,6 +201,16 @@ pub async fn handle(ctx: &mut Ctx<'_>, method: &str, p: Value) -> Result<Value> 
             )
             .await?;
             let mut out = ctx.ack(&id, 1);
+            if p.kind == "external_pm" {
+                let file = write_grant_file(dir, &format!("{id}.token"), &secret)?;
+                // Alena only prints the command; the owner runs it (no third-party config edits).
+                out["mcp_command"] = json!(format!(
+                    "claude mcp add alena -e ALENA_HOME={} -- {} mcp serve --token-file {}",
+                    shell_quote(&dir.display().to_string()),
+                    shell_quote(&cli_path()),
+                    shell_quote(&file),
+                ));
+            }
             out["secret"] = json!(secret);
             Ok(out)
         }
@@ -203,10 +234,31 @@ pub async fn handle(ctx: &mut Ctx<'_>, method: &str, p: Value) -> Result<Value> 
                 &[ctx.stamp(), json!(p.grant_id)],
             )
             .await?;
+            // The id is known to exist, so it is safe as a file name.
+            let _ = std::fs::remove_file(dir.join("grants").join(format!("{}.token", p.grant_id)));
             ctx.emit("grant.revoked", "grant", &p.grant_id, 1, None, json!({}))
                 .await?;
             Ok(ctx.ack(&p.grant_id, 1))
         }
         _ => Err(AppError::new(Code::UnsupportedCapability, "unknown method")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_cli_is_found_in_a_bundle_and_paths_are_quoted() {
+        let app = tempfile::tempdir().unwrap();
+        for dir in ["MacOS", "Resources"] {
+            std::fs::create_dir(app.path().join(dir)).unwrap();
+        }
+        std::fs::write(app.path().join("MacOS/Alena"), "gui").unwrap();
+        std::fs::write(app.path().join("Resources/alena"), "cli").unwrap();
+        let found = cli_in(&app.path().join("MacOS")).unwrap();
+        assert!(found.ends_with("/Resources/alena"), "{found}");
+        assert_eq!(cli_in(&app.path().join("Nowhere")), None);
+        assert_eq!(shell_quote("a b's"), r"'a b'\''s'");
     }
 }

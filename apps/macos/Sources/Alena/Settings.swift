@@ -24,7 +24,8 @@ struct SettingsScreen: View {
     @StateObject private var profile = Box("")
     @StateObject private var repoLoaded = Box("")
     @StateObject private var grants = Box<[[String: String]]>([])
-    @StateObject private var secret = Box("")
+    @StateObject private var mcpCommand = Box("")
+    @StateObject private var tokenDays = Box(1)
 
     var body: some View {
         Form {
@@ -241,15 +242,26 @@ struct SettingsScreen: View {
                     Button(L("Revoke", "Cabut")) { write("grants.revoke", ["grant_id": grant["id"] ?? ""]) }
                 }
             }
-            Button(L("Create a 24-hour token for the workspace chosen above", "Buat token 24 jam untuk workspace yang dipilih di atas")) {
+            Picker(L("Token lifetime", "Masa berlaku token"), selection: $tokenDays.v) {
+                Text(L("1 day", "1 hari")).tag(1)
+                Text(L("7 days", "7 hari")).tag(7)
+                Text(L("30 days", "30 hari")).tag(30)
+            }
+            Button(L("Create a token for the workspace chosen above", "Buat token untuk workspace yang dipilih di atas")) {
                 Task {
-                    secret.v = await store.raw("grants.create", ["kind": "external_pm", "label": "PM client", "workspace_ids": [linkWorkspace.v]])?["secret"] as? String ?? ""
+                    let grant = await store.raw("grants.create", ["kind": "external_pm", "label": "PM client", "workspace_ids": [linkWorkspace.v], "ttl_hours": tokenDays.v * 24])
+                    mcpCommand.v = grant?["mcp_command"] as? String ?? ""
+                    await load()
                 }
             }.disabled(linkWorkspace.v.isEmpty)
-            if !secret.v.isEmpty {
-                Text(L("Shown once. Give it to the client as ALENA_TOKEN:", "Hanya tampil sekali. Berikan ke klien sebagai ALENA_TOKEN:")).font(.caption)
-                Text(verbatim: secret.v).font(.caption.monospaced()).textSelection(.enabled)
-                Button(L("Hide", "Sembunyikan")) { secret.v = "" }
+            if !mcpCommand.v.isEmpty {
+                Text(L("To connect Claude Code, run this in your terminal. The token stays in a private file.", "Untuk menghubungkan Claude Code, jalankan ini di terminal Anda. Token disimpan di file privat.")).font(.caption)
+                Text(verbatim: mcpCommand.v).font(.caption.monospaced()).textSelection(.enabled)
+                Button(L("Copy command", "Salin perintah")) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(mcpCommand.v, forType: .string)
+                }
+                Button(L("Hide", "Sembunyikan")) { mcpCommand.v = "" }
             }
             Text(L("What the assistant remembers", "Yang diingat asisten")).font(.headline)
             ForEach(memory.v) { m in

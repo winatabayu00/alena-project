@@ -2,6 +2,8 @@
 
 mod common;
 
+use alena_application::ActorKind;
+
 use alena_domain::{Code, RuntimeState};
 use common::*;
 use p256::ecdsa::SigningKey;
@@ -440,4 +442,56 @@ async fn export_to_a_file_has_no_response_size_limit() {
     h.call(&h.ui, "data.export", json!({ "path": target }))
         .await
         .expect_err("exists");
+}
+
+/// The agent's terminal rarely has `alena` on PATH, so the prompt names the binary itself.
+#[tokio::test]
+async fn the_dispatch_prompt_quotes_the_cli_path() {
+    let h = Harness::new().await;
+    let w = h.workspace("Path").await;
+    h.dispatch(&w).await;
+    let sent = format!("{:?}", h.runtime.lock().unwrap().sent);
+    assert!(sent.contains("'alena' agent report --run"), "{sent}");
+    assert!(sent.contains("'alena' agent request --run"), "{sent}");
+}
+
+#[tokio::test]
+async fn a_pm_grant_gives_a_private_token_file_and_a_ready_command() {
+    use std::os::unix::fs::PermissionsExt;
+    let h = Harness::new().await;
+    let w = h.workspace("Mcp").await;
+    let grant = h.ok("grants.create", json!({ "kind": "external_pm", "label": "Claude", "workspace_ids": [w], "ttl_hours": 168 })).await;
+    let file = h
+        .dir
+        .path()
+        .join("grants")
+        .join(format!("{}.token", grant["id"].as_str().unwrap()));
+    assert_eq!(
+        std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let secret = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(
+        h.app.authenticate(&secret).await.unwrap().kind,
+        ActorKind::ExternalPm
+    );
+    let command = grant["mcp_command"].as_str().unwrap();
+    assert!(
+        command.starts_with("claude mcp add alena -e ALENA_HOME='"),
+        "{command}"
+    );
+    assert!(
+        command.ends_with(&format!(
+            "-- 'alena' mcp serve --token-file '{}'",
+            file.display()
+        )),
+        "{command}"
+    );
+    assert!(
+        !command.contains(&secret),
+        "the secret stays out of the command"
+    );
+    h.ok("grants.revoke", json!({ "grant_id": grant["id"] }))
+        .await;
+    assert!(!file.exists(), "revoking removes the file");
 }

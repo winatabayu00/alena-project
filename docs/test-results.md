@@ -6,8 +6,8 @@ Run everything with `scripts/test.sh`.
 
 | Suite | Result |
 |---|---|
-| `cargo test --workspace` | 71 passed |
-| `swift test` (real `alenad`) | 6 passed |
+| `cargo test --workspace` | 74 passed |
+| `swift test` (real `alenad`) | 7 passed |
 | XCUITest: add and relaunch, widget checkbox, settings (rename, PM token, automation rule) | 3 passed; one unexplained failure of the first in one run, not reproduced |
 | `scripts/smoke.py` (real Herdr, stand-in agent process) | passed |
 | CI, Linux | passed |
