@@ -200,6 +200,28 @@ async fn qa13_a_changed_target_receives_nothing() {
 }
 
 #[tokio::test]
+async fn a_session_id_reported_after_the_first_sight_is_still_the_same_target() {
+    let h = Harness::new().await;
+    let w = h.workspace("Fresh").await;
+    // A just-started agent is listed before the runtime knows its session.
+    let mut fresh = agent("p1", "t1", RuntimeState::Idle);
+    fresh.session_ref = None;
+    h.runtime.lock().unwrap().agents = vec![fresh];
+    let (_, params) = dispatch_params(&h, &w).await;
+    h.runtime.lock().unwrap().agents = vec![agent("p1", "t1", RuntimeState::Idle)];
+    let run = h.ok("runs.dispatch", params).await["run_id"].clone();
+    h.tick_until("runs.get", json!({ "run_id": run }), |v| {
+        v["jobs"][0]["state"] != "queued"
+    })
+    .await;
+    assert_eq!(
+        h.runtime.lock().unwrap().sent.len(),
+        1,
+        "the prompt is sent"
+    );
+}
+
+#[tokio::test]
 async fn qa13_blocked_or_unverified_targets_receive_nothing() {
     for (state, verified) in [(RuntimeState::Blocked, true), (RuntimeState::Idle, false)] {
         let h = Harness::new().await;
@@ -563,6 +585,21 @@ async fn opening_a_project_starts_an_agent_in_its_folder_and_links_it() {
         h.runtime.lock().unwrap().opened,
         vec![(dir, "Shop".to_string())]
     );
+    // The agent is connected to this project over MCP without any setup by the owner.
+    let file = h.runtime.lock().unwrap().mcp_configs[0].clone();
+    let config: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+    let args = config["mcpServers"]["alena"]["args"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(
+        (args[0].as_str(), args[1].as_str()),
+        (Some("mcp"), Some("serve"))
+    );
+    let token = std::fs::read_to_string(args[3].as_str().unwrap()).unwrap();
+    let agent_actor = h.app.authenticate(&token).await.unwrap();
+    h.ok_as(&agent_actor, "tasks.list", json!({ "workspace_id": w }))
+        .await;
     h.tick_until("agents.list", json!({ "workspace_id": w }), |v| {
         v["items"].as_array().is_some_and(|a| !a.is_empty())
     })

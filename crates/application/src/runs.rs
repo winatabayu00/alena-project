@@ -902,7 +902,7 @@ impl App {
                 return Ok(Delivery::NotSent("target pane is gone".into()));
             };
             let mut now_session = session.clone();
-            now_session["occupant_key"] = json!(runtime::occupant_key(agent));
+            now_session["occupant_key"] = json!(runtime::same_occupant(agent, Some(&session)).0);
             let current = self
                 .query(
                     "SELECT generation FROM runtime_connections WHERE id=?",

@@ -210,6 +210,18 @@ pub async fn handle(ctx: &mut Ctx<'_>, dir: &Path, method: &str, p: Value) -> Re
                     shell_quote(&cli_path()),
                     shell_quote(&file),
                 ));
+                // For an agent Alena itself starts: passed as `claude --mcp-config`, so nothing
+                // in the owner's own Claude configuration changes.
+                let config = json!({ "mcpServers": { "alena": {
+                    "command": cli_path(),
+                    "args": ["mcp", "serve", "--token-file", file],
+                    "env": { "ALENA_HOME": dir },
+                } } });
+                out["mcp_config"] = json!(write_grant_file(
+                    dir,
+                    &format!("{id}.mcp.json"),
+                    &config.to_string()
+                )?);
             }
             out["secret"] = json!(secret);
             Ok(out)
@@ -235,7 +247,10 @@ pub async fn handle(ctx: &mut Ctx<'_>, dir: &Path, method: &str, p: Value) -> Re
             )
             .await?;
             // The id is known to exist, so it is safe as a file name.
-            let _ = std::fs::remove_file(dir.join("grants").join(format!("{}.token", p.grant_id)));
+            for ext in ["token", "mcp.json"] {
+                let _ =
+                    std::fs::remove_file(dir.join("grants").join(format!("{}.{ext}", p.grant_id)));
+            }
             ctx.emit("grant.revoked", "grant", &p.grant_id, 1, None, json!({}))
                 .await?;
             Ok(ctx.ack(&p.grant_id, 1))

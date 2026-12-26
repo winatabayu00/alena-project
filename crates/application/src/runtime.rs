@@ -53,8 +53,9 @@ pub trait RuntimeAdapter: Send + Sync {
     async fn wait_for_change(&self, panes: &[String]) -> Result<()>;
     async fn prompt(&self, pane_id: &str, text: &str) -> Delivery;
     async fn focus(&self, pane_id: &str) -> Result<()>;
-    /// A new workspace in this folder with a coding agent started in it. Returns its id.
-    async fn open_project(&self, _path: &str, _label: &str) -> Result<String> {
+    /// A new workspace in this folder with a coding agent started in it, connected to the
+    /// given MCP config. Returns its id.
+    async fn open_project(&self, _path: &str, _label: &str, _mcp_config: &str) -> Result<String> {
         Err(AppError::new(
             Code::UnsupportedCapability,
             "this runtime cannot open a project",
@@ -84,6 +85,28 @@ pub trait AdapterFactory: Send + Sync {
 
 pub fn occupant_key(a: &AgentObservation) -> String {
     identity(&a.terminal_id, &a.agent, a.session_ref.as_deref())
+}
+
+/// The key and session name of what is in the pane now. A runtime may name the session only after
+/// the agent started: that is the same occupant, so its identity (and every request bound to it)
+/// must not change.
+pub(crate) fn same_occupant(
+    a: &AgentObservation,
+    stored: Option<&Value>,
+) -> (String, Option<String>) {
+    let unnamed = identity(&a.terminal_id, &a.agent, None);
+    if let Some(old) = stored.filter(|o| o.s("occupant_key") == unnamed) {
+        // The stored row carries the name once one was learned.
+        let learned = old["capabilities"]["session_ref"].as_str();
+        if a.session_ref.is_none() || learned.is_none() || learned == a.session_ref.as_deref() {
+            let name = a
+                .session_ref
+                .clone()
+                .or_else(|| learned.map(str::to_string));
+            return (unnamed, name);
+        }
+    }
+    (occupant_key(a), a.session_ref.clone())
 }
 
 fn identity(terminal: &str, agent: &str, session: Option<&str>) -> String {
@@ -445,10 +468,24 @@ impl App {
             .so("local_path")
             .filter(|f| std::path::Path::new(f).is_dir())
             .ok_or_else(|| AppError::bad("this workspace has no folder on this Mac"))?;
-        let external = self
-            .adapter(&p.connection_id)
-            .await?
-            .open_project(folder, w.s("name"))
+        let adapter = self.adapter(&p.connection_id).await?;
+        // shortcut: one 30-day grant per started agent, left to expire; revoke old ones here if
+        // the list in Settings gets long.
+        let label: String = format!("agent · {}", w.s("name"))
+            .chars()
+            .take(80)
+            .collect();
+        let grant = Box::pin(self.execute(
+            actor,
+            "grants.create",
+            json!({
+                "kind": "external_pm", "label": label, "workspace_ids": [p.workspace_id],
+                "ttl_hours": 24 * 30, "idempotency_key": format!("open-grant-{}", new_id()),
+            }),
+        ))
+        .await?;
+        let external = adapter
+            .open_project(folder, w.s("name"), grant.s("mcp_config"))
             .await?;
         Box::pin(self.execute(
             actor,
@@ -663,25 +700,10 @@ impl App {
         .await?;
         let mut seen = vec![];
         for a in &snapshot.agents {
-            let mut key = occupant_key(a);
-            let mut session_ref = a.session_ref.clone();
-            // A runtime may name the session only after the agent started. That is the same
-            // occupant, so its identity (and every request bound to it) must not change.
-            let unnamed = identity(&a.terminal_id, &a.agent, None);
-            if let Some(old) = known.iter().find(|o| {
-                o.s("external_pane_id") == a.pane_id
-                    && o.s("connection_generation") == generation
-                    && o.s("occupant_key") == unnamed
-            }) {
-                let learned = old["capabilities"]["session_ref"].as_str();
-                if a.session_ref.is_none()
-                    || learned.is_none()
-                    || learned == a.session_ref.as_deref()
-                {
-                    key = unnamed.clone();
-                    session_ref = session_ref.or_else(|| learned.map(str::to_string));
-                }
-            }
+            let kept = known.iter().find(|o| {
+                o.s("external_pane_id") == a.pane_id && o.s("connection_generation") == generation
+            });
+            let (key, session_ref) = same_occupant(a, kept);
             let link = opt(
                 ctx.tx,
                 "SELECT id FROM workspace_links WHERE connection_id=? AND external_workspace_id=? AND revoked_at IS NULL",

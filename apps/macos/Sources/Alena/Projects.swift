@@ -22,6 +22,10 @@ struct ProjectMenu: View {
         }
         .fixedSize()
         .accessibilityIdentifier("project-menu")
+        // A remembered project that no longer exists would filter every list to nothing.
+        .onChange(of: store.workspaces.map(\.id), initial: true) { _, ids in
+            if !ids.isEmpty, !ids.contains(widgets.project) { widgets.project = "" }
+        }
     }
 
     /// Choosing a folder is the whole setup: a workspace for it, and Claude started there.

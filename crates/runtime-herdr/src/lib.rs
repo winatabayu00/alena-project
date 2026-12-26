@@ -280,7 +280,7 @@ impl RuntimeAdapter for HerdrAdapter {
         }
     }
 
-    async fn open_project(&self, path: &str, label: &str) -> Result<String> {
+    async fn open_project(&self, path: &str, label: &str, mcp_config: &str) -> Result<String> {
         let out = self
             .call(
                 "workspace.create",
@@ -294,9 +294,13 @@ impl RuntimeAdapter for HerdrAdapter {
             return Err(offline("workspace.create returned no pane"));
         };
         // Typed into the new shell; Claude's own trust prompt stays with the owner.
+        let command = format!(
+            "claude --mcp-config '{}'",
+            mcp_config.replace('\'', r"'\''")
+        );
         self.call(
             "pane.send_input",
-            json!({ "pane_id": pane, "text": "claude", "keys": ["enter"] }),
+            json!({ "pane_id": pane, "text": command, "keys": ["enter"] }),
         )
         .await?;
         Ok(workspace.to_string())
