@@ -44,7 +44,8 @@ struct Turn {
     session_id: Option<String>,
 }
 
-/// Frees the project for the next turn however this one ends, including when the caller hangs up.
+/// Frees the project for the next turn when this one ends. A caller hanging up does not end it:
+/// the turn runs on until it answers or times out.
 struct Busy<'a>(&'a App, String);
 
 impl Drop for Busy<'_> {
@@ -66,7 +67,7 @@ impl App {
     /// Runs outside any transaction: a turn can take minutes.
     pub(crate) async fn brainstorm(&self, actor: &Actor, p: Value) -> Result<Value> {
         let p: Turn = params(p)?;
-        if p.message.trim().is_empty() || p.message.len() > MAX_MESSAGE {
+        if p.message.trim().is_empty() || p.message.chars().count() > MAX_MESSAGE {
             return Err(AppError::bad("write a message of up to 8000 characters"));
         }
         if p.session_id.as_deref().is_some_and(|id| !session_id(id)) {
@@ -105,6 +106,11 @@ impl App {
             .await?;
         turn.tasks
             .retain(|t| !t.title.trim().is_empty() && TaskKind::parse(&t.kind).is_ok());
+        // `tasks.create` refuses longer titles and descriptions.
+        for t in &mut turn.tasks {
+            t.title = t.title.chars().take(200).collect();
+            t.description = t.description.chars().take(16_000).collect();
+        }
         Ok(json!(turn))
     }
 }

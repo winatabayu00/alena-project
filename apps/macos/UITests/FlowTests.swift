@@ -203,11 +203,14 @@ final class FlowTests: XCTestCase {
         app.buttons["brainstorm-make"].click()
         let unwanted = app.checkBoxes["Tell the sales team"]
         XCTAssertTrue(unwanted.waitForExistence(timeout: 20), "proposals to review")
-        unwanted.click()
+        XCTAssertTrue(app.staticTexts["Stores partners."].exists, "what will be saved is shown")
+        // Like the widget's task checkbox, XCUITest calls it "not hittable" over the hidden views.
+        unwanted.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        XCTAssertEqual(unwanted.value as? Int, 0, "a real click unticks it")
         app.buttons["Create 1 task"].click()
         XCTAssertTrue(app.staticTexts["1 task created."].waitForExistence(timeout: 10))
-        app.buttons["brainstorm-close"].click()
         app.buttons["nav-plan"].click()
+        XCTAssertTrue(message.waitForNonExistence(timeout: 10), "a menu click leaves the brainstorm screen")
         XCTAssertTrue(widget.buttons["Complete Add the table"].waitForExistence(timeout: 10))
         XCTAssertFalse(widget.buttons["Complete Tell the sales team"].exists)
         app.terminate()

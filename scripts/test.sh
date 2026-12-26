@@ -10,13 +10,17 @@ if [ "$(uname)" = Darwin ] && [ -d /Applications/Xcode.app ]; then
   export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
   swift test --package-path apps/macos
   if command -v xcodegen >/dev/null; then
+    # The app leaves its daemon running by design; stop the ones these tests created,
+    # also when a test fails and `set -e` ends the script.
+    stop_test_daemons() {
+      for lock in /tmp/al-ui-*/alenad.lock; do
+        [ -f "$lock" ] || continue
+        for pid in $(lsof -t "$lock"); do kill "$pid"; done
+      done
+    }
+    trap stop_test_daemons EXIT
     (cd apps/macos && xcodegen generate --quiet &&
       xcodebuild -quiet -project Alena.xcodeproj -scheme AlenaApp -destination 'platform=macOS' -derivedDataPath .build/xcode test)
-    # The app leaves its daemon running by design; stop the ones these tests created.
-    for lock in /tmp/al-ui-*/alenad.lock; do
-      [ -f "$lock" ] || continue
-      for pid in $(lsof -t "$lock"); do kill "$pid"; done
-    done
   fi
 fi
 if command -v herdr >/dev/null; then python3 -I scripts/smoke.py; fi

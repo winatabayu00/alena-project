@@ -130,7 +130,10 @@ final class WidgetController: NSObject, ObservableObject, NSWindowDelegate {
     }
     /// The project the widget is focused on; empty means all of them.
     @Published var project = UserDefaults.standard.string(forKey: "project") ?? "" {
-        didSet { UserDefaults.standard.set(project, forKey: "project") }
+        didSet {
+            UserDefaults.standard.set(project, forKey: "project")
+            if project != oldValue { brainstorming = false }
+        }
     }
     /// The brainstorm screen covers the widget while this is on.
     @Published var brainstorming = false
@@ -250,6 +253,7 @@ final class WidgetController: NSObject, ObservableObject, NSWindowDelegate {
 
     /// Clicking a menu shows its view, bringing the assistant widget back if it was hidden.
     func open(_ route: Route) {
+        brainstorming = false
         self.route = route
         if !isShown(.assistant) { setShown(.assistant, true) }
     }

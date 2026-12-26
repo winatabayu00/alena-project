@@ -28,11 +28,13 @@ pub struct ClaudeCli {
 
 /// An app opened from Finder has a bare PATH, so look where Claude Code installs itself first.
 fn find() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/bin"));
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let own = [".local/bin", ".volta/bin", ".bun/bin", ".npm-global/bin"]
+        .iter()
+        .filter_map(|d| home.as_ref().map(|h| h.join(d)));
     let usual = ["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from);
     let path = std::env::var_os("PATH").unwrap_or_default();
-    home.into_iter()
-        .chain(usual)
+    own.chain(usual)
         .chain(std::env::split_paths(&path))
         .map(|dir| dir.join("claude"))
         .find(|p| p.is_file())

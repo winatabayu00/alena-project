@@ -21,6 +21,9 @@ final class Brainstorm: ObservableObject {
     @Published var draft = ""
     @Published var proposals: [Proposal] = []
     @Published var thinking = false
+    @Published var creating = false
+    /// The message on its way, shown until the reply or the failure.
+    @Published var pending: String?
     @Published var note = ""
     @Published var problem = ""
     private var session: String?
@@ -29,17 +32,24 @@ final class Brainstorm: ObservableObject {
     func send(_ message: String, typed: Bool, workspace: String, store: AppStore) async {
         guard !thinking, !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         thinking = true
+        pending = message
         (note, problem) = ("", "")
-        defer { thinking = false }
+        // The box empties now, so what is typed while waiting is never wiped by the reply.
+        if typed { draft = "" }
+        defer {
+            thinking = false
+            pending = nil
+        }
         var params: [String: Any] = ["workspace_id": workspace, "message": message]
         if let session { params["session_id"] = session }
+        store.errorMessage = nil
         guard let out = await store.raw("brainstorm.send", params) else {
-            problem = store.errorMessage ?? L("No answer.", "Tidak ada jawaban.")
+            problem = store.errorMessage ?? L("No answer. Check the connection.", "Tidak ada jawaban. Periksa koneksi.")
+            store.errorMessage = nil
+            if typed { draft = draft.isEmpty ? message : "\(message)\n\(draft)" }
             return
         }
-        // Only an answered message leaves the box.
         lines.append(Line(mine: true, text: message))
-        if typed { draft = "" }
         session = out["session_id"] as? String
         lines.append(Line(mine: false, text: out["reply"] as? String ?? ""))
         let tasks = out["tasks"] as? [[String: Any]] ?? []
@@ -50,19 +60,37 @@ final class Brainstorm: ObservableObject {
         }
     }
 
-    /// Only the ticked rows. Each leaves the list once saved, so trying again cannot make doubles.
+    /// Only the ticked rows, one press at a time. Each leaves the list once saved.
     func create(workspace: String, store: AppStore) async {
+        guard !creating else { return }
+        creating = true
+        defer { creating = false }
         problem = ""
         var made = 0
         for p in proposals where p.chosen {
-            guard await store.send("tasks.create", ["workspace_id": workspace, "title": p.title, "description": p.description, "kind": p.kind]) else {
-                problem = store.errorMessage ?? ""
+            // The same key on a retry, so a lost reply cannot make the task twice.
+            let params: [String: Any] = [
+                "workspace_id": workspace, "title": p.title, "description": p.description, "kind": p.kind,
+                "idempotency_key": "brainstorm-\(p.id.uuidString)",
+            ]
+            store.errorMessage = nil
+            guard await store.send("tasks.create", params) else {
+                problem = "\(p.title): \(store.errorMessage ?? L("Not saved.", "Belum tersimpan."))"
+                store.errorMessage = nil
                 break
             }
             proposals.removeAll { $0.id == p.id }
             made += 1
         }
         if made > 0 { note = L(made == 1 ? "1 task created." : "\(made) tasks created.", "\(made) task dibuat.") }
+    }
+
+    func reset() {
+        guard !thinking, !creating else { return }
+        session = nil
+        lines = []
+        proposals = []
+        (draft, note, problem) = ("", "", "")
     }
 }
 
@@ -79,11 +107,12 @@ struct BrainstormView: View {
             HStack {
                 Text(L("Brainstorm", "Brainstorm")).font(.headline)
                 Spacer()
+                Button(L("New chat", "Obrolan baru")) { talk.reset() }.disabled(talk.thinking || talk.lines.isEmpty)
                 Button(L("Back", "Kembali")) { widgets.brainstorming = false }.accessibilityIdentifier("brainstorm-close")
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
-                    if talk.lines.isEmpty {
+                    if talk.lines.isEmpty && talk.pending == nil {
                         EmptyHint(text: L("Describe your idea. Claude can read this project's files but cannot change them.", "Ceritakan idenya. Claude bisa membaca file project ini tetapi tidak bisa mengubahnya."))
                     }
                     ForEach(talk.lines) { line in
@@ -91,6 +120,12 @@ struct BrainstormView: View {
                             .padding(8)
                             .background(line.mine ? Color.accentColor.opacity(0.25) : Color.black.opacity(0.3), in: RoundedRectangle(cornerRadius: 10))
                             .frame(maxWidth: .infinity, alignment: line.mine ? .trailing : .leading)
+                    }
+                    if let pending = talk.pending {
+                        Text(verbatim: pending)
+                            .padding(8)
+                            .background(Color.accentColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 10))
+                            .frame(maxWidth: .infinity, alignment: .trailing)
                     }
                     if talk.thinking { ProgressView().controlSize(.small) }
                 }
@@ -119,23 +154,30 @@ struct BrainstormView: View {
             ScrollView {
                 VStack(spacing: 6) {
                     ForEach($talk.proposals) { $p in
-                        HStack {
-                            Toggle(p.title, isOn: $p.chosen).labelsHidden()
-                            TextField(L("Title", "Judul"), text: $p.title).textFieldStyle(.roundedBorder).help(p.description)
-                            Picker(L("Who", "Siapa"), selection: $p.kind) {
-                                Text(L("Agent", "Agent")).tag("delegated")
-                                Text(L("Me", "Saya")).tag("manual")
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack {
+                                Toggle(p.title, isOn: $p.chosen).labelsHidden()
+                                TextField(L("Title", "Judul"), text: $p.title).textFieldStyle(.roundedBorder)
+                                Picker(L("Who", "Siapa"), selection: $p.kind) {
+                                    Text(L("Agent", "Agent")).tag("delegated")
+                                    Text(L("Me", "Saya")).tag("manual")
+                                }
+                                .labelsHidden().fixedSize()
                             }
-                            .labelsHidden().fixedSize()
+                            // Saved with the task and later sent to an agent, so it is shown in full.
+                            if !p.description.isEmpty {
+                                Text(verbatim: p.description).font(.caption).foregroundStyle(Theme.muted)
+                                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                            }
                         }
                     }
                 }
             }
-            .frame(maxHeight: 180)
+            .frame(maxHeight: 220)
             Button(L(chosen == 1 ? "Create 1 task" : "Create \(chosen) tasks", "Buat \(chosen) task")) {
                 Task { await talk.create(workspace: workspace, store: store) }
             }
-            .buttonStyle(PrimaryButtonStyle()).disabled(chosen == 0 || !store.writable)
+            .buttonStyle(PrimaryButtonStyle()).disabled(chosen == 0 || talk.creating || !store.writable)
         }
     }
 

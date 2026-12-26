@@ -16,6 +16,7 @@ struct Fake {
     calls: Mutex<Vec<Call>>,
     hold: Mutex<Option<Arc<Notify>>>,
     fail: Mutex<bool>,
+    title: Mutex<String>,
 }
 
 #[async_trait]
@@ -38,6 +39,12 @@ impl Brainstormer for Fake {
         if *self.fail.lock().unwrap() {
             return Err(AppError::new(Code::AdapterUnavailable, "claude failed"));
         }
+        let title = self.title.lock().unwrap().clone();
+        let title = if title.is_empty() {
+            "Add table".into()
+        } else {
+            title
+        };
         let task = |title: &str, kind: &str| ProposedTask {
             title: title.into(),
             description: "d".into(),
@@ -47,7 +54,7 @@ impl Brainstormer for Fake {
             session_id: "abc-123".into(),
             reply: "Siapa pemakainya?".into(),
             tasks: vec![
-                task("Add table", "delegated"),
+                task(&title, "delegated"),
                 task("  ", "manual"),
                 task("Odd", "other"),
             ],
@@ -157,4 +164,20 @@ async fn one_turn_at_a_time_per_project() {
     assert!(first.is_err());
     *fake.fail.lock().unwrap() = false;
     h.ok("brainstorm.send", ask(&w)).await;
+}
+
+#[tokio::test]
+async fn limits_count_characters_and_long_titles_are_cut_to_what_can_be_saved() {
+    let (h, fake, w) = setup().await;
+    *fake.title.lock().unwrap() = "é".repeat(300);
+    let out = h
+        .ok(
+            "brainstorm.send",
+            json!({ "workspace_id": w, "message": "é".repeat(8000) }),
+        )
+        .await;
+    assert_eq!(
+        out["tasks"][0]["title"].as_str().unwrap().chars().count(),
+        200
+    );
 }
