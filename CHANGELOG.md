@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.1.0 (unreleased)
+- Voice mode for the built-in assistant: speak, get the answer read aloud, talk over it to stop it (macOS 26). The widget header has a Talk button.
+- The built-in assistant can use a ChatGPT subscription (unofficial sign-in, like the Codex CLI), next to the Claude API.
 - Tasks have comments. Claude chats record tasks by themselves, keep the checklist and comments, and can finish manual tasks. The daily report lists the day's comments.
 - Claude chats now run in auto mode, so permission cards appear only when Claude Code asks.
 - Attach files to a Claude chat: paperclip, drag and drop, or ⌘V for files and screenshots.

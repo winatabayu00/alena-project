@@ -114,6 +114,10 @@ impl App {
                 "confirm must be the word DELETE",
             ));
         }
+        // The sign-in names the owner, so it goes with the data.
+        if let Some(provider) = self.provider() {
+            provider.logout()?;
+        }
         tracing::warn!(actor = %actor.id, "erasing all local data");
         for chat in self.query("SELECT id FROM chat_sessions", &[]).await? {
             let _ = std::fs::remove_dir_all(crate::chat::files_dir(

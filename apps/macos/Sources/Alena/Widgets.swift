@@ -60,6 +60,10 @@ struct WidgetHost: View {
                     Button(L("Chat", "Chat")) { (controller.brainstorming, controller.chatFull) = (false, true) }
                         .accessibilityIdentifier("chat-open")
                 }
+                if #available(macOS 26, *), store.string("assistant_mode") == "internal" {
+                    Button(L("Talk", "Ngobrol"), systemImage: "mic") { (controller.askByVoice, controller.asking) = (true, true) }
+                        .accessibilityIdentifier("voice-open")
+                }
                 trailing
                 if hovering.v {
                     Button(action: close) { Image(systemName: "xmark") }.buttonStyle(.plain)
@@ -155,6 +159,9 @@ final class WidgetController: NSObject, ObservableObject, NSWindowDelegate {
     @Published var brainstorming = false
     /// The chat fills the widget while this is on.
     @Published var chatFull = false
+    /// The assistant sheet, and whether it opens already listening.
+    @Published var asking = false
+    var askByVoice = false
     private var talks: [String: Brainstorm] = [:]
 
     func talk(_ project: String) -> Brainstorm {

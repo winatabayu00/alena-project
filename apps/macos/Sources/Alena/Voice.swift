@@ -1,0 +1,306 @@
+import AVFoundation
+import AlenaKit
+import Speech
+import SwiftUI
+
+/// What is worth hearing in a reply: no code, no tables, no Markdown marks.
+func speakable(_ reply: String) -> String {
+    markdownBlocks(reply).compactMap { block -> String? in
+        switch block {
+        case .text(let text), .heading(let text), .item(_, _, let text):
+            return String(markdownInline(text).characters)
+        case .code, .table:
+            return nil
+        }
+    }.joined(separator: ". ")
+}
+
+/// Hands-free turns: Indonesian dictation in, a short pause sends, replies read aloud,
+/// talking over a reply stops it. The microphone is on only between `start` and `stop`.
+/// Audio stays on this Mac.
+@available(macOS 26, *)
+@MainActor
+final class VoiceSession: ObservableObject {
+    enum State: Equatable { case off, preparing, needsModel, listening }
+    @Published private(set) var state = State.off
+    @Published private(set) var heard = ""
+    @Published private(set) var problem = ""
+
+    /// A finished sentence from the owner.
+    var onUtterance: (String) -> Void = { _ in }
+
+    private static let silence = Duration.milliseconds(1500)
+    private var engine: AVAudioEngine?
+    private var player: AVAudioPlayerNode?
+    private var synthesizer = AVSpeechSynthesizer()
+    private var speech = Speaking()
+    private var analyzer: SpeechAnalyzer?
+    private var results: Task<Void, Never>?
+    private var pause: Task<Void, Never>?
+    private var finals = ""
+    private var partial = ""
+
+    private final class Speaking: @unchecked Sendable { var live = true }
+
+    private func transcriber() -> DictationTranscriber {
+        DictationTranscriber(
+            locale: Locale(identifier: "id-ID"), contentHints: [], transcriptionOptions: [.punctuation],
+            reportingOptions: [.volatileResults, .frequentFinalization], attributeOptions: [])
+    }
+
+    func start() async {
+        guard state == .off || state == .needsModel else { return }
+        state = .preparing
+        problem = ""
+        guard await AVCaptureDevice.requestAccess(for: .audio) else {
+            return fail(L("Allow the microphone for Alena in System Settings → Privacy & Security.", "Izinkan mikrofon untuk Alena di System Settings → Privacy & Security."))
+        }
+        let module = transcriber()
+        do {
+            guard await AssetInventory.status(forModules: [module]) >= .installed else {
+                state = .needsModel
+                return
+            }
+            try await listen(module)
+            state = .listening
+        } catch {
+            fail(error.localizedDescription)
+        }
+    }
+
+    /// Apple's Indonesian dictation model, fetched only on the owner's click.
+    func download() async {
+        state = .preparing
+        do {
+            try await AssetInventory.assetInstallationRequest(supporting: [transcriber()])?.downloadAndInstall()
+            state = .needsModel
+            await start()
+        } catch {
+            fail(error.localizedDescription)
+        }
+    }
+
+    func stop() {
+        hush()
+        pause?.cancel()
+        results?.cancel()
+        engine?.inputNode.removeTap(onBus: 0)
+        engine?.stop()
+        if let analyzer { Task { await analyzer.cancelAndFinishNow() } }
+        (engine, player, analyzer, results, pause) = (nil, nil, nil, nil, nil)
+        (finals, partial, heard, state) = ("", "", "", .off)
+    }
+
+    private func fail(_ why: String) {
+        stop()
+        problem = why
+    }
+
+    private func listen(_ module: DictationTranscriber) async throws {
+        let engine = AVAudioEngine()
+        let player = AVAudioPlayerNode()
+        let input = engine.inputNode
+        // Echo cancellation, so the Mac does not hear its own voice as an interruption.
+        try input.setVoiceProcessingEnabled(true)
+        input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
+        engine.attach(player)
+        engine.connect(player, to: engine.mainMixerNode, format: Self.playback)
+        (self.engine, self.player) = (engine, player)
+
+        guard let target = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module]) else {
+            throw CocoaError(.featureUnsupported)
+        }
+        let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()
+        try Self.tap(input, into: continuation, as: target)
+        let analyzer = SpeechAnalyzer(modules: [module])
+        self.analyzer = analyzer
+        results = Task { [weak self] in
+            do {
+                for try await result in module.results {
+                    self?.hear(String(result.text.characters), final: result.isFinal)
+                }
+            } catch {
+                if !Task.isCancelled { self?.fail(error.localizedDescription) }
+            }
+        }
+        try await analyzer.start(inputSequence: stream)
+        engine.prepare()
+        try engine.start()
+    }
+
+    nonisolated private static var playback: AVAudioFormat {
+        AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
+    }
+
+    /// Runs on the audio thread: it touches nothing of the session.
+    nonisolated private static func tap(_ input: AVAudioInputNode, into feed: AsyncStream<AnalyzerInput>.Continuation, as target: AVAudioFormat) throws {
+        let natural = input.outputFormat(forBus: 0)
+        // Voice processing can report several channels; only the first carries the cleaned voice.
+        guard let mono = AVAudioFormat(standardFormatWithSampleRate: natural.sampleRate, channels: 1),
+              let converter = AVAudioConverter(from: mono, to: target) else { throw CocoaError(.featureUnsupported) }
+        converter.primeMethod = .none
+        input.installTap(onBus: 0, bufferSize: 4096, format: natural) { buffer, _ in
+            guard let source = buffer.floatChannelData,
+                  let first = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: buffer.frameLength) else { return }
+            first.frameLength = buffer.frameLength
+            first.floatChannelData![0].update(from: source[0], count: Int(buffer.frameLength))
+            if let converted = convert(first, with: converter, to: target) {
+                feed.yield(AnalyzerInput(buffer: converted))
+            }
+        }
+    }
+
+    nonisolated private static func convert(_ buffer: AVAudioPCMBuffer, with converter: AVAudioConverter, to target: AVAudioFormat) -> AVAudioPCMBuffer? {
+        let size = AVAudioFrameCount(Double(buffer.frameLength) * target.sampleRate / buffer.format.sampleRate) + 32
+        guard let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: size) else { return nil }
+        var used = false
+        converter.convert(to: out, error: nil) { _, status in
+            if used {
+                status.pointee = .noDataNow
+                return nil
+            }
+            used = true
+            status.pointee = .haveData
+            return buffer
+        }
+        return out
+    }
+
+    private func hear(_ text: String, final: Bool) {
+        if final {
+            finals += text
+            partial = ""
+        } else {
+            partial = text
+            // A stray sound makes a letter or two; a word means the owner is talking.
+            if text.trimmingCharacters(in: .whitespaces).count >= 3 { hush() }
+        }
+        heard = (finals + partial).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !heard.isEmpty else { return }
+        pause?.cancel()
+        pause = Task { [weak self] in
+            try? await Task.sleep(for: Self.silence)
+            guard !Task.isCancelled else { return }
+            await self?.flush()
+        }
+    }
+
+    private func flush() async {
+        // Without this the recogniser repeats the sentence as final seconds later.
+        try? await analyzer?.finalize(through: nil)
+        try? await Task.sleep(for: .milliseconds(300))
+        guard !Task.isCancelled else { return }
+        let sentence = heard
+        (finals, partial, heard) = ("", "", "")
+        if !sentence.isEmpty { onUtterance(sentence) }
+    }
+
+    func say(_ text: String) {
+        hush()
+        guard state == .listening, let player, !text.isEmpty else { return }
+        let utterance = AVSpeechUtterance(string: text)
+        utterance.voice = AVSpeechSynthesisVoice(language: "id-ID")
+        let speech = Speaking()
+        self.speech = speech
+        synthesizer = AVSpeechSynthesizer()
+        player.play()
+        // Played through the same engine as the microphone, so it can be cancelled out.
+        Self.render(utterance, with: synthesizer, into: player, while: speech)
+    }
+
+    nonisolated private static func render(_ utterance: AVSpeechUtterance, with synthesizer: AVSpeechSynthesizer, into player: AVAudioPlayerNode, while speech: Speaking) {
+        let target = playback
+        var converter: AVAudioConverter?
+        synthesizer.write(utterance) { buffer in
+            guard speech.live, let pcm = buffer as? AVAudioPCMBuffer, pcm.frameLength > 0 else { return }
+            if converter == nil { converter = AVAudioConverter(from: pcm.format, to: target) }
+            if let converter, let converted = convert(pcm, with: converter, to: target) {
+                player.scheduleBuffer(converted)
+            }
+        }
+    }
+
+    func hush() {
+        speech.live = false
+        synthesizer.stopSpeaking(at: .immediate)
+        player?.stop()
+    }
+}
+
+/// The microphone button and what it currently hears.
+@available(macOS 26, *)
+struct VoiceBar: View {
+    @ObservedObject var voice: VoiceSession
+
+    var body: some View {
+        HStack {
+            switch voice.state {
+            case .off:
+                Button(L("Talk", "Ngobrol"), systemImage: "mic") { Task { await voice.start() } }
+                    .keyboardShortcut("m", modifiers: [.command, .shift])
+            case .preparing:
+                ProgressView().controlSize(.small)
+                Text(L("Preparing the microphone…", "Menyiapkan mikrofon…"))
+            case .needsModel:
+                Button(L("Download Indonesian dictation from Apple", "Unduh dikte Indonesia dari Apple")) { Task { await voice.download() } }
+                Button(L("Cancel", "Batal")) { voice.stop() }
+            case .listening:
+                Button(L("Stop talking", "Selesai ngobrol"), systemImage: "mic.fill") { voice.stop() }
+                    .keyboardShortcut("m", modifiers: [.command, .shift])
+                    .tint(.red)
+                Text(verbatim: voice.heard.isEmpty ? L("Listening…", "Mendengarkan…") : voice.heard)
+                    .foregroundStyle(.secondary).lineLimit(2)
+            }
+            if !voice.problem.isEmpty { Text(verbatim: voice.problem).font(.caption).foregroundStyle(.red) }
+            Spacer(minLength: 0)
+        }
+    }
+}
+
+/// Voice mode on the assistant screen: what is said becomes a message, the answer is read out.
+@available(macOS 26, *)
+struct VoicePanel: View {
+    let messages: [Message]
+    var startNow = false
+    /// Cancels a message that has not been answered yet.
+    let cancel: (String) async -> Void
+    let send: (String) -> Void
+
+    @StateObject private var voice = VoiceSession()
+    /// Message ids that existed when the owner last spoke; nil when no answer is awaited.
+    @StateObject private var before = Box<Set<String>?>(nil)
+
+    var body: some View {
+        VoiceBar(voice: voice)
+            .onChange(of: messages.map { $0.id + $0.status }) { answer() }
+            .onChange(of: voice.state) { bind() }
+            .onDisappear { voice.stop() }
+            .task { if startNow { await voice.start() } }
+    }
+
+    private func bind() {
+        voice.onUtterance = { sentence in
+            Task {
+                var said = sentence
+                // Talking again before the answer: both sentences go as one question.
+                if let waiting = messages.last, waiting.senderKind == "owner", ["queued", "claimed"].contains(waiting.status) {
+                    await cancel(waiting.id)
+                    said = waiting.content + " " + sentence
+                }
+                before.v = Set(messages.map(\.id))
+                send(said)
+            }
+        }
+    }
+
+    private func answer() {
+        guard let seen = before.v, let last = messages.last, !seen.contains(last.id) else { return }
+        if last.senderKind != "owner" {
+            before.v = nil
+            voice.say(speakable(last.content))
+        } else if let error = last.error {
+            before.v = nil
+            voice.say(L("That failed. ", "Gagal. ") + error)
+        }
+    }
+}

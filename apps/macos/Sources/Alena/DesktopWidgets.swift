@@ -22,8 +22,6 @@ struct AssistantWidget: View {
     @EnvironmentObject var store: AppStore
     @EnvironmentObject var widgets: WidgetController
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @StateObject private var chatting = Box(false)
-
     private var talking: Bool { (widgets.brainstorming || widgets.chatFull) && !widgets.project.isEmpty }
     /// The project's lower half is Claude in Alena's own view, or the Herdr terminal.
     @AppStorage("widgetPanel") private var panel = "claude"
@@ -61,7 +59,7 @@ struct AssistantWidget: View {
             HStack {
                 Label(L("Rust core · this Mac", "Rust core · Mac ini"), systemImage: "link")
                 Spacer()
-                if store.string("assistant_mode") == "internal" { Button(L("Ask Alena…", "Tanya Alena…")) { chatting.v = true }.buttonStyle(.link) }
+                if store.string("assistant_mode") == "internal" { Button(L("Ask Alena…", "Tanya Alena…")) { (widgets.askByVoice, widgets.asking) = (false, true) }.buttonStyle(.link) }
                 if store.demo { Text(L("Demo", "Simulasi")) }
             }
             .font(.callout).foregroundStyle(Theme.muted).padding(.horizontal, 20).padding(.vertical, 12)
@@ -83,10 +81,10 @@ struct AssistantWidget: View {
                 }
             }
         }
-        .sheet(isPresented: $chatting.v) {
+        .sheet(isPresented: $widgets.asking) {
             VStack {
-                AssistantScreen(compact: true)
-                Button(L("Close", "Tutup")) { chatting.v = false }.keyboardShortcut(.cancelAction).padding(.bottom, 12)
+                AssistantScreen(compact: true, listening: widgets.askByVoice)
+                Button(L("Close", "Tutup")) { widgets.asking = false }.keyboardShortcut(.cancelAction).padding(.bottom, 12)
             }
             .frame(width: 460, height: 520).environmentObject(store)
         }

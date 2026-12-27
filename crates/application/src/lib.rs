@@ -272,6 +272,7 @@ impl App {
         let chosen = settings["values"]["assistant_provider"]["model"]
             .as_str()
             .map(str::to_string);
+        let vendor = provider.vendor(chosen.as_deref());
         let (ok, model, detail) = match provider.check(chosen.clone()).await {
             Ok(model) => (true, Some(model), None),
             Err(provider::ProviderError::Failed(e) | provider::ProviderError::Unknown(e)) => {
@@ -279,7 +280,7 @@ impl App {
             }
         };
         Ok(json!({
-            "provider": "Anthropic", "ok": ok, "model": model, "detail": detail,
+            "provider": vendor, "ok": ok, "model": model, "detail": detail,
             "credential_source": provider.credential_source(),
         }))
     }
@@ -299,7 +300,17 @@ impl App {
                     .ok_or_else(|| AppError::bad("provider_key"))?,
             ),
             "secrets.delete" => None,
-            _ => return Ok(json!({ "credential_source": provider.credential_source() })),
+            "secrets.login" => return Ok(json!({ "url": provider.login()? })),
+            "secrets.logout" => {
+                provider.logout()?;
+                return Ok(json!({ "signed_in": false }));
+            }
+            _ => {
+                return Ok(json!({
+                    "credential_source": provider.credential_source(),
+                    "account": provider.account(),
+                }))
+            }
         };
         provider.set_key(key)?;
         Ok(json!({ "stored": key.is_some() }))

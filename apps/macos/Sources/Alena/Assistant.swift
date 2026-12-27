@@ -4,6 +4,8 @@ import SwiftUI
 struct AssistantScreen: View {
     @EnvironmentObject var store: AppStore
     var compact = false
+    /// Start the microphone as soon as the screen opens.
+    var listening = false
     @StateObject private var conversations = Box<[Conversation]>([])
     @StateObject private var conversation = Box("")
     @StateObject private var messages = Box<[Message]>([])
@@ -34,8 +36,9 @@ struct AssistantScreen: View {
                         }.disabled(conversation.v.isEmpty)
                     }
                 }
+                let vendor = ((store.settings["assistant_provider"] as? [String: Any])?["model"] as? String)?.hasPrefix("gpt-") == true ? "OpenAI" : "Anthropic"
                 Label(mode == "internal"
-                      ? L("Your message and selected task titles are sent to Anthropic.", "Pesan dan judul tugas terpilih dikirim ke Anthropic.")
+                      ? L("Your message and selected task titles are sent to \(vendor).", "Pesan dan judul tugas terpilih dikirim ke \(vendor).")
                       : L("Your message is typed into the pinned PM session's terminal.", "Pesan diketik ke terminal sesi PM yang dipin."), systemImage: "arrow.up.forward.app")
                     .font(.caption).foregroundStyle(.secondary)
                 List {
@@ -59,14 +62,19 @@ struct AssistantScreen: View {
                     }
                 }
                 Toggle(L("Include today's task summary", "Sertakan ringkasan tugas hari ini"), isOn: $include.v)
+                if #available(macOS 26, *), mode == "internal" {
+                    VoicePanel(messages: messages.v, startNow: listening,
+                               cancel: { await store.send("assistant.cancel", ["message_id": $0]) },
+                               send: { send($0) })
+                }
                 HStack {
-                    TextField(L("Ask Alena…", "Tanya Alena…"), text: $text.v, axis: .vertical).lineLimit(1...5).onSubmit(send)
+                    TextField(L("Ask Alena…", "Tanya Alena…"), text: $text.v, axis: .vertical).lineLimit(1...5).onSubmit { send() }
                     Button(L("Preview", "Pratinjau")) {
                         Task {
                             preview.v = await store.raw("assistant.preview", ["workspace_id": workspace.v, "include_today": include.v, "message": text.v])?["text"] as? String
                         }
                     }.disabled(text.v.isEmpty)
-                    Button(L("Send", "Kirim"), action: send).disabled(text.v.isEmpty || !store.writable)
+                    Button(L("Send", "Kirim")) { send() }.disabled(text.v.isEmpty || !store.writable)
                 }
             }
         }
@@ -91,8 +99,9 @@ struct AssistantScreen: View {
         }
     }
 
-    private func send() {
-        var params: [String: Any] = ["workspace_id": workspace.v, "message": text.v, "include_today": include.v]
+    /// `spoken`: a sentence from voice mode, which leaves whatever is being typed alone.
+    private func send(_ spoken: String? = nil) {
+        var params: [String: Any] = ["workspace_id": workspace.v, "message": spoken ?? text.v, "include_today": include.v]
         if !conversation.v.isEmpty { params["conversation_id"] = conversation.v }
         if store.string("assistant_mode") == "external_pm" {
             guard let pin = store.settings["pm_target"] as? [String: Any] else {
@@ -104,7 +113,7 @@ struct AssistantScreen: View {
         }
         Task {
             if let out = await store.raw("assistant.message", params) {
-                text.v = ""
+                if spoken == nil { text.v = "" }
                 conversation.v = out["conversation_id"] as? String ?? conversation.v
                 await store.refresh()
             }

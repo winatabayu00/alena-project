@@ -158,6 +158,11 @@ final class ContractTests: XCTestCase {
         XCTAssertFalse(isQuiet(nil, now: clock("23:30")))
     }
 
+    func testVoiceReadsProseAndSkipsCodeAndTables() {
+        let reply = "## Status\n\n**Sudah** selesai.\n\n```sh\nrm -rf x\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n- lanjut"
+        XCTAssertEqual(speakable(reply), "Status. Sudah selesai.. lanjut")
+    }
+
     @MainActor
     func testNoticesNameWhatWaitsWithoutItsContent() throws {
         let decoder = JSONDecoder()

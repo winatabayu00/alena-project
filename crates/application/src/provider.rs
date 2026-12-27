@@ -58,4 +58,22 @@ pub trait AssistantProvider: Send + Sync {
     /// Store or remove the API key in the OS secret store.
     fn set_key(&self, key: Option<&str>) -> alena_domain::Result<()>;
     fn credential_source(&self) -> &'static str;
+    /// The company that receives messages for this model.
+    fn vendor(&self, _model: Option<&str>) -> &'static str {
+        "Anthropic"
+    }
+    /// Browser sign-in for a subscription account: returns the page the owner opens.
+    fn login(&self) -> alena_domain::Result<String> {
+        Err(alena_domain::AppError::new(
+            alena_domain::Code::UnsupportedCapability,
+            "sign-in is not available",
+        ))
+    }
+    fn logout(&self) -> alena_domain::Result<()> {
+        Ok(())
+    }
+    /// Who is signed in, if anyone.
+    fn account(&self) -> Option<String> {
+        None
+    }
 }

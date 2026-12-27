@@ -11,4 +11,8 @@
   <key>NSHighResolutionCapable</key><true/>
   <key>NSCalendarsWriteOnlyAccessUsageDescription</key>
   <string>Alena adds the time blocks you create to your calendar. It does not read your events.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Alena listens only while you are in voice mode, to turn what you say into text on this Mac.</string>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>Alena turns what you say in voice mode into text on this Mac.</string>
 </dict></plist>

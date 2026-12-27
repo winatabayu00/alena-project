@@ -20,6 +20,8 @@ targets:
     settings:
       GENERATE_INFOPLIST_FILE: YES
       PRODUCT_BUNDLE_IDENTIFIER: app.alena.Alena.uitest
+      INFOPLIST_KEY_NSMicrophoneUsageDescription: Voice mode test
+      INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: Voice mode test
       PRODUCT_NAME: Alena
       PRODUCT_MODULE_NAME: Alena
   AlenaUITests:

@@ -41,6 +41,7 @@ Never allow tool approval, credential access, arbitrary command execution, arbit
 - Exception (owner decision, 27 December 2026): Claude chats that Alena itself runs may be approved in Alena, one request at a time, through the structured permission request, showing the exact input. Terminal and Herdr sessions are unchanged.
 - Owner decision, 27 December 2026: those chats start Claude Code in `auto` permission mode, so most tools run without an Alena click; only what Claude Code asks about shows a card. Never `bypassPermissions` without a new, explicit owner decision.
 - Owner decision, 27 December 2026: a chat records and updates tasks by itself, and may complete a manual task whose required steps are all checked (policy 1.1). Delegated tasks still finish only through owner review; cancel and delete stay with the owner.
+- Owner decision, 27 December 2026: the internal assistant may use the owner's ChatGPT subscription by signing in the way the Codex CLI does (its client id and headers, `chatgpt.com/backend-api/codex`). It is unofficial: it can stop working or get the account restricted. Tokens stay in the Keychain; no retry and no fallback to another provider.
 - Separate attention alerts from actionable approvals. Redact secrets. Never route approval to active pane or fallback session.
 
 ## 6. Definition of done

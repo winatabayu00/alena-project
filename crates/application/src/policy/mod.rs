@@ -119,6 +119,8 @@ const CLI_DENIED: &[&str] = &[
     "sync.configure",
     "secrets.set",
     "secrets.delete",
+    "secrets.login",
+    "secrets.logout",
     "automation.save",
     "automation.delete",
     "backup.export_encrypted",
