@@ -17,6 +17,8 @@ cp target/release/alena-voice-worker "$app/Contents/MacOS/alena-voice-worker"
 # The CLI shares the app's name apart from case, so it lives outside MacOS/.
 cp target/release/alena "$app/Contents/Resources/alena"
 cp -R prompts "$app/Contents/Resources/prompts"
+cp Cargo.lock "$app/Contents/Resources/Cargo.lock"
+cargo metadata --format-version 1 --locked | python3 -I scripts/third-party.py > "$app/Contents/Resources/THIRD_PARTY.md"
 sed "s/__VERSION__/$version/g" apps/macos/Resources/Info.plist > "$app/Contents/Info.plist"
 identity=${ALENA_SIGN_ID:-}
 if [ -z "$identity" ]; then

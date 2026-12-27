@@ -71,6 +71,10 @@ Design: `docs/superpowers/specs/2026-12-27-claude-chat-design.md`.
 
 UI tests on the final code: two (chat, settings) failed once and were not rerun; both passed on the previous revision. Not verified: Alena's MCP tools used from a chat, questions and stop through the app's own screens, the changes view, VoiceOver. Not built: notification when a chat waits for permission; paging past 500 entries.
 
+## Local voice (27–28 December 2026)
+
+M0–M3 built: verified local Indonesian voice, spoken formatting, streamed replies, auto-read, push-to-talk, hands-free. Gate: `scripts/test.sh` without UI tests. Nothing was heard or spoken during testing; per-feature status and the owner checklist are in [voice-status.md](voice-status.md).
+
 ## Phases
 
 | Phase | Status | What is left |
