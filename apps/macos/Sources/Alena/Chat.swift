@@ -437,7 +437,16 @@ struct ChatScreen: View {
     }
 
     private func bubble(_ text: String, mine: Bool) -> some View {
-        Text(verbatim: text).textSelection(.enabled)
+        Group {
+            // The owner's own words are shown as typed.
+            if mine { Text(verbatim: text).textSelection(.enabled) } else { MarkdownText(source: text) }
+        }
+            .contextMenu {
+                Button(L("Copy message", "Salin pesan")) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(text, forType: .string)
+                }
+            }
             .padding(10)
             .background(mine ? Color.accentColor.opacity(0.25) : Theme.elevated, in: RoundedRectangle(cornerRadius: 10))
             .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)

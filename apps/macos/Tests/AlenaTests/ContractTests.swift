@@ -157,21 +157,31 @@ final class ContractTests: XCTestCase {
         XCTAssertFalse(isQuiet(night, now: clock("12:00")))
         XCTAssertFalse(isQuiet(nil, now: clock("23:30")))
     }
-}
-
-private actor Order {
-    var items: [String] = []
-    func add(_ item: String) { items.append(item) }
 
     @MainActor
     func testNoticesNameWhatWaitsWithoutItsContent() throws {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
-        let run = try decoder.decode(Run.self, from: Data(#"{"id":"r","task_id":"t","state":"reported","version":1,"task_title":"SECRET","task_status":"awaiting_review","latest_report_id":"p1"}"#.utf8))
+        let run = try decoder.decode(Run.self, from: Data(#"{"id":"r","task_id":"t","state":"reported","version":1,"task_title":"SECRET","task_status":"awaiting_review","latest_report_id":"p1","created_at":"2026-12-27T00:00:00Z"}"#.utf8))
         let notices = attentionNotices(approvals: [], runs: [run], agents: [])
         XCTAssertEqual(notices.map(\.id), ["review-p1"])
         XCTAssertEqual(notices.first?.screen, .agents)
         XCTAssertFalse(notices.first?.body.contains("SECRET") ?? true)
     }
 
+    func testChatMarkdownBecomesBlocksAndLinksShowTheirAddress() {
+        let source = "## Title\n- one\n  2. two\nplain **bold**\n\n```sh\n- not a list\n```\n| a | b |\n```\nunclosed"
+        XCTAssertEqual(markdownBlocks(source), [
+            .heading("Title"), .item(marker: "•", depth: 0, text: "one"), .item(marker: "2.", depth: 1, text: "two"),
+            .text("plain **bold**"), .code("- not a list"), .code("| a | b |"), .code("unclosed"),
+        ])
+        let link = markdownInline("[safe](https://evil.example)")
+        XCTAssertEqual(String(link.characters), "safe (https://evil.example)")
+        XCTAssertTrue(link.runs.allSatisfy { $0.link == nil })
+    }
+}
+
+private actor Order {
+    var items: [String] = []
+    func add(_ item: String) { items.append(item) }
 }
