@@ -214,10 +214,17 @@ struct SettingsScreen: View {
                   url.scheme == "https" else { return }
             NSWorkspace.shared.open(url)
             // The daemon waits five minutes for the browser; show the result when it lands.
+            account.v = ""
             for _ in 0..<100 where account.v.isEmpty {
                 try? await Task.sleep(for: .seconds(3))
                 await loadAccount()
             }
+            guard !account.v.isEmpty else { return }
+            if !usesChatGPT {
+                model.v = "gpt-5.6-terra"
+                set("assistant_provider", ["model": model.v] as Any)
+            }
+            set("assistant_mode", "internal")
         }
     }
 
@@ -228,6 +235,15 @@ struct SettingsScreen: View {
                 Text(L("External PM (a coding agent session)", "PM eksternal (sesi coding agent)")).tag("external_pm")
                 Text(L("Internal (Claude API or ChatGPT)", "Internal (API Claude atau ChatGPT)")).tag("internal")
             }
+            HStack {
+                Button(L("Sign in with ChatGPT", "Login dengan ChatGPT")) { signIn() }
+                Button(L("Sign out", "Keluar")) { Task { await store.send("secrets.logout"); await loadAccount() } }
+                    .disabled(account.v.isEmpty)
+                Text(account.v.isEmpty
+                     ? L("Not signed in.", "Belum login.")
+                     : L("Signed in as \(account.v).", "Login sebagai \(account.v).")).font(.caption)
+            }
+            Text(L("Signing in switches the assistant to ChatGPT. Unofficial: it signs in the way the Codex CLI does, so OpenAI may change it or restrict the account. Messages go to OpenAI.", "Login akan memindahkan asisten ke ChatGPT. Tidak resmi: login meniru Codex CLI, jadi OpenAI bisa mengubahnya atau membatasi akun. Pesan dikirim ke OpenAI.")).font(.caption).foregroundStyle(.orange)
             if store.string("assistant_mode") == "external_pm" {
                 Picker(L("PM session", "Sesi PM"), selection: Binding(
                     get: { (store.settings["pm_target"] as? [String: Any])?["agent_session_id"] as? String ?? "" },
@@ -271,17 +287,7 @@ struct SettingsScreen: View {
                         .accessibilityLabel(L("Model name", "Nama model"))
                     Button(L("Save", "Simpan")) { set("assistant_provider", model.v.isEmpty ? NSNull() : ["model": model.v] as Any) }
                 }
-                if usesChatGPT {
-                    HStack {
-                        Button(L("Sign in with ChatGPT", "Login dengan ChatGPT")) { signIn() }
-                        Button(L("Sign out", "Keluar")) { Task { await store.send("secrets.logout"); await loadAccount() } }
-                            .disabled(account.v.isEmpty)
-                    }
-                    Text(account.v.isEmpty
-                         ? L("Not signed in.", "Belum login.")
-                         : L("Signed in as \(account.v).", "Login sebagai \(account.v).")).font(.caption)
-                    Text(L("Unofficial: this signs in the way the Codex CLI does. OpenAI may change it or restrict the account. Messages go to OpenAI.", "Tidak resmi: login meniru Codex CLI. OpenAI bisa mengubahnya atau membatasi akun. Pesan dikirim ke OpenAI.")).font(.caption).foregroundStyle(.orange)
-                } else {
+                if !usesChatGPT {
                     HStack {
                         SecureField(L("Anthropic API key (stored in Keychain)", "API key Anthropic (disimpan di Keychain)"), text: $apiKey.v)
                             .accessibilityLabel(L("Anthropic API key (stored in Keychain)", "API key Anthropic (disimpan di Keychain)"))
