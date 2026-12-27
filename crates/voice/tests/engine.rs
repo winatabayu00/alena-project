@@ -1,0 +1,151 @@
+//! Install verification and worker supervision, with tiny fake assets and a scripted worker.
+
+use alena_application::voice::VoiceEngine;
+use alena_voice::{Asset, Engine, Model, Store};
+use sha2::{Digest, Sha256};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+fn asset(dir: &Path, name: &str) -> Asset {
+    let bytes = std::fs::read(dir.join(name)).unwrap();
+    Asset {
+        name: name.into(),
+        url: "https://invalid.invalid/".into(),
+        sha256: Sha256::digest(&bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect(),
+        bytes: bytes.len() as u64,
+    }
+}
+
+fn source(dir: &Path) -> Model {
+    std::fs::write(dir.join("m.onnx"), b"weights").unwrap();
+    std::fs::write(
+        dir.join("m.json"),
+        br#"{"espeak":{"voice":"id"},"audio":{"sample_rate":22050},"phoneme_id_map":{"a":[1],"ai":[2]}}"#,
+    )
+    .unwrap();
+    std::fs::create_dir(dir.join("espeak-ng-data")).unwrap();
+    std::fs::write(dir.join("espeak-ng-data/id_dict"), b"d").unwrap();
+    let tar = std::process::Command::new("/usr/bin/tar")
+        .args(["-cjf", "e.tar.bz2", "espeak-ng-data"])
+        .current_dir(dir)
+        .status()
+        .unwrap();
+    assert!(tar.success());
+    Model {
+        id: "fake".into(),
+        name: "Fake".into(),
+        revision: "r1".into(),
+        locale: "id-ID".into(),
+        license: "none".into(),
+        model: asset(dir, "m.onnx"),
+        config: asset(dir, "m.json"),
+        espeak: asset(dir, "e.tar.bz2"),
+    }
+}
+
+/// A worker that answers one request with `reply`, using shell builtins only.
+fn script(dir: &Path, body: &str) -> PathBuf {
+    let path = dir.join("worker.sh");
+    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+struct Setup {
+    _dir: tempfile::TempDir,
+    data: PathBuf,
+    from: String,
+    model: Model,
+    dir: PathBuf,
+}
+
+fn setup() -> Setup {
+    let dir = tempfile::tempdir().unwrap();
+    let from = dir.path().join("src");
+    std::fs::create_dir(&from).unwrap();
+    let model = source(&from);
+    Setup {
+        data: dir.path().join("data"),
+        from: from.to_str().unwrap().into(),
+        model,
+        dir: dir.path().into(),
+        _dir: dir,
+    }
+}
+
+fn engine(s: &Setup, body: &str) -> Engine {
+    let store = Store::new(&s.data, vec![s.model.clone()]);
+    Engine::with(store, script(&s.dir, body), Duration::from_secs(2))
+}
+
+const GOOD: &str =
+    r#"while read -r line; do echo '{"sample_rate":22050,"bytes":4}'; printf 'abcd'; done"#;
+
+#[tokio::test]
+async fn installs_verified_files_and_speaks() {
+    let s = setup();
+    let e = engine(&s, GOOD);
+    let missing = e.synthesize("fake", "halo", 1.0).await.unwrap_err();
+    assert!(
+        missing.message.contains("VOICE_MODEL_MISSING"),
+        "{missing:?}"
+    );
+    e.prepare("fake", Some(&s.from)).await.unwrap();
+    assert_eq!(e.models().await[0]["installed"], true);
+    let dir = s.data.join("voice/models/fake/r1");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("tokens.txt")).unwrap(),
+        "a 1\n"
+    );
+    for _ in 0..2 {
+        let (rate, pcm) = e.synthesize("fake", "halo", 1.0).await.unwrap();
+        assert_eq!((rate, pcm.as_slice()), (22050, &b"abcd"[..]));
+    }
+    e.remove("fake").await.unwrap();
+    assert_eq!(e.models().await[0]["installed"], false);
+}
+
+#[tokio::test]
+async fn a_wrong_file_is_never_installed_and_a_changed_one_is_quarantined() {
+    let mut s = setup();
+    let good = s.model.model.sha256.clone();
+    s.model.model.sha256 = "0".repeat(64);
+    let e = engine(&s, GOOD);
+    let bad = e.prepare("fake", Some(&s.from)).await.unwrap_err();
+    assert!(bad.message.contains("VOICE_MODEL_CORRUPT"), "{bad:?}");
+    assert_eq!(e.models().await[0]["installed"], false);
+    assert!(!s.data.join("voice/downloads/fake").exists());
+
+    s.model.model.sha256 = good;
+    let e = engine(&s, GOOD);
+    e.prepare("fake", Some(&s.from)).await.unwrap();
+    std::fs::write(s.data.join("voice/models/fake/r1/model.onnx"), b"tampered").unwrap();
+    let bad = e.synthesize("fake", "halo", 1.0).await.unwrap_err();
+    assert!(bad.message.contains("VOICE_MODEL_CORRUPT"), "{bad:?}");
+    assert!(s.data.join("voice/quarantine/fake/model.onnx").exists());
+}
+
+#[tokio::test]
+async fn a_crashing_hanging_or_oversized_worker_is_contained() {
+    let s = setup();
+    engine(&s, GOOD)
+        .prepare("fake", Some(&s.from))
+        .await
+        .unwrap();
+    for (body, reason) in [
+        ("exit 1", "VOICE_ENGINE_CRASHED"),
+        ("read -r a; read -r b", "VOICE_TIMEOUT"),
+        (
+            r#"read -r a; echo '{"sample_rate":22050,"bytes":999999999}'"#,
+            "VOICE_ENGINE_CRASHED",
+        ),
+    ] {
+        let e = engine(&s, body);
+        let out = e.synthesize("fake", "halo", 1.0).await.unwrap_err();
+        assert!(out.message.contains(reason), "{body}: {out:?}");
+    }
+}

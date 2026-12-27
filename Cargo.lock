@@ -178,6 +178,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "alena-voice"
+version = "0.1.0"
+dependencies = [
+ "alena-application",
+ "alena-domain",
+ "async-trait",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "alena-voice-worker"
 version = "0.1.0"
 dependencies = [
@@ -197,6 +212,7 @@ dependencies = [
  "alena-runtime-extra",
  "alena-runtime-herdr",
  "alena-storage",
+ "alena-voice",
  "serde_json",
  "tempfile",
  "tokio",

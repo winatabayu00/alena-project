@@ -46,6 +46,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         chat.program = claude.program.clone();
     }
     app.set_brainstormer(Arc::new(claude));
+    // The worker sits beside the daemon, in a build folder and in the bundle alike.
+    let worker_path = std::env::current_exe()?.with_file_name("alena-voice-worker");
+    app.set_voice_engine(Arc::new(alena_voice::Engine::new(
+        &app.data_dir,
+        worker_path,
+    )));
     app.set_chat_engine(Arc::new(chat));
     let worker = app.clone();
     tokio::spawn(async move {

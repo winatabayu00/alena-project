@@ -1,0 +1,162 @@
+//! One worker at a time. A fault or timeout kills it; the next request starts a fresh one.
+
+use crate::fail;
+use crate::store::{Model, Store};
+use alena_application::voice::VoiceEngine;
+use alena_domain::Result;
+use async_trait::async_trait;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use tokio::sync::Mutex;
+
+/// Longer than any 400-character segment needs, model load included.
+const TIMEOUT: Duration = Duration::from_secs(30);
+/// About 90 seconds of 22 kHz audio; also keeps a base64 reply under the 8 MiB frame.
+const MAX_PCM: u64 = 4 * 1024 * 1024;
+const IDLE: Duration = Duration::from_secs(120);
+
+struct Worker {
+    model: String,
+    child: Child,
+    input: ChildStdin,
+    output: BufReader<ChildStdout>,
+    used: Instant,
+}
+
+pub struct Engine {
+    pub store: Store,
+    program: PathBuf,
+    timeout: Duration,
+    worker: Mutex<Option<Worker>>,
+}
+
+impl Engine {
+    pub fn new(data_dir: &Path, program: PathBuf) -> Engine {
+        Engine::with(Store::new(data_dir, vec![Model::nina()]), program, TIMEOUT)
+    }
+
+    pub fn with(store: Store, program: PathBuf, timeout: Duration) -> Engine {
+        Engine {
+            store,
+            program,
+            timeout,
+            worker: Mutex::new(None),
+        }
+    }
+
+    fn start(&self, id: &str) -> Result<Worker> {
+        let ready = self.store.ready(id)?;
+        let mut child = Command::new(&self.program)
+            .args([&ready.model, &ready.tokens, &ready.espeak])
+            // Nothing of the daemon's environment reaches the worker.
+            .env_clear()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|_| fail("VOICE_ENGINE_CRASHED", "the voice worker did not start"))?;
+        let input = child.stdin.take().expect("piped");
+        let output = BufReader::new(child.stdout.take().expect("piped"));
+        Ok(Worker {
+            model: id.into(),
+            child,
+            input,
+            output,
+            used: Instant::now(),
+        })
+    }
+}
+
+async fn ask(w: &mut Worker, text: &str, speed: f32) -> Option<(u32, Vec<u8>)> {
+    let line = format!("{}\n", serde_json::json!({ "text": text, "speed": speed }));
+    w.input.write_all(line.as_bytes()).await.ok()?;
+    w.input.flush().await.ok()?;
+    let mut header = String::new();
+    (&mut w.output)
+        .take(1024)
+        .read_line(&mut header)
+        .await
+        .ok()?;
+    let header: serde_json::Value = serde_json::from_str(&header).ok()?;
+    let rate = u32::try_from(header["sample_rate"].as_u64()?).ok()?;
+    let bytes = header["bytes"].as_u64()?;
+    if !(8_000..=48_000).contains(&rate) || bytes > MAX_PCM || bytes % 2 != 0 {
+        return None;
+    }
+    let mut pcm = vec![0; bytes as usize];
+    w.output.read_exact(&mut pcm).await.ok()?;
+    Some((rate, pcm))
+}
+
+#[async_trait]
+impl VoiceEngine for Engine {
+    async fn models(&self) -> Vec<serde_json::Value> {
+        self.store
+            .catalog
+            .iter()
+            .map(|m| {
+                serde_json::json!({
+                    "id": m.id, "name": m.name, "revision": m.revision, "locale": m.locale,
+                    "license": m.license,
+                    "bytes": m.model.bytes + m.config.bytes + m.espeak.bytes,
+                    "installed": self.store.installed(m),
+                })
+            })
+            .collect()
+    }
+
+    async fn prepare(&self, id: &str, from_dir: Option<&str>) -> Result<()> {
+        // One install at a time, and never under a running worker.
+        let mut worker = self.worker.lock().await;
+        *worker = None;
+        self.store.prepare(id, from_dir).await
+    }
+
+    async fn remove(&self, id: &str) -> Result<()> {
+        let mut worker = self.worker.lock().await;
+        *worker = None;
+        self.store.remove(id)
+    }
+
+    async fn synthesize(&self, id: &str, text: &str, speed: f32) -> Result<(u32, Vec<u8>)> {
+        let mut slot = self.worker.lock().await;
+        let alive = slot
+            .as_mut()
+            .is_some_and(|w| w.model == id && matches!(w.child.try_wait(), Ok(None)));
+        if !alive {
+            *slot = None;
+            *slot = Some(self.start(id)?);
+        }
+        let w = slot.as_mut().expect("just started");
+        match tokio::time::timeout(self.timeout, ask(w, text, speed)).await {
+            Ok(Some(audio)) => {
+                w.used = Instant::now();
+                Ok(audio)
+            }
+            Ok(None) => {
+                *slot = None;
+                Err(fail(
+                    "VOICE_ENGINE_CRASHED",
+                    "the voice worker failed; try again",
+                ))
+            }
+            Err(_) => {
+                *slot = None;
+                Err(fail("VOICE_TIMEOUT", "the voice took too long"))
+            }
+        }
+    }
+
+    async fn tick(&self) {
+        // A synthesis in flight holds the lock and is not idle.
+        if let Ok(mut slot) = self.worker.try_lock() {
+            if slot.as_ref().is_some_and(|w| w.used.elapsed() > IDLE) {
+                *slot = None;
+            }
+        }
+    }
+}
