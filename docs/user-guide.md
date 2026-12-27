@@ -41,6 +41,8 @@ In Settings, **Profile** changes what is shown first: marketing and design hide 
 ### Tools menu
 **Tools** in the widget holds a month calendar (tasks on their due or planned day, and time blocks) and **Quick links**: web addresses, or files and apps picked with **File or app…**. **Targets** show achieved against target; type the new figure and press Return. **Palettes** hold colours: pick one, **Add colour**, click a swatch to copy its code, right-click to remove it. **Moodboard** shows the pictures of a folder you choose; they are not copied or sent anywhere. With a project selected the tools show that project's items and the ones for all projects.
 
+**MCP** (developer profile) lists the user-wide MCP servers of Claude Code and Codex without starting them; secret values are never shown. To add or remove one, press **Preview**, check the command and the file it changes, then **Apply**. The file is copied to the `mcp-backups` folder in Alena's data folder first.
+
 ### Send a plan to Claude
 When you have settled what to do, say so ("fix, kerjakan"). The assistant writes a plan card you can edit; **Send to Claude** starts a Claude chat in that project with it. Nothing is sent without the click, and the project folder must already be trusted in **Chat**. While the card is open, Alena says when Claude needs your permission and when it has finished.
 

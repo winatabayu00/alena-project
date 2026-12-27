@@ -18,7 +18,8 @@ final class ContractTests: XCTestCase {
         home = URL(fileURLWithPath: "/tmp/al-swift-\(UUID().uuidString.prefix(8))", isDirectory: true)
         daemon = Process()
         daemon.executableURL = binary
-        daemon.environment = ["ALENA_HOME": home.path, "HOME": NSHomeDirectory()]
+        // The MCP hub must not read the owner's Claude or Codex configuration from a test.
+        daemon.environment = ["ALENA_HOME": home.path, "HOME": NSHomeDirectory(), "CLAUDE_CONFIG_DIR": home.path, "CODEX_HOME": home.path]
         daemon.standardError = FileHandle.nullDevice
         try daemon.run()
         for _ in 0..<100 where !FileManager.default.fileExists(atPath: home.appendingPathComponent("alenad.sock").path) {
@@ -104,6 +105,8 @@ final class ContractTests: XCTestCase {
         XCTAssertEqual(palettes.items.first?.data.colors, ["#A0B1C2"])
         _ = try await rpc.call("settings.update", ["key": "moodboard", "value": ["all": "/tmp"]])
 
+        _ = try await get(McpList.self, "mcp.list")
+
         let spaces = try await get(Page<Workspace>.self, "workspaces.list")
         XCTAssertEqual(spaces.items.count, 2)
         let today = try await get(TaskList.self, "tasks.list", ["view": "today"])
@@ -179,6 +182,11 @@ final class ContractTests: XCTestCase {
         XCTAssertEqual(grid.count, 42)
         XCTAssertEqual(grid.prefix { $0 == nil }.count, 6)
         XCTAssertEqual(grid.compactMap { $0 }.count, 31)
+    }
+
+    func testMcpInputIsSplitIntoParts() {
+        XCTAssertEqual(mcpLines(" -y \n\n pkg name \n"), ["-y", "pkg name"])
+        XCTAssertEqual(mcpEnv("A=1\nB=x=y\nbroken"), ["A": "1", "B": "x=y"])
     }
 
     func testEveryThemeKeepsTextReadable() {

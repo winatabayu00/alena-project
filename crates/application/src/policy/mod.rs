@@ -117,6 +117,7 @@ const CLI_DENIED: &[&str] = &[
     "grants.remove_inactive",
     "automation.enable",
     "sync.configure",
+    "mcp.apply",
     "tools_data.save",
     "tools_data.delete",
     "secrets.set",
