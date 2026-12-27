@@ -27,7 +27,7 @@ pub struct ClaudeCli {
 }
 
 /// An app opened from Finder has a bare PATH, so look where Claude Code installs itself first.
-fn find() -> Option<PathBuf> {
+pub(crate) fn find() -> Option<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let own = [".local/bin", ".volta/bin", ".bun/bin", ".npm-global/bin"]
         .iter()

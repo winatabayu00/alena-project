@@ -46,8 +46,12 @@ struct MainView: View {
         .frame(minWidth: 820, minHeight: 520)
         .tint(accent)
         .preferredColorScheme(.dark)
-        .onAppear { AppModel.shared.openMainWindow = { openWindow(id: "main") } }
-        .onReceive(NotificationCenter.default.publisher(for: .alenaShowScreen)) { selection.v = $0.object as? SidebarItem }
+        .onAppear {
+            AppModel.shared.openMainWindow = { openWindow(id: "main") }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .alenaShowScreen)) {
+            selection.v = $0.object as? SidebarItem
+        }
     }
 
     @ViewBuilder private var detail: some View {

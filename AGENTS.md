@@ -38,6 +38,7 @@ Never allow tool approval, credential access, arbitrary command execution, arbit
 - Revalidate target and pending prompt before sending. Changed, absent, ambiguous, unsupported, expired or disconnected → do not send. Show Open terminal instead.
 - Deny by default; no reusable blanket approvals; one decision, one send claim. Record transport outcome (including unknown) separately from user decision.
 - Do not bypass provider's own runtime permission hooks, endorse elevated actions automatically or add allow-always hotkeys. Keep dangerous actions in native agent terminal unless specific structured bridge and policy were verified.
+- Exception (owner decision, 27 December 2026): Claude chats that Alena itself runs may be approved in Alena, one request at a time, through the structured permission request, showing the exact input. Terminal and Herdr sessions are unchanged.
 - Separate attention alerts from actionable approvals. Redact secrets. Never route approval to active pane or fallback session.
 
 ## 6. Definition of done
@@ -46,6 +47,8 @@ Never allow tool approval, credential access, arbitrary command execution, arbit
 - UI reachable, interactive, keyboard accessible, no dummy actions or status hallucinations.
 - Docs/contracts/ADR and sample configuration updated. No credentials, tokens, raw terminal secrets, or personal files committed.
 - Keep PR scope small. Deliver changelog, evidence, remaining gaps. Do not suppress unrelated failures or mark tests passed when unavailable.
+
+- Testing is about function (owner decision, 27 December 2026): the default gate is `scripts/test.sh` without screen control. Run the UI tests (`ALENA_UI_TESTS=1`) only when the owner asks, and say when they were not run.
 
 ## 6a. Replacing an old build
 - When a newer Alena build is made for the owner's Mac, the old one is removed, not kept beside it: quit the old app, stop the old `alenad`, replace the old `.app` and `.dmg`, then start the new app. Only one version is installed and running.

@@ -207,6 +207,76 @@ fn report_instructions(run_id: &str, task_id: &str) -> String {
     )
 }
 
+/// A chat takes a task: the same run, report and review as a dispatched agent. The chat stands in
+/// as an agent session under a connection no runtime watches. Returns what to add to the message.
+pub(crate) async fn assign_chat(
+    app: &App,
+    ctx: &mut Ctx<'_>,
+    chat: &str,
+    workspace: &str,
+    task_id: &str,
+    expected_version: i64,
+) -> Result<String> {
+    let task = tasks::find(ctx, task_id).await?;
+    if task.i("version") != expected_version {
+        return Err(AppError::conflict(task.i("version")));
+    }
+    if TaskKind::parse(task.s("kind"))? != TaskKind::Delegated
+        || task.s("workspace_id") != workspace
+    {
+        return Err(AppError::transition(
+            "Only this project's delegated tasks can be sent to its chat",
+        ));
+    }
+    let busy = count(ctx.tx, &format!("SELECT COUNT(*) FROM task_runs WHERE (task_id=? OR agent_session_id=?) AND state IN {ACTIVE}"),
+        &[json!(task_id), json!(chat)]).await?;
+    if busy > 0 {
+        return Err(AppError::transition(
+            "The task or the chat already has an active run",
+        ));
+    }
+    let now = ctx.stamp();
+    exec(
+        ctx.tx,
+        "INSERT OR IGNORE INTO runtime_connections(id,kind,name,endpoint_ref,generation,status,created_at,updated_at) \
+         VALUES('alena-chat','alena','Alena','','alena-chat','online',?,?)",
+        &[now.clone(), now.clone()],
+    )
+    .await?;
+    exec(
+        ctx.tx,
+        "INSERT OR IGNORE INTO agent_sessions(id,connection_id,external_session_id,external_pane_id,occupant_key,\
+         connection_generation,provider,display_name,observed_state,observed_at,created_at,updated_at) \
+         VALUES(?,'alena-chat','chat',?,?,'alena-chat','claude','Alena chat','idle',?,?,?)",
+        &[json!(chat), json!(chat), json!(chat), now.clone(), now.clone(), now.clone()],
+    )
+    .await?;
+    let run_id = new_id();
+    exec(
+        ctx.tx,
+        "INSERT INTO task_runs(id,task_id,agent_session_id,target_fingerprint,state,created_at,updated_at) VALUES(?,?,?,'chat','assigned',?,?)",
+        &[json!(run_id), json!(task_id), json!(chat), now.clone(), now],
+    )
+    .await?;
+    tasks::apply(ctx, &task, TaskEvent::Dispatch, json!({ "run_id": run_id })).await?;
+    enroll(app, ctx, &run_id).await?;
+    ctx.emit(
+        "run.changed",
+        "run",
+        &run_id,
+        1,
+        Some(workspace),
+        json!({ "state": "assigned", "task_id": task_id }),
+    )
+    .await?;
+    let cli = crate::auth::shell_quote(&crate::auth::cli_path());
+    Ok(format!(
+        "\n\n---\nAlena run {run_id} (task {task_id}). Report with:\n  {cli} agent report --run {run_id} --seq 1 --kind progress --summary \"...\"\n\
+         Finish with --kind completion --outcome success|partial|failure|unknown.\n\
+         A report never completes the task; the owner reviews it."
+    ))
+}
+
 /// The credential goes to a private file, never into a prompt, argv or log.
 async fn enroll(app: &App, ctx: &mut Ctx<'_>, run_id: &str) -> Result<String> {
     let secret = new_secret()?;

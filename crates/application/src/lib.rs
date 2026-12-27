@@ -6,6 +6,7 @@ mod attachments;
 pub mod auth;
 mod automation;
 pub mod brainstorm;
+pub mod chat;
 mod data;
 mod orchestrator;
 pub mod policy;
@@ -72,6 +73,13 @@ pub struct App {
     brainstormer: std::sync::OnceLock<std::sync::Arc<dyn brainstorm::Brainstormer>>,
     /// Workspaces with a brainstorm turn in flight.
     brainstorming: std::sync::Mutex<std::collections::HashSet<String>>,
+    chat_engine: std::sync::OnceLock<std::sync::Arc<dyn chat::ChatEngine>>,
+    chats: Mutex<std::collections::HashMap<String, chat::Live>>,
+    chat_limits: std::sync::OnceLock<(
+        std::time::Duration,
+        std::time::Duration,
+        std::time::Duration,
+    )>,
     /// Connection generations that already have a sync loop.
     pub(crate) looping: std::sync::Mutex<std::collections::HashSet<String>>,
     pub(crate) adapters:
@@ -220,6 +228,9 @@ impl App {
             provider: Default::default(),
             brainstormer: Default::default(),
             brainstorming: Default::default(),
+            chat_engine: Default::default(),
+            chats: Default::default(),
+            chat_limits: Default::default(),
             looping: Default::default(),
             adapters: Default::default(),
             db: RwLock::new(db),
@@ -382,6 +393,12 @@ impl App {
             policy::authorize(actor, method)?;
             return self.brainstorm(actor, params).await;
         }
+        if method.starts_with("chat.") {
+            if let Some(o) = params.as_object_mut() {
+                o.remove("idempotency_key");
+            }
+            return self.chat(actor, method, params).await;
+        }
         if method == "agents.screen" {
             if let Some(o) = params.as_object_mut() {
                 o.remove("idempotency_key");
@@ -424,6 +441,7 @@ impl App {
             tx.commit().await?;
         }
         self.supervise_runtimes().await?;
+        self.drain_chats().await?;
         self.run_jobs().await?;
         self.run_automation().await
     }
@@ -578,6 +596,8 @@ impl App {
             &[],
         )
         .await?;
-        Ok(())
+        drop(c);
+        drop(db);
+        self.recover_chats().await
     }
 }

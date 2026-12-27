@@ -26,6 +26,8 @@ const EXPORTED: &[&str] = &[
     "focus_sessions",
     "time_blocks",
     "memory_facts",
+    "chat_sessions",
+    "chat_items",
     "attachments",
 ];
 
@@ -158,6 +160,7 @@ impl App {
             }
         }
         self.adapters.write().await.clear();
+        self.chats.lock().await.clear();
         self.ensure_inbox().await?;
         *self.epoch.write().await = new_id();
         Ok(json!({ "deleted": true }))

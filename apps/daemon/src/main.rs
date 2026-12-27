@@ -39,11 +39,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }));
     app.set_provider(Arc::new(alena_assistant::Claude));
     let mut claude = alena_assistant::ClaudeCli::default();
+    let mut chat = alena_assistant::ClaudeChat::default();
     // UI tests stand in a script for Claude; a release build cannot be redirected this way.
     if cfg!(debug_assertions) {
         claude.program = std::env::var_os("ALENA_CLAUDE_PATH").map(Into::into);
+        chat.program = claude.program.clone();
     }
     app.set_brainstormer(Arc::new(claude));
+    app.set_chat_engine(Arc::new(chat));
     let worker = app.clone();
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_millis(500));

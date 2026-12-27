@@ -46,7 +46,16 @@
         "brainstorm.send",
         "assistant.check",
         "grants.renew",
-        "grants.remove_inactive"
+        "grants.remove_inactive",
+        "chat.list",
+        "chat.trust",
+        "chat.start",
+        "chat.get",
+        "chat.send",
+        "chat.answer",
+        "chat.stop",
+        "chat.delete",
+        "chat.changes"
       ]
     },
     {

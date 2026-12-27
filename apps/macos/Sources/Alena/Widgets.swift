@@ -55,8 +55,10 @@ struct WidgetHost: View {
                 Spacer()
                 ProjectMenu()
                 if !controller.project.isEmpty {
-                    Button(L("Brainstorm", "Brainstorm")) { controller.brainstorming = true }
+                    Button(L("Brainstorm", "Brainstorm")) { (controller.chatFull, controller.brainstorming) = (false, true) }
                         .accessibilityIdentifier("brainstorm-open")
+                    Button(L("Chat", "Chat")) { (controller.brainstorming, controller.chatFull) = (false, true) }
+                        .accessibilityIdentifier("chat-open")
                 }
                 trailing
                 if hovering.v {
@@ -146,11 +148,13 @@ final class WidgetController: NSObject, ObservableObject, NSWindowDelegate {
     @Published var project = UserDefaults.standard.string(forKey: "project") ?? "" {
         didSet {
             UserDefaults.standard.set(project, forKey: "project")
-            if project != oldValue { brainstorming = false }
+            if project != oldValue { (brainstorming, chatFull) = (false, false) }
         }
     }
     /// The brainstorm screen covers the widget while this is on.
     @Published var brainstorming = false
+    /// The chat fills the widget while this is on.
+    @Published var chatFull = false
     private var talks: [String: Brainstorm] = [:]
 
     func talk(_ project: String) -> Brainstorm {
@@ -267,7 +271,7 @@ final class WidgetController: NSObject, ObservableObject, NSWindowDelegate {
 
     /// Clicking a menu shows its view, bringing the assistant widget back if it was hidden.
     func open(_ route: Route) {
-        brainstorming = false
+        (brainstorming, chatFull) = (false, false)
         self.route = route
         if !isShown(.assistant) { setShown(.assistant, true) }
     }
