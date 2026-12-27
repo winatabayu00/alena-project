@@ -215,6 +215,17 @@ public struct Message: Decodable, Identifiable, Sendable {
     public let status: String
     /// Why it failed, or why the outcome is unknown.
     public let error: String?
+    /// What the assistant did while answering this owner message.
+    public let steps: [AssistantStep]?
+}
+
+public struct AssistantStep: Decodable, Hashable, Sendable {
+    public let tool: String
+    public let target: String
+
+    public init(tool: String, target: String) {
+        (self.tool, self.target) = (tool, target)
+    }
 }
 
 public struct ConversationDetail: Decodable, Sendable { public let messages: [Message] }

@@ -63,3 +63,6 @@ No model required. Input local date, timezone, workspace filters. Resolve start/
 - Decisions: 1 approve once, none pending. Delivery confirmed.
 - Agent report: 18 tests asserted passed, macOS test not run.
 - Next actions: review Asterion; confirm unverified macOS coverage.
+
+## Project audit (read only)
+With the owner's consent per project (`assistant_repo` setting: workspace id to folder), the internal assistant also gets `repo_list`, `repo_search`, `repo_read` and `repo_git` (`crates/application/src/repo.rs`). Scope is the files `git ls-files` lists in that folder, without credential-named files and symlinks leading outside. Output is redacted and capped. A turn may take 30 tool steps (`max_repo_steps_per_turn`); each is stored on the owner message and emitted as `message.step`.

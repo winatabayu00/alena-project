@@ -8,6 +8,7 @@ enum SidebarItem: Hashable {
 
 struct MainView: View {
     @EnvironmentObject var store: AppStore
+    @EnvironmentObject var widgets: WidgetController
     @Environment(\.openWindow) private var openWindow
     @StateObject private var selection = Box<SidebarItem?>(.today)
 
@@ -39,6 +40,17 @@ struct MainView: View {
             }
             .scrollContentBackground(.hidden)
             .background(Theme.panel)
+            .toolbar {
+                let shown = !widgets.hidden && widgets.isShown(.assistant)
+                Button(shown ? L("Hide widget", "Sembunyikan widget") : L("Show widget", "Tampilkan widget"),
+                       systemImage: shown ? "rectangle.on.rectangle.slash" : "rectangle.on.rectangle") {
+                    widgets.hidden = false
+                    widgets.setShown(.assistant, !shown)
+                }
+                .labelStyle(.titleAndIcon)
+                .accessibilityIdentifier("widget-toggle")
+                .disabled(!store.writable)
+            }
         }
         .sheet(isPresented: Binding(get: { store.connection == .online && !store.demo && !store.flag("onboarded") }, set: { _ in })) {
             Onboarding().environmentObject(store)

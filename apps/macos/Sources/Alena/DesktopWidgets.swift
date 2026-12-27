@@ -83,7 +83,7 @@ struct AssistantWidget: View {
         }
         .sheet(isPresented: $widgets.asking) {
             VStack {
-                AssistantScreen(compact: true, listening: widgets.askByVoice)
+                AssistantScreen(compact: true, project: widgets.project, listening: widgets.askByVoice)
                 Button(L("Close", "Tutup")) { widgets.asking = false }.keyboardShortcut(.cancelAction).padding(.bottom, 12)
             }
             .frame(width: 460, height: 520).environmentObject(store)

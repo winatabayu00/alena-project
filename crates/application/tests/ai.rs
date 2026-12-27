@@ -562,3 +562,100 @@ async fn only_the_owner_window_can_check_the_provider() {
         Code::Forbidden
     );
 }
+
+#[tokio::test]
+async fn repo_tools_need_consent_stay_in_the_project_and_report_each_step() {
+    let h = Harness::new().await;
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("private.txt"), "needle outside").unwrap();
+    std::os::unix::fs::symlink(outside.path().join("private.txt"), root.join("link.txt")).unwrap();
+    for (name, text) in [
+        ("app.rs", "fn needle() {}\nlet password=hunter2hunter2;\n"),
+        (".env", "needle=in-env\n"),
+        ("ignored.txt", "needle ignored\n"),
+        (".gitignore", "ignored.txt\n"),
+    ] {
+        std::fs::write(root.join(name), text).unwrap();
+    }
+    assert!(std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(root)
+        .status()
+        .unwrap()
+        .success());
+    let w = h
+        .ok(
+            "workspaces.create",
+            json!({ "name": "Audit", "mode": "project", "local_path": root.to_str().unwrap() }),
+        )
+        .await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Without consent the model is not offered the tools and cannot use them.
+    h.model
+        .lock()
+        .unwrap()
+        .steps
+        .push_back(tool("repo_search", json!({ "text": "needle" })));
+    internal(&h, &w, "audit").await;
+    {
+        let model = h.model.lock().unwrap();
+        assert!(!model.prompts[0].2.iter().any(|t| t.starts_with("repo_")));
+        assert!(model.results[0].0);
+    }
+
+    let stored = h.ok("workspaces.get", json!({ "workspace_id": w })).await["local_path"].clone();
+    h.ok(
+        "settings.update",
+        json!({ "key": "assistant_repo", "value": { (w.as_str()): stored } }),
+    )
+    .await;
+    {
+        let mut model = h.model.lock().unwrap();
+        model.results.clear();
+        for (name, input) in [
+            ("repo_search", json!({ "text": "needle" })),
+            ("repo_read", json!({ "path": "app.rs" })),
+            ("repo_read", json!({ "path": ".env" })),
+            ("repo_read", json!({ "path": "link.txt" })),
+            ("repo_read", json!({ "path": "../private.txt" })),
+        ] {
+            model.steps.push_back(tool(name, input));
+        }
+    }
+    internal(&h, &w, "audit again").await;
+    let conversations = h.ok("conversations.list", json!({})).await;
+    let done = h
+        .tick_until(
+            "conversations.get",
+            json!({ "conversation_id": conversations["items"][0]["id"] }),
+            |v| {
+                v["messages"]
+                    .as_array()
+                    .is_some_and(|m| m.iter().any(|m| m["sender_kind"] == "assistant"))
+            },
+        )
+        .await;
+    let model = h.model.lock().unwrap();
+    let found = &model.results[0].1;
+    assert!(found.contains("app.rs:1:"), "{found}");
+    for hidden in ["in-env", "ignored.txt", "outside"] {
+        assert!(!found.contains(hidden), "{found}");
+    }
+    assert!(!model.results[1].1.contains("hunter2"));
+    assert!(model.results[2].0 && model.results[3].0 && model.results[4].0);
+    let steps = done["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|m| m["steps"].as_array().filter(|s| !s.is_empty()))
+        .unwrap();
+    assert_eq!(
+        steps[0],
+        json!({ "tool": "repo_search", "target": "needle" })
+    );
+}
