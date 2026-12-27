@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.0 (unreleased)
+- An iPhone app (`apps/ios`) that works with your Mac over Tailscale, off until you turn it on in Settings.
 - MCP hub in Tools: the servers of Claude Code and Codex, added or removed after a preview and a backup.
 - Profiles (developer, marketing, design), five themes and a wallpaper from your own picture, in Settings.
 - A Tools menu in the widget: monthly calendar of tasks and time blocks, quick links, targets, colour palettes and a moodboard.

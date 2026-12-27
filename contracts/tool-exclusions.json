@@ -48,6 +48,15 @@
       ]
     },
     {
+      "reason": "Pairing, revoking and the gateway of the owner phone; a model never opens network access.",
+      "methods": [
+        "phone.status",
+        "phone.pair_start",
+        "phone.revoke",
+        "phone.reply"
+      ]
+    },
+    {
       "reason": "Changes which external runtime is reachable.",
       "methods": [
         "runtimes.connect",

@@ -29,6 +29,8 @@ fn check_setting(key: &str, v: &Value) -> Result<()> {
         | "island_fullscreen"
         | "brainstorm_consent" => v.is_boolean(),
         "widgets_all_spaces" => v.is_boolean(),
+        // Off unless the owner turns it on; the only setting that opens a network listener.
+        "phone" => v.as_object().is_some_and(|o| o.len() == 1) && v["enabled"].is_boolean(),
         "profile" => matches!(v.as_str(), Some("developer" | "marketing" | "design")),
         "theme" => matches!(
             v.as_str(),
@@ -299,7 +301,7 @@ impl App {
                     let mut c = db.pool.acquire().await.map_err(db_err)?;
                     all(
                         &mut c,
-                        "SELECT key, value_json, version, updated_at FROM settings WHERE key IN ('owner_key','direct_approval')",
+                        "SELECT key, value_json, version, updated_at FROM settings WHERE key IN ('owner_key','direct_approval','phone')",
                         &[],
                     )
                     .await?
@@ -461,7 +463,7 @@ async fn prepare_restore(
     let now = json!(fmt_instant(Utc::now()));
     exec(
         &mut c,
-        "DELETE FROM settings WHERE key IN ('owner_key','direct_approval')",
+        "DELETE FROM settings WHERE key IN ('owner_key','direct_approval','phone')",
         &[],
     )
     .await?;
@@ -484,7 +486,7 @@ async fn prepare_restore(
         &[],
     )
     .await?;
-    for table in ["agent_grants", "client_grants"] {
+    for table in ["agent_grants", "client_grants", "phone_devices"] {
         exec(
             &mut c,
             &format!("UPDATE {table} SET revoked_at=? WHERE revoked_at IS NULL"),

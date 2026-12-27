@@ -392,3 +392,30 @@ public struct McpPreview: Decodable, Sendable {
     public let command: String
     public let file: String
 }
+
+/// What the daemon said about a message sent from the phone.
+public struct PhoneReply: Decodable, Sendable {
+    public let status: String
+    public let conversationId: String
+    public let reply: String?
+}
+
+public struct PhoneStatus: Decodable, Sendable {
+    public struct Device: Decodable, Identifiable, Sendable {
+        public let id: String
+        public let name: String
+        public let createdAt: String
+        public let lastSeenAt: String?
+    }
+    public let enabled: Bool
+    public let port: Int
+    public let addresses: [String]
+    public let devices: [Device]
+}
+
+public struct PhonePairing: Decodable, Sendable {
+    public let code: String
+    public let host: String
+    public let port: Int
+    public let seconds: Int
+}

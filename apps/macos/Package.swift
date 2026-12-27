@@ -5,7 +5,7 @@ import PackageDescription
 // #Preview) need Xcode, so views keep local state in `Box` objects instead.
 let package = Package(
     name: "Alena",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS(.v14), .iOS(.v17)],
     products: [.library(name: "AlenaKit", targets: ["AlenaKit"])],
     targets: [
         .target(name: "AlenaKit"),

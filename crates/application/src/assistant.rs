@@ -190,6 +190,12 @@ pub async fn handle(app: &App, ctx: &mut Ctx<'_>, method: &str, p: Value) -> Res
                     ))
                 }
             };
+            let phone = ctx.actor.id.strip_prefix("phone:").map(str::to_string);
+            if phone.is_some() && pm.is_some() {
+                return Err(AppError::forbidden(
+                    "the phone talks only to the built-in assistant",
+                ));
+            }
             let route = if pm.is_some() {
                 "external_pm"
             } else {
@@ -248,6 +254,14 @@ pub async fn handle(app: &App, ctx: &mut Ctx<'_>, method: &str, p: Value) -> Res
                   json!(json!({ "prompt": prompt, "agent_session_id": target }).to_string()), now.clone(), now],
             )
             .await?;
+            if let Some(device) = phone {
+                exec(
+                    ctx.tx,
+                    "UPDATE messages SET phone_device=? WHERE id=?",
+                    &[json!(device), json!(message_id)],
+                )
+                .await?;
+            }
             ctx.emit(
                 "message.queued",
                 "message",
