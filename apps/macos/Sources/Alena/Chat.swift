@@ -336,8 +336,8 @@ struct ChatScreen: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text(L("Trust this folder?", "Percayai folder ini?")).font(.title3.bold())
                 Text(verbatim: folder.v).font(.body.monospaced()).textSelection(.enabled)
-                Text(L("Claude will work in this folder. Settings and hooks inside it can run programs without asking. Your messages, and whatever Claude reads here, go to Anthropic.",
-                       "Claude akan bekerja di folder ini. Pengaturan dan hook di dalamnya bisa menjalankan program tanpa bertanya. Pesan Anda, dan apa pun yang dibaca Claude di sini, dikirim ke Anthropic."))
+                Text(L("Claude will work in this folder in auto mode: most commands run without asking you. Settings and hooks inside it can run programs too. Your messages, and whatever Claude reads here, go to Anthropic.",
+                       "Claude akan bekerja di folder ini dalam mode auto: sebagian besar perintah jalan tanpa bertanya. Pengaturan dan hook di dalamnya juga bisa menjalankan program. Pesan Anda, dan apa pun yang dibaca Claude di sini, dikirim ke Anthropic."))
                 Button(L("Trust this folder", "Percayai folder ini")) {
                     Task {
                         await store.send("chat.trust", ["workspace_id": project])

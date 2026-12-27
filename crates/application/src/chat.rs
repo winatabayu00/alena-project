@@ -1,5 +1,5 @@
-//! Claude chats the owner drives from Alena. The engine is Claude Code; every tool it wants to
-//! use that the owner has not already allowed waits for one click here (docs/superpowers/specs/
+//! Claude chats the owner drives from Alena. The engine is Claude Code in its auto mode; what it
+//! asks permission for waits for one click here (docs/superpowers/specs/
 //! 2026-12-27-claude-chat-design.md).
 
 use crate::sql::{all, exec, opt, Get};

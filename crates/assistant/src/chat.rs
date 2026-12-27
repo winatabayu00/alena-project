@@ -153,9 +153,9 @@ impl ChatEngine for ClaudeChat {
             "stream-json",
             "--verbose",
             "--include-partial-messages",
-            // Overrides a looser default mode in the owner's settings.
+            // Owner decision: Claude Code judges most commands itself and asks about the rest.
             "--permission-mode",
-            "manual",
+            "auto",
             "--permission-prompt-tool",
             "stdio",
         ]);
@@ -329,7 +329,7 @@ echo 'out of quota' >&2
         let read = |f: &str| std::fs::read_to_string(dir.path().join(f)).unwrap();
         assert!(read("answer").contains(r#""behavior":"deny""#));
         let argv = read("argv");
-        assert!(argv.contains("--permission-mode manual --permission-prompt-tool stdio"));
+        assert!(argv.contains("--permission-mode auto --permission-prompt-tool stdio"));
         assert!(argv.contains("--add-dir /tmp/attached --mcp-config cfg.json --resume abc"));
         assert!(
             !argv.contains("secret idea") && !argv.contains("dangerously"),
