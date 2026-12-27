@@ -1,7 +1,9 @@
 //! Claude provider on the official Anthropic SDK, and its Keychain-held API key.
 
 mod brainstorm;
+mod chat;
 pub use brainstorm::ClaudeCli;
+pub use chat::ClaudeChat;
 
 use alena_application::provider::*;
 use alena_domain::{AppError, Code, Result};

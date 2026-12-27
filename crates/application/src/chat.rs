@@ -1,0 +1,660 @@
+//! Claude chats the owner drives from Alena. The engine is Claude Code; every tool it wants to
+//! use that the owner has not already allowed waits for one click here (docs/superpowers/specs/
+//! 2026-12-27-claude-chat-design.md).
+
+use crate::sql::{all, exec, opt, Get};
+use crate::{fmt_instant, new_id, params, Actor, ActorKind, App};
+use alena_domain::{AppError, Code, Result};
+use async_trait::async_trait;
+use chrono::Utc;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+use tokio::sync::mpsc;
+
+const MAX_MESSAGE: usize = 32_000;
+const MAX_DIFF: usize = 200_000;
+/// An unanswered permission request is refused after this.
+const ASK_LIMIT: Duration = Duration::from_secs(600);
+/// A quiet process is stopped after this; the next message resumes the conversation.
+const IDLE_LIMIT: Duration = Duration::from_secs(900);
+
+pub struct ChatStart {
+    pub folder: PathBuf,
+    /// Claude's own id of an earlier conversation.
+    pub resume: Option<String>,
+    pub mcp_config: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ChatInput {
+    User(String),
+    Answer {
+        request_id: String,
+        allow: bool,
+        input: Value,
+    },
+    Interrupt,
+}
+
+#[derive(Debug, Clone)]
+pub enum ChatEvent {
+    Session(String),
+    /// A piece of the reply being written.
+    Delta(String),
+    /// A finished block of reply text.
+    Text(String),
+    Tool(String),
+    Ask {
+        request_id: String,
+        tool: String,
+        input: Value,
+    },
+    AskCancelled(String),
+    Done {
+        error: Option<String>,
+    },
+}
+
+/// Dropping `input` stops the process. `events` closing means it is gone.
+pub struct ChatProcess {
+    pub input: mpsc::UnboundedSender<ChatInput>,
+    pub events: mpsc::UnboundedReceiver<ChatEvent>,
+}
+
+#[async_trait]
+pub trait ChatEngine: Send + Sync {
+    async fn start(&self, spec: ChatStart) -> Result<ChatProcess>;
+}
+
+struct Ask {
+    id: String,
+    tool: String,
+    input: Value,
+    since: Instant,
+}
+
+pub(crate) struct Live {
+    process: ChatProcess,
+    workspace: String,
+    partial: String,
+    running: bool,
+    stopping: bool,
+    asks: Vec<Ask>,
+    used: Instant,
+    grant: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkspaceRef {
+    workspace_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChatRef {
+    chat_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Outgoing {
+    chat_id: String,
+    message: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Answer {
+    chat_id: String,
+    request_id: String,
+    allow: bool,
+    /// Replies to Claude's own questions, by question text.
+    answers: Option<Value>,
+}
+
+fn owner() -> Actor {
+    Actor::owner(ActorKind::OwnerUi)
+}
+
+impl App {
+    pub fn set_chat_engine(&self, engine: std::sync::Arc<dyn ChatEngine>) {
+        let _ = self.chat_engine.set(engine);
+    }
+
+    /// Owner window only (policy), outside the command path: it drives a process.
+    pub(crate) async fn chat(&self, actor: &Actor, method: &str, p: Value) -> Result<Value> {
+        match method {
+            "chat.list" => self.chat_list(actor, params(p)?).await,
+            "chat.trust" => self.chat_trust(actor, params(p)?).await,
+            "chat.start" => self.chat_start(actor, params(p)?).await,
+            "chat.get" => self.chat_get(params(p)?).await,
+            "chat.send" => self.chat_send(actor, params(p)?).await,
+            "chat.answer" => self.chat_answer(params(p)?).await,
+            "chat.stop" => self.chat_stop(params(p)?).await,
+            "chat.delete" => self.chat_delete(params(p)?).await,
+            "chat.changes" => self.chat_changes(actor, params(p)?).await,
+            _ => Err(AppError::new(
+                Code::UnsupportedCapability,
+                format!("unknown method {method}"),
+            )),
+        }
+    }
+
+    async fn chat_folder(&self, actor: &Actor, workspace: &str) -> Result<(String, String)> {
+        let w = self
+            .read_as(
+                actor,
+                "workspaces.get",
+                json!({ "workspace_id": workspace }),
+            )
+            .await?;
+        let folder = w
+            .so("local_path")
+            .filter(|f| Path::new(f).is_dir())
+            .ok_or_else(|| AppError::bad("this workspace has no folder on this Mac"))?;
+        Ok((folder.to_string(), w.s("name").to_string()))
+    }
+
+    async fn trusted(&self, workspace: &str, folder: &str) -> Result<bool> {
+        Ok(!self
+            .query(
+                "SELECT 1 AS n FROM chat_trust WHERE workspace_id=? AND folder=?",
+                &[json!(workspace), json!(folder)],
+            )
+            .await?
+            .is_empty())
+    }
+
+    async fn chat_list(&self, actor: &Actor, p: WorkspaceRef) -> Result<Value> {
+        self.drain_chats().await?;
+        let (folder, _) = self.chat_folder(actor, &p.workspace_id).await?;
+        let trusted = self.trusted(&p.workspace_id, &folder).await?;
+        let mut items = self
+            .query(
+                "SELECT id,title,updated_at FROM chat_sessions WHERE workspace_id=? ORDER BY updated_at DESC",
+                &[json!(p.workspace_id)],
+            )
+            .await?;
+        let chats = self.chats.lock().await;
+        for item in &mut items {
+            let live = chats.get(item.s("id"));
+            item["running"] = json!(live.is_some_and(|l| l.running));
+            item["waiting"] = json!(live.is_some_and(|l| !l.asks.is_empty()));
+        }
+        Ok(json!({ "items": items, "trusted": trusted, "folder": folder }))
+    }
+
+    async fn chat_trust(&self, actor: &Actor, p: WorkspaceRef) -> Result<Value> {
+        let (folder, _) = self.chat_folder(actor, &p.workspace_id).await?;
+        let owner = owner();
+        let mut tx = self.begin(&owner).await?;
+        let mut ctx = tx.ctx();
+        let now = ctx.stamp();
+        exec(
+            ctx.tx,
+            "INSERT OR REPLACE INTO chat_trust(workspace_id,folder,trusted_at) VALUES(?,?,?)",
+            &[json!(p.workspace_id), json!(folder), now],
+        )
+        .await?;
+        ctx.emit(
+            "chat.folder_trusted",
+            "workspace",
+            &p.workspace_id,
+            1,
+            Some(&p.workspace_id),
+            json!({ "folder": folder }),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(json!({ "trusted": true }))
+    }
+
+    async fn chat_start(&self, actor: &Actor, p: WorkspaceRef) -> Result<Value> {
+        self.chat_folder(actor, &p.workspace_id).await?;
+        let id = new_id();
+        let now = json!(fmt_instant(Utc::now()));
+        let owner = owner();
+        let mut tx = self.begin(&owner).await?;
+        let ctx = tx.ctx();
+        exec(
+            ctx.tx,
+            "INSERT INTO chat_sessions(id,workspace_id,title,created_at,updated_at) VALUES(?,?,'',?,?)",
+            &[json!(id), json!(p.workspace_id), now.clone(), now],
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(json!({ "id": id }))
+    }
+
+    async fn chat_row(&self, chat: &str) -> Result<Value> {
+        self.query("SELECT * FROM chat_sessions WHERE id=?", &[json!(chat)])
+            .await?
+            .into_iter()
+            .next()
+            .ok_or_else(|| AppError::not_found("chat"))
+    }
+
+    async fn chat_get(&self, p: ChatRef) -> Result<Value> {
+        self.drain_chats().await?;
+        let row = self.chat_row(&p.chat_id).await?;
+        let db = self.db.read().await;
+        let mut c = db.pool.acquire().await.map_err(alena_storage::db_err)?;
+        // shortcut: the newest 500 entries; page older ones when a chat outgrows that.
+        let mut items = all(
+            &mut c,
+            "SELECT id,kind,body,created_at FROM chat_items WHERE chat_id=? ORDER BY id DESC LIMIT 500",
+            &[json!(p.chat_id)],
+        )
+        .await?;
+        items.reverse();
+        let data = self.data_dir.to_string_lossy().into_owned();
+        let chats = self.chats.lock().await;
+        let live = chats.get(&p.chat_id);
+        let asks: Vec<Value> = live
+            .map(|l| &l.asks[..])
+            .unwrap_or_default()
+            .iter()
+            .map(|a| {
+                let shown = a.input.to_string();
+                let sensitive = [data.as_str(), "owner_ui.token", "owner_cli.token", "Application Support/Alena"]
+                    .iter()
+                    .any(|needle| shown.contains(needle));
+                json!({ "request_id": a.id, "tool": a.tool, "input": a.input, "touches_alena": sensitive })
+            })
+            .collect();
+        Ok(json!({
+            "id": p.chat_id, "workspace_id": row["workspace_id"], "title": row["title"],
+            "items": items, "asks": asks,
+            "running": live.is_some_and(|l| l.running),
+            "partial": live.map(|l| l.partial.clone()).unwrap_or_default(),
+        }))
+    }
+
+    async fn chat_send(&self, actor: &Actor, p: Outgoing) -> Result<Value> {
+        if p.message.trim().is_empty() || p.message.chars().count() > MAX_MESSAGE {
+            return Err(AppError::bad("write a message of up to 32000 characters"));
+        }
+        self.drain_chats().await?;
+        let row = self.chat_row(&p.chat_id).await?;
+        let workspace = row.s("workspace_id").to_string();
+        let (folder, name) = self.chat_folder(actor, &workspace).await?;
+        if !self.trusted(&workspace, &folder).await? {
+            return Err(AppError::new(
+                Code::RequiresUserAction,
+                "Trust this project's folder first",
+            ));
+        }
+        let engine = self.chat_engine.get().ok_or_else(|| {
+            AppError::new(Code::UnsupportedCapability, "Claude chat is not available")
+        })?;
+        let mut chats = self.chats.lock().await;
+        if chats.get(&p.chat_id).is_some_and(|l| l.running) {
+            return Err(AppError::new(
+                Code::RateLimit,
+                "Claude is still working on your last message",
+            ));
+        }
+        if !chats.contains_key(&p.chat_id) {
+            let (grant, mcp_config) = self.chat_grant(actor, &workspace, &name).await?;
+            let started = engine
+                .start(ChatStart {
+                    folder: PathBuf::from(&folder),
+                    resume: row.so("claude_session_id").map(str::to_string),
+                    mcp_config: Some(mcp_config),
+                })
+                .await;
+            let process = match started {
+                Ok(process) => process,
+                Err(e) => {
+                    self.revoke_chat_grant(&grant).await;
+                    return Err(e);
+                }
+            };
+            chats.insert(
+                p.chat_id.clone(),
+                Live {
+                    process,
+                    workspace: workspace.clone(),
+                    partial: String::new(),
+                    running: false,
+                    stopping: false,
+                    asks: Vec::new(),
+                    used: Instant::now(),
+                    grant,
+                },
+            );
+        }
+        let title: String = p.message.trim().chars().take(60).collect();
+        self.chat_write(
+            &p.chat_id,
+            &workspace,
+            &[("user", p.message.clone())],
+            Some(&title),
+        )
+        .await?;
+        if let Some(live) = chats.get_mut(&p.chat_id) {
+            (live.running, live.stopping, live.used) = (true, false, Instant::now());
+            live.partial.clear();
+            // A closed channel is noticed by the next drain, which records the failure.
+            let _ = live.process.input.send(ChatInput::User(p.message));
+        }
+        Ok(json!({ "sent": true }))
+    }
+
+    /// The same scoped Alena access an agent opened by Alena gets; revoked with the process.
+    async fn chat_grant(
+        &self,
+        actor: &Actor,
+        workspace: &str,
+        name: &str,
+    ) -> Result<(String, String)> {
+        let settings = self.read_as(actor, "settings.get", json!({})).await?;
+        let days = settings["values"]["agent_grant_days"]
+            .as_i64()
+            .unwrap_or(30);
+        let label: String = format!("chat · {name}").chars().take(60).collect();
+        let grant = Box::pin(self.execute(
+            actor,
+            "grants.create",
+            json!({
+                "kind": "external_pm", "label": label, "workspace_ids": [workspace],
+                "ttl_hours": 24 * days, "idempotency_key": format!("chat-grant-{}", new_id()),
+            }),
+        ))
+        .await?;
+        Ok((grant.s("id").to_string(), grant.s("mcp_config").to_string()))
+    }
+
+    async fn revoke_chat_grant(&self, grant: &str) {
+        let done = Box::pin(self.execute(
+            &owner(),
+            "grants.revoke",
+            json!({ "grant_id": grant, "idempotency_key": format!("chat-revoke-{}", new_id()) }),
+        ))
+        .await;
+        if let Err(e) = done {
+            tracing::warn!(error = %e, "could not revoke a chat's access");
+        }
+    }
+
+    async fn chat_answer(&self, p: Answer) -> Result<Value> {
+        self.drain_chats().await?;
+        let mut chats = self.chats.lock().await;
+        let gone = || AppError::new(Code::TargetStale, "that request is no longer waiting");
+        let live = chats.get_mut(&p.chat_id).ok_or_else(gone)?;
+        let at = live
+            .asks
+            .iter()
+            .position(|a| a.id == p.request_id)
+            .ok_or_else(gone)?;
+        let ask = live.asks.remove(at);
+        live.used = Instant::now();
+        let mut input = ask.input;
+        if let (true, Some(answers), Some(o)) = (p.allow, p.answers, input.as_object_mut()) {
+            if ask.tool == "AskUserQuestion" {
+                o.insert("answers".into(), answers);
+            }
+        }
+        let _ = live.process.input.send(ChatInput::Answer {
+            request_id: ask.id,
+            allow: p.allow,
+            input,
+        });
+        let workspace = live.workspace.clone();
+        let verdict = if p.allow { "allowed" } else { "denied" };
+        self.chat_write(
+            &p.chat_id,
+            &workspace,
+            &[("note", format!("{verdict}:{}", ask.tool))],
+            None,
+        )
+        .await?;
+        Ok(json!({ "answered": true }))
+    }
+
+    async fn chat_stop(&self, p: ChatRef) -> Result<Value> {
+        let mut chats = self.chats.lock().await;
+        if let Some(live) = chats.get_mut(&p.chat_id).filter(|l| l.running) {
+            live.stopping = true;
+            live.asks.clear();
+            let _ = live.process.input.send(ChatInput::Interrupt);
+        }
+        Ok(json!({ "stopping": true }))
+    }
+
+    async fn chat_delete(&self, p: ChatRef) -> Result<Value> {
+        let row = self.chat_row(&p.chat_id).await?;
+        let live = self.chats.lock().await.remove(&p.chat_id);
+        if let Some(live) = live {
+            self.revoke_chat_grant(&live.grant).await;
+        }
+        let owner = owner();
+        let mut tx = self.begin(&owner).await?;
+        let mut ctx = tx.ctx();
+        exec(
+            ctx.tx,
+            "DELETE FROM chat_sessions WHERE id=?",
+            &[json!(p.chat_id)],
+        )
+        .await?;
+        ctx.emit(
+            "chat.deleted",
+            "chat",
+            &p.chat_id,
+            1,
+            Some(row.s("workspace_id")),
+            json!({}),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(json!({ "deleted": true }))
+    }
+
+    async fn chat_write(
+        &self,
+        chat: &str,
+        workspace: &str,
+        items: &[(&str, String)],
+        title: Option<&str>,
+    ) -> Result<()> {
+        let owner = owner();
+        let mut tx = self.begin(&owner).await?;
+        let mut ctx = tx.ctx();
+        let now = ctx.stamp();
+        // A chat deleted meanwhile takes nothing more.
+        if opt(
+            ctx.tx,
+            "SELECT 1 AS n FROM chat_sessions WHERE id=?",
+            &[json!(chat)],
+        )
+        .await?
+        .is_none()
+        {
+            return Ok(());
+        }
+        for (kind, body) in items {
+            exec(
+                ctx.tx,
+                "INSERT INTO chat_items(chat_id,kind,body,created_at) VALUES(?,?,?,?)",
+                &[json!(chat), json!(kind), json!(body), now.clone()],
+            )
+            .await?;
+        }
+        exec(
+            ctx.tx,
+            "UPDATE chat_sessions SET updated_at=?, title=CASE WHEN title='' THEN ? ELSE title END WHERE id=?",
+            &[now, json!(title.unwrap_or_default()), json!(chat)],
+        )
+        .await?;
+        // No message text in the event log: the chat can be deleted, events cannot.
+        ctx.emit("chat.updated", "chat", chat, 1, Some(workspace), json!({}))
+            .await?;
+        tx.commit().await
+    }
+
+    /// Takes what the processes have said, expires unanswered requests and stops idle ones.
+    pub(crate) async fn drain_chats(&self) -> Result<()> {
+        let mut chats = self.chats.lock().await;
+        let (ask_limit, idle_limit) = self
+            .chat_limits
+            .get()
+            .copied()
+            .unwrap_or((ASK_LIMIT, IDLE_LIMIT));
+        let mut finished = Vec::new();
+        for (id, live) in chats.iter_mut() {
+            let mut items: Vec<(&str, String)> = Vec::new();
+            let mut session = None;
+            let gone = loop {
+                let event = match live.process.events.try_recv() {
+                    Ok(event) => event,
+                    Err(e) => break e == mpsc::error::TryRecvError::Disconnected,
+                };
+                live.used = Instant::now();
+                match event {
+                    ChatEvent::Session(s) => session = Some(s),
+                    ChatEvent::Delta(text) => live.partial.push_str(&text),
+                    ChatEvent::Text(text) => {
+                        live.partial.clear();
+                        items.push(("assistant", text));
+                    }
+                    ChatEvent::Tool(line) => items.push(("tool", line)),
+                    ChatEvent::Ask {
+                        request_id,
+                        tool,
+                        input,
+                    } => {
+                        live.asks.push(Ask {
+                            id: request_id,
+                            tool,
+                            input,
+                            since: Instant::now(),
+                        });
+                        // An event, so the app refreshes and can notify.
+                        items.push(("note", "waiting".into()));
+                    }
+                    ChatEvent::AskCancelled(request) => live.asks.retain(|a| a.id != request),
+                    ChatEvent::Done { error } => {
+                        // What was streamed before a stop or failure stays readable.
+                        let partial = std::mem::take(&mut live.partial);
+                        if !partial.is_empty() {
+                            items.push(("assistant", partial));
+                        }
+                        live.asks.clear();
+                        live.running = false;
+                        match error {
+                            _ if live.stopping => items.push(("note", "stopped".into())),
+                            Some(why) => items.push(("note", format!("failed:{why}"))),
+                            None => {}
+                        }
+                        live.stopping = false;
+                    }
+                }
+            };
+            let mut late = Vec::new();
+            live.asks.retain(|a| {
+                let expired = a.since.elapsed() >= ask_limit;
+                if expired {
+                    late.push((a.id.clone(), a.tool.clone(), a.input.clone()));
+                }
+                !expired
+            });
+            for (request_id, tool, input) in late {
+                let _ = live.process.input.send(ChatInput::Answer {
+                    request_id,
+                    allow: false,
+                    input,
+                });
+                items.push(("note", format!("expired:{tool}")));
+            }
+            if gone && live.running {
+                live.running = false;
+                items.push(("note", "failed:Claude stopped unexpectedly".into()));
+            }
+            if let Some(session) = session {
+                let db = self.db.read().await;
+                let mut c = db.pool.acquire().await.map_err(alena_storage::db_err)?;
+                exec(
+                    &mut c,
+                    "UPDATE chat_sessions SET claude_session_id=? WHERE id=?",
+                    &[json!(session), json!(id)],
+                )
+                .await?;
+            }
+            if !items.is_empty() {
+                self.chat_write(id, &live.workspace, &items, None).await?;
+            }
+            if gone || (!live.running && live.used.elapsed() >= idle_limit) {
+                finished.push(id.clone());
+            }
+        }
+        for id in finished {
+            if let Some(live) = chats.remove(&id) {
+                self.revoke_chat_grant(&live.grant).await;
+            }
+        }
+        Ok(())
+    }
+
+    /// Shorter waits, for tests.
+    pub fn set_chat_limits(&self, ask: Duration, idle: Duration) {
+        let _ = self.chat_limits.set((ask, idle));
+    }
+
+    /// Uncommitted changes in the project folder. Repository settings that would run a program
+    /// while showing a diff are switched off.
+    async fn chat_changes(&self, actor: &Actor, p: WorkspaceRef) -> Result<Value> {
+        let (folder, _) = self.chat_folder(actor, &p.workspace_id).await?;
+        let git = |args: Vec<&'static str>| {
+            let mut command = tokio::process::Command::new("/usr/bin/git");
+            command
+                .args(["-c", "core.fsmonitor=false", "-C", &folder])
+                .args(args)
+                .env("GIT_OPTIONAL_LOCKS", "0")
+                .kill_on_drop(true);
+            async move {
+                tokio::time::timeout(Duration::from_secs(20), command.output())
+                    .await
+                    .map_err(|_| AppError::new(Code::AdapterUnavailable, "git took too long"))?
+                    .map_err(|e| AppError::new(Code::AdapterUnavailable, format!("git: {e}")))
+            }
+        };
+        let status = git(vec!["status", "--porcelain"]).await?;
+        if !status.status.success() {
+            return Ok(json!({ "repository": false, "files": "", "diff": "", "truncated": false }));
+        }
+        let diff = git(vec!["diff", "--no-ext-diff", "--no-textconv", "HEAD"]).await?;
+        let diff = String::from_utf8_lossy(&diff.stdout);
+        let shown: String = diff.chars().take(MAX_DIFF).collect();
+        Ok(json!({
+            "repository": true,
+            "files": String::from_utf8_lossy(&status.stdout),
+            "truncated": shown.len() < diff.len(),
+            "diff": shown,
+        }))
+    }
+
+    /// After a restart no process survives: say so in the chats and drop their access.
+    pub(crate) async fn recover_chats(&self) -> Result<()> {
+        let now = json!(fmt_instant(Utc::now()));
+        let db = self.db.read().await;
+        let mut c = db.pool.acquire().await.map_err(alena_storage::db_err)?;
+        exec(
+            &mut c,
+            "INSERT INTO chat_items(chat_id,kind,body,created_at) \
+             SELECT chat_id,'note','interrupted',? FROM chat_items i WHERE kind IN ('user','tool') \
+             AND id=(SELECT MAX(id) FROM chat_items WHERE chat_id=i.chat_id)",
+            std::slice::from_ref(&now),
+        )
+        .await?;
+        exec(
+            &mut c,
+            "UPDATE client_grants SET revoked_at=? WHERE revoked_at IS NULL AND label LIKE 'chat · %'",
+            &[now],
+        )
+        .await?;
+        Ok(())
+    }
+}
