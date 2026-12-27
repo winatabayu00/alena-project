@@ -296,3 +296,53 @@ async fn only_the_owner_window_can_use_chats() {
         }
     }
 }
+
+#[tokio::test]
+async fn a_task_sent_to_a_chat_reports_like_any_run() {
+    let (h, engine, w, chat) = trusted(None).await;
+    let task = h
+        .ok(
+            "tasks.create",
+            json!({ "workspace_id": w, "title": "Login", "kind": "delegated" }),
+        )
+        .await;
+    let message = json!({
+        "chat_id": chat, "message": "do it",
+        "task_id": task["id"], "expected_version": task["version"],
+    });
+    h.ok("chat.send", message.clone()).await;
+    let ChatInput::User(text) = engine.0.lock().unwrap()[0].input.try_recv().unwrap() else {
+        panic!("no message");
+    };
+    assert!(text.starts_with("do it\n\n---\nAlena run ") && text.contains("agent report --run"));
+    // Only the owner's words are kept in the chat.
+    assert_eq!(lines(&get(&h, &chat).await)[0].1, "do it");
+    h.app.tick().await.unwrap();
+    let runs = h.ok("runs.list", json!({})).await;
+    assert_eq!(runs["items"][0]["state"], "assigned");
+    let run = runs["items"][0]["id"].as_str().unwrap().to_string();
+    let token =
+        std::fs::read_to_string(h.dir.path().join("grants").join(format!("{run}.token"))).unwrap();
+    let agent = h.app.authenticate(token.trim()).await.unwrap();
+    h.call(
+        &agent,
+        "runs.report",
+        json!({ "run_id": run, "seq": 1, "kind": "completion", "outcome": "success", "summary": "ok" }),
+    )
+    .await
+    .unwrap();
+    let after = h.ok("tasks.get", json!({ "task_id": task["id"] })).await;
+    assert_eq!(after["status"], "awaiting_review");
+    // The stand-in session is not an agent or a runtime the owner manages.
+    for method in ["agents.list", "runtimes.list"] {
+        assert!(h.ok(method, json!({})).await["items"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+    }
+    engine.0.lock().unwrap()[0].say(ChatEvent::Done { error: None });
+    assert_eq!(
+        h.err(&h.ui, "chat.send", message).await,
+        Code::VersionConflict
+    );
+}

@@ -235,7 +235,7 @@ pub async fn handle(app: &App, ctx: &mut Ctx<'_>, method: &str, p: Value) -> Res
             Ok(json!({ "items": found }))
         }
         "runtimes.list" => Ok(
-            json!({ "items": all(ctx.tx, "SELECT * FROM runtime_connections ORDER BY created_at", &[]).await? }),
+            json!({ "items": all(ctx.tx, "SELECT * FROM runtime_connections WHERE kind<>'alena' ORDER BY created_at", &[]).await? }),
         ),
         "runtimes.connect" => {
             let p: Connect = params(p)?;
@@ -392,7 +392,7 @@ pub async fn handle(app: &App, ctx: &mut Ctx<'_>, method: &str, p: Value) -> Res
             let p: AgentList = params(p)?;
             let limit = p.limit.unwrap_or(50).clamp(1, 200);
             let offset: i64 = p.cursor.and_then(|c| c.parse().ok()).unwrap_or(0);
-            let mut sql = format!("{AGENT_SQL} WHERE a.ended_at IS NULL");
+            let mut sql = format!("{AGENT_SQL} WHERE a.ended_at IS NULL AND c.kind<>'alena'");
             let mut args = vec![];
             if let Some(w) = &p.workspace_id {
                 ctx.scope(w)?;
@@ -562,7 +562,9 @@ impl App {
 
     /// Start and stop one sync task per enabled connection.
     pub async fn supervise_runtimes(self: &Arc<Self>) -> Result<()> {
-        let rows = self.query("SELECT * FROM runtime_connections", &[]).await?;
+        let rows = self
+            .query("SELECT * FROM runtime_connections WHERE kind<>'alena'", &[])
+            .await?;
         for c in rows {
             let id = c.s("id").to_string();
             let generation = c.s("generation").to_string();

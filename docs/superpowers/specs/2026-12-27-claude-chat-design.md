@@ -1,6 +1,6 @@
 # Claude chat inside Alena: design
 
-Date: 2026-12-27. Status: waiting for owner approval.
+Date: 2026-12-27. Status: approved by the owner on 2026-12-27.
 
 ## Intent
 The owner works with Claude Code from Alena's own screen, without a terminal. Claude Code stays the engine.

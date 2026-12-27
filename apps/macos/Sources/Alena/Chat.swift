@@ -158,6 +158,8 @@ struct ChatScreen: View {
     @StateObject private var deleting = Box("")
     @StateObject private var nudge = Box(0)
     @StateObject private var tasks = Box<[TaskItem]>([])
+    /// The delegated task the next message of a chat starts, by chat.
+    @StateObject private var attached = Box<[String: TaskItem]>([:])
 
     private var projects: [Workspace] { store.workspaces.filter { $0.localPath?.isEmpty == false } }
     private var draft: Binding<String> {
@@ -242,6 +244,15 @@ struct ChatScreen: View {
                     AskCard(ask: ask) { allow, answers in respond(ask.id, allow, answers) }.id(ask.id)
                 }
                 if !problem.v.isEmpty { Text(verbatim: problem.v).foregroundStyle(Theme.errorText) }
+                if let task = attached.v[selected.v] {
+                    HStack {
+                        Label { Text(verbatim: task.title) } icon: { Image(systemName: "checklist") }
+                        Text(L("Claude will report on this task and you review it.", "Claude melapor untuk task ini dan Anda mereviewnya.")).foregroundStyle(Theme.muted)
+                        Button(L("Remove", "Lepas")) { attached.v[selected.v] = nil }
+                        Spacer()
+                    }
+                    .font(.caption)
+                }
                 HStack(alignment: .bottom) {
                     TextField(L("Message Claude…", "Tulis ke Claude…"), text: draft, axis: .vertical)
                         .textFieldStyle(.roundedBorder).lineLimit(1...8)
@@ -295,6 +306,7 @@ struct ChatScreen: View {
             ForEach(tasks.v.filter { !["completed", "cancelled"].contains($0.status) }) { task in
                 Button(task.title) {
                     draft.wrappedValue = [task.title, task.description].filter { !$0.isEmpty }.joined(separator: "\n\n")
+                    attached.v[selected.v] = task.isManual ? nil : task
                 }
             }
         }
@@ -341,12 +353,20 @@ struct ChatScreen: View {
         drafts.v[chat] = ""
         state.v.running = true
         problem.v = ""
+        var params: [String: Any] = ["chat_id": chat, "message": message]
+        let task = attached.v[chat]
+        if let task {
+            params["task_id"] = task.id
+            params["expected_version"] = task.version
+        }
         Task {
             store.errorMessage = nil
-            if await store.raw("chat.send", ["chat_id": chat, "message": message]) == nil {
+            if await store.raw("chat.send", params) == nil {
                 problem.v = store.errorMessage ?? L("Not sent.", "Belum terkirim.")
                 store.errorMessage = nil
                 if (drafts.v[chat] ?? "").isEmpty { drafts.v[chat] = message }
+            } else {
+                attached.v[chat] = nil
             }
             nudge.v += 1
         }

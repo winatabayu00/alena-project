@@ -59,6 +59,18 @@ Gate: `scripts/test.sh` passed (96 Rust tests, 10 Swift tests, XCUITest, Herdr s
 Not implemented: streaming replies from the internal assistant; a notification click that opens the exact item; drafts that survive a restart.
 Not re-audited in this pass: calendar and reminders, focus timer across sleep, Git status, status panel, external PM with a real session, window behaviour (Spaces, full screen, sleep, monitor removal), VoiceOver and Reduce Motion.
 
+## Claude chat (27 December 2026)
+Design: `docs/superpowers/specs/2026-12-27-claude-chat-design.md`.
+
+| Part | Evidence |
+|---|---|
+| Chat, permissions, expiry, stop, crash, restart, task run | `crates/application/tests/chat.rs`, stand-in engine |
+| Claude Code JSON streams, deny, crash | `crates/assistant/src/chat.rs` test, stand-in program |
+| Trust, permission card, deny in the app | XCUITest `testChatAsksBeforeATool`, stand-in program |
+| Real Claude Code 2.1.358 | One run in a throwaway folder: two turns, permissions, a task reported to `awaiting_review`, access revoked on delete |
+
+Not verified: Alena's MCP tools used from a chat, questions and stop through the app's own screens, the changes view, VoiceOver. Not built: notification when a chat waits for permission; paging past 500 entries.
+
 ## Phases
 
 | Phase | Status | What is left |

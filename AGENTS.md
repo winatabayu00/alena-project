@@ -38,6 +38,7 @@ Never allow tool approval, credential access, arbitrary command execution, arbit
 - Revalidate target and pending prompt before sending. Changed, absent, ambiguous, unsupported, expired or disconnected → do not send. Show Open terminal instead.
 - Deny by default; no reusable blanket approvals; one decision, one send claim. Record transport outcome (including unknown) separately from user decision.
 - Do not bypass provider's own runtime permission hooks, endorse elevated actions automatically or add allow-always hotkeys. Keep dangerous actions in native agent terminal unless specific structured bridge and policy were verified.
+- Exception (owner decision, 27 December 2026): Claude chats that Alena itself runs may be approved in Alena, one request at a time, through the structured permission request, showing the exact input. Terminal and Herdr sessions are unchanged.
 - Separate attention alerts from actionable approvals. Redact secrets. Never route approval to active pane or fallback session.
 
 ## 6. Definition of done

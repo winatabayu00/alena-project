@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.0 (unreleased)
+- Claude chat inside Alena (Agents → Claude chat): streaming replies, one-time permission buttons, questions, stop, resume, send a delegated task, see uncommitted changes.
 - Brainstorm in the widget: talk a goal through with Claude, review the proposed tasks, create only the ticked ones.
 - No fallback to another model; failures say why and can be retried by the owner. Brainstorm asks consent first.
 - Approval details, agent access controls, review history, review and blocked notifications, a wide three-column view.

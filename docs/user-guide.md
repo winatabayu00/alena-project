@@ -29,6 +29,17 @@ Drag the widget wider than about 1100 points to get Today and Workspaces on the 
 ## Brainstorm
 Pick a project, then **Brainstorm** in the widget header. Talk the idea through, press **Make tasks**, then tick, rename and assign the proposals to **Agent** or **Me**. The first time, press **Allow**: your messages and what Claude reads go to Anthropic (turn it off again in Settings). Tasks exist only after you press **Create**. This uses your own Claude Code (`claude -p`) in the project folder with read-only tools, so it can read files there but not change them, and what it reads goes to Anthropic as with any Claude Code session. The widget forgets the chat when you quit Alena, and **New chat** starts over. Claude Code itself keeps the session on disk like any other, so `claude -c` in that folder may resume the brainstorm. Assume the project's `CLAUDE.md` is read too.
 
+## Claude chat
+Open **Agents → Claude chat**, or press **Chat** in the widget with a project selected. Claude Code must be installed and signed in.
+
+1. Trust the project folder once. Settings and hooks in that folder can run programs without asking.
+2. **New chat**, write, press Return. Replies appear as they are written; **Stop** (⌘.) ends the turn.
+3. When Claude needs a tool, a card shows the exact command or change. **Allow once** or **Deny**. No answer in 10 minutes means denied. Rules you already allowed in your own Claude settings still run without a card.
+4. **Task** puts a task into the message. A delegated task sent this way is tracked: Claude reports on it (each report command asks permission) and you review it under Agents.
+5. **Changes** shows uncommitted Git changes in the folder.
+
+Alena keeps your messages, Claude's replies and one line per tool call, not tool output. Right-click a chat to delete it. Alena's sign-in token is a file any process of your user can read, so do not allow a command that touches Alena's data folder unless you mean it; the card warns about it but cannot stop a disguised one.
+
 ## Connect Claude Code
 A `claude` that Alena starts (**Add project…**, **Start Claude here**) is already connected to that project over MCP for 30 days: no token or command to copy, and your Claude configuration is not changed. Revoke it in Settings. The steps below are only for a `claude` you started yourself.
 

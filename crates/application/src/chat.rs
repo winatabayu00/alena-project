@@ -103,6 +103,9 @@ struct ChatRef {
 struct Outgoing {
     chat_id: String,
     message: String,
+    /// Makes this message the start of a tracked run for that task.
+    task_id: Option<String>,
+    expected_version: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -328,6 +331,23 @@ impl App {
             );
         }
         let title: String = p.message.trim().chars().take(60).collect();
+        let mut text = p.message.clone();
+        if let Some(task) = &p.task_id {
+            let owner = owner();
+            let mut tx = self.begin(&owner).await?;
+            let version = p.expected_version.unwrap_or_default();
+            let added = crate::runs::assign_chat(
+                self,
+                &mut tx.ctx(),
+                &p.chat_id,
+                &workspace,
+                task,
+                version,
+            )
+            .await?;
+            tx.commit().await?;
+            text.push_str(&added);
+        }
         self.chat_write(
             &p.chat_id,
             &workspace,
@@ -339,7 +359,7 @@ impl App {
             (live.running, live.stopping, live.used) = (true, false, Instant::now());
             live.partial.clear();
             // A closed channel is noticed by the next drain, which records the failure.
-            let _ = live.process.input.send(ChatInput::User(p.message));
+            let _ = live.process.input.send(ChatInput::User(text));
         }
         Ok(json!({ "sent": true }))
     }
