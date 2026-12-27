@@ -40,6 +40,7 @@ struct SettingsScreen: View {
             PhoneSettings()
             runtime
             assistant
+            VoiceSection()
             safety
             AutomationSection()
             data

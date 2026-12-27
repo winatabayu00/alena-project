@@ -42,7 +42,7 @@ fn ai25_every_method_is_registered_or_excluded_with_a_reason() {
                 .filter_map(Value::as_str),
         );
     }
-    let prefixes = "workspaces tasks subtasks snapshot events runtimes agents runs reviews approvals security automation attachments notes templates library focus schedule analytics assistant conversations memory reports backup data system sync update secrets settings widgets git tools tools_data mcp phone grants";
+    let prefixes = "workspaces tasks subtasks snapshot events runtimes agents runs reviews approvals security automation attachments notes templates library focus schedule analytics assistant conversations memory reports backup data system sync update secrets settings widgets git tools tools_data mcp phone grants voice";
     let mut missing = std::collections::BTreeSet::new();
     for entry in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src")).unwrap() {
         let path = entry.unwrap().path();

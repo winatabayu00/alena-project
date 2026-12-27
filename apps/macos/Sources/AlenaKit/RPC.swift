@@ -27,6 +27,7 @@ public final class RPCConnection: @unchecked Sendable {
 
     private static let readVerbs: Set<String> = [
         "list", "get", "daily", "health", "discover", "preview", "status", "search", "links",
+        "capabilities", "speak", "synthesize",
     ]
 
     public static func isMutation(_ method: String) -> Bool {
@@ -35,7 +36,7 @@ public final class RPCConnection: @unchecked Sendable {
 
     /// These can take seconds, so each gets its own connection and nothing queues behind it.
     static func isSlow(_ method: String) -> Bool {
-        ["backup.", "sync.", "data.", "brainstorm."].contains { method.hasPrefix($0) } || ["git.status", "update.check", "assistant.check", "system.diagnostics"].contains(method)
+        ["backup.", "sync.", "data.", "brainstorm.", "voice.models.", "voice.synthesize"].contains { method.hasPrefix($0) } || ["git.status", "update.check", "assistant.check", "system.diagnostics"].contains(method)
     }
 
     /// Mutations get a fresh idempotency key. A lost response is reported, never resent.

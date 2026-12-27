@@ -12,6 +12,8 @@ rm -rf "$app" "$out"/Alena-*.dmg
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$(swift build --package-path apps/macos -c release --show-bin-path)/Alena" "$app/Contents/MacOS/Alena"
 cp target/release/alenad "$app/Contents/MacOS/alenad"
+# alenad starts it from its own folder.
+cp target/release/alena-voice-worker "$app/Contents/MacOS/alena-voice-worker"
 # The CLI shares the app's name apart from case, so it lives outside MacOS/.
 cp target/release/alena "$app/Contents/Resources/alena"
 cp -R prompts "$app/Contents/Resources/prompts"
@@ -23,6 +25,7 @@ if [ -z "$identity" ]; then
 fi
 # Fixed identifiers: the Keychain permission is bound to identifier + certificate.
 codesign --force --options runtime --identifier app.alena.alenad --sign "$identity" "$app/Contents/MacOS/alenad"
+codesign --force --options runtime --identifier app.alena.voice-worker --sign "$identity" "$app/Contents/MacOS/alena-voice-worker"
 codesign --force --options runtime --identifier app.alena.cli --sign "$identity" "$app/Contents/Resources/alena"
 codesign --force --options runtime --entitlements apps/macos/Resources/Alena.entitlements --sign "$identity" "$app"
 codesign --verify --deep --strict "$app"

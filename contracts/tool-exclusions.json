@@ -3,6 +3,19 @@
   "note": "Every service method is in tool-registry.json or here with a reason (AGENTS.md §4).",
   "excluded": [
     {
+      "reason": "Voice media, model and privacy lifecycle: owner UI only, not a business capability; audio never authorizes anything.",
+      "methods": [
+        "voice.capabilities",
+        "voice.settings.get",
+        "voice.settings.update",
+        "voice.models.list",
+        "voice.models.prepare",
+        "voice.models.remove",
+        "voice.speak",
+        "voice.synthesize"
+      ]
+    },
+    {
       "reason": "Owner-only decision or confirmation; AI may only propose.",
       "methods": [
         "approvals.decide",
