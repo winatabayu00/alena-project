@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.0 (unreleased)
+- A plan the assistant writes can be edited and sent to Claude with one click.
 - A Show/Hide widget button in the main window.
 - The assistant can audit a project you allow: read-only file, search and git tools, with each step shown and spoken.
 - Opening the app shows the widget again if it had been hidden.
