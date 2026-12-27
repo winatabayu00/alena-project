@@ -29,6 +29,9 @@ Drag the widget wider than about 1100 points to get Today and Workspaces on the 
 ## Brainstorm
 Pick a project, then **Brainstorm** in the widget header. Talk the idea through, press **Make tasks**, then tick, rename and assign the proposals to **Agent** or **Me**. The first time, press **Allow**: your messages and what Claude reads go to Anthropic (turn it off again in Settings). Tasks exist only after you press **Create**. This uses your own Claude Code (`claude -p`) in the project folder with read-only tools, so it can read files there but not change them, and what it reads goes to Anthropic as with any Claude Code session. The widget forgets the chat when you quit Alena, and **New chat** starts over. Claude Code itself keeps the session on disk like any other, so `claude -c` in that folder may resume the brainstorm. Assume the project's `CLAUDE.md` is read too.
 
+## Assistant with ChatGPT
+Settings → Assistant: set Mode to Internal, choose **ChatGPT** under *Model from*, then **Sign in with ChatGPT** and finish in the browser. Messages and selected task titles go to OpenAI. The sign-in imitates the Codex CLI: it is unofficial, can stop working, and OpenAI may restrict the account. **Sign out** removes the tokens from the Keychain. Another app using port 1455 (a Codex sign-in) must be closed first.
+
 ## Claude chat
 Open **Agents → Claude chat**, or press **Chat** in the widget with a project selected. Claude Code must be installed and signed in.
 

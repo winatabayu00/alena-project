@@ -23,6 +23,9 @@
       "methods": [
         "secrets.set",
         "secrets.delete",
+        "secrets.login",
+        "secrets.logout",
+        "secrets.status",
         "grants.create",
         "grants.list",
         "grants.revoke"

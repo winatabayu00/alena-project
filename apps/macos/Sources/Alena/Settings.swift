@@ -9,6 +9,7 @@ struct SettingsScreen: View {
     @StateObject private var apiKey = Box("")
     @StateObject private var model = Box("")
     @StateObject private var credential = Box("")
+    @StateObject private var account = Box("")
     @StateObject private var provider = Box("")
     @StateObject private var backups = Box<[String]>([])
     @StateObject private var restore = Box<(String, String)?>(nil)
@@ -197,12 +198,35 @@ struct SettingsScreen: View {
         }
     }
 
+    private var usesChatGPT: Bool {
+        ((store.settings["assistant_provider"] as? [String: Any])?["model"] as? String)?.hasPrefix("gpt-") == true
+    }
+
+    private func loadAccount() async {
+        let status = await store.raw("secrets.status")
+        credential.v = status?["credential_source"] as? String ?? "?"
+        account.v = status?["account"] as? String ?? ""
+    }
+
+    private func signIn() {
+        Task {
+            guard let link = await store.raw("secrets.login")?["url"] as? String, let url = URL(string: link),
+                  url.scheme == "https" else { return }
+            NSWorkspace.shared.open(url)
+            // The daemon waits five minutes for the browser; show the result when it lands.
+            for _ in 0..<100 where account.v.isEmpty {
+                try? await Task.sleep(for: .seconds(3))
+                await loadAccount()
+            }
+        }
+    }
+
     private var assistant: some View {
         Section(L("Assistant", "Asisten")) {
             Picker(L("Mode", "Mode"), selection: Binding(get: { store.string("assistant_mode") ?? "off" }, set: { set("assistant_mode", $0) })) {
                 Text(L("Off", "Mati")).tag("off")
                 Text(L("External PM (a coding agent session)", "PM eksternal (sesi coding agent)")).tag("external_pm")
-                Text(L("Internal (Anthropic API)", "Internal (API Anthropic)")).tag("internal")
+                Text(L("Internal (Claude API or ChatGPT)", "Internal (API Claude atau ChatGPT)")).tag("internal")
             }
             if store.string("assistant_mode") == "external_pm" {
                 Picker(L("PM session", "Sesi PM"), selection: Binding(
@@ -224,30 +248,52 @@ struct SettingsScreen: View {
                             provider.v = L("Checking…", "Memeriksa…")
                             let out = await store.raw("assistant.check")
                             let model = out?["model"] as? String ?? "?"
+                            let vendor = out?["provider"] as? String ?? "?"
                             provider.v = out?["ok"] as? Bool == true
-                                ? L("Anthropic: connected, \(model) is available.", "Anthropic: terhubung, \(model) tersedia.")
-                                : "Anthropic: \(out?["detail"] as? String ?? L("no answer", "tidak ada jawaban"))"
+                                ? L("\(vendor): connected, using \(model).", "\(vendor): terhubung, memakai \(model).")
+                                : "\(vendor): \(out?["detail"] as? String ?? L("no answer", "tidak ada jawaban"))"
                         }
                     }
                     Text(verbatim: provider.v).font(.caption)
                 }
                 flag("assistant_allow_writes", L("May create and edit local tasks when you ask", "Boleh membuat dan mengubah tugas lokal saat diminta"))
+                Picker(L("Model from", "Model dari"), selection: Binding(
+                    get: { usesChatGPT },
+                    set: { gpt in
+                        model.v = gpt ? "gpt-5.6-terra" : ""
+                        set("assistant_provider", gpt ? ["model": model.v] as Any : NSNull())
+                    })) {
+                    Text("Claude (API key)").tag(false)
+                    Text(L("ChatGPT (your subscription)", "ChatGPT (langganan kamu)")).tag(true)
+                }
                 HStack {
-                    TextField(L("Model (empty = claude-opus-5-6)", "Model (kosong = claude-opus-5-6)"), text: $model.v)
-                        .accessibilityLabel(L("Model (empty = claude-opus-5-6)", "Model (kosong = claude-opus-5-6)"))
+                    TextField(L("Model name", "Nama model"), text: $model.v, prompt: Text(verbatim: usesChatGPT ? "gpt-5.6-terra" : "claude-opus-5-6"))
+                        .accessibilityLabel(L("Model name", "Nama model"))
                     Button(L("Save", "Simpan")) { set("assistant_provider", model.v.isEmpty ? NSNull() : ["model": model.v] as Any) }
                 }
-                HStack {
-                    SecureField(L("Anthropic API key (stored in Keychain)", "API key Anthropic (disimpan di Keychain)"), text: $apiKey.v)
-                        .accessibilityLabel(L("Anthropic API key (stored in Keychain)", "API key Anthropic (disimpan di Keychain)"))
-                    Button(L("Store", "Simpan")) {
-                        let key = apiKey.v
-                        apiKey.v = ""
-                        write("secrets.set", ["provider_key": key])
-                    }.disabled(apiKey.v.isEmpty)
-                    Button(L("Remove", "Hapus")) { write("secrets.delete", [:]) }
+                if usesChatGPT {
+                    HStack {
+                        Button(L("Sign in with ChatGPT", "Login dengan ChatGPT")) { signIn() }
+                        Button(L("Sign out", "Keluar")) { Task { await store.send("secrets.logout"); await loadAccount() } }
+                            .disabled(account.v.isEmpty)
+                    }
+                    Text(account.v.isEmpty
+                         ? L("Not signed in.", "Belum login.")
+                         : L("Signed in as \(account.v).", "Login sebagai \(account.v).")).font(.caption)
+                    Text(L("Unofficial: this signs in the way the Codex CLI does. OpenAI may change it or restrict the account. Messages go to OpenAI.", "Tidak resmi: login meniru Codex CLI. OpenAI bisa mengubahnya atau membatasi akun. Pesan dikirim ke OpenAI.")).font(.caption).foregroundStyle(.orange)
+                } else {
+                    HStack {
+                        SecureField(L("Anthropic API key (stored in Keychain)", "API key Anthropic (disimpan di Keychain)"), text: $apiKey.v)
+                            .accessibilityLabel(L("Anthropic API key (stored in Keychain)", "API key Anthropic (disimpan di Keychain)"))
+                        Button(L("Store", "Simpan")) {
+                            let key = apiKey.v
+                            apiKey.v = ""
+                            write("secrets.set", ["provider_key": key])
+                        }.disabled(apiKey.v.isEmpty)
+                        Button(L("Remove", "Hapus")) { write("secrets.delete", [:]) }
+                    }
+                    Text(L("Credential in use: \(credential.v). Usage is billed by Anthropic.", "Kredensial yang dipakai: \(credential.v). Pemakaian ditagih Anthropic.")).font(.caption)
                 }
-                Text(L("Credential in use: \(credential.v). Usage is billed by Anthropic.", "Kredensial yang dipakai: \(credential.v). Pemakaian ditagih Anthropic.")).font(.caption)
             }
             Text(L("Access for external PM and MCP clients", "Akses untuk klien PM eksternal dan MCP")).font(.headline)
             ForEach(grants.v, id: \.self) { grant in
@@ -401,7 +447,7 @@ struct SettingsScreen: View {
         links.v = await store.fetch(Page<RuntimeLink>.self, "workspaces.links", ["workspace_id": linkWorkspace.v])?.items ?? []
         memory.v = await store.fetch(Page<MemoryFact>.self, "memory.list")?.items ?? []
         if store.string("assistant_mode") == "internal" {
-            credential.v = await store.raw("secrets.status")?["credential_source"] as? String ?? "?"
+            await loadAccount()
         }
     }
 }

@@ -34,8 +34,9 @@ struct AssistantScreen: View {
                         }.disabled(conversation.v.isEmpty)
                     }
                 }
+                let vendor = ((store.settings["assistant_provider"] as? [String: Any])?["model"] as? String)?.hasPrefix("gpt-") == true ? "OpenAI" : "Anthropic"
                 Label(mode == "internal"
-                      ? L("Your message and selected task titles are sent to Anthropic.", "Pesan dan judul tugas terpilih dikirim ke Anthropic.")
+                      ? L("Your message and selected task titles are sent to \(vendor).", "Pesan dan judul tugas terpilih dikirim ke \(vendor).")
                       : L("Your message is typed into the pinned PM session's terminal.", "Pesan diketik ke terminal sesi PM yang dipin."), systemImage: "arrow.up.forward.app")
                     .font(.caption).foregroundStyle(.secondary)
                 List {

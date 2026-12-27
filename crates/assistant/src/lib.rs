@@ -2,8 +2,10 @@
 
 mod brainstorm;
 mod chat;
+mod chatgpt;
 pub use brainstorm::ClaudeCli;
 pub use chat::ClaudeChat;
+use chatgpt::ChatGpt;
 
 use alena_application::provider::*;
 use alena_domain::{AppError, Code, Result};
@@ -52,6 +54,56 @@ mod keychain {
             Code::UnsupportedCapability,
             "Keychain needs macOS",
         ))
+    }
+}
+
+/// Claude through the API, or ChatGPT through the owner's subscription. The model name
+/// decides; one never answers for the other.
+#[derive(Default)]
+pub struct Models {
+    claude: Claude,
+    chatgpt: ChatGpt,
+}
+
+fn is_gpt(model: Option<&str>) -> bool {
+    model.is_some_and(|m| m.starts_with("gpt-"))
+}
+
+impl AssistantProvider for Models {
+    fn start(&self, prompt: Prompt) -> std::result::Result<Box<dyn Session>, ProviderError> {
+        if is_gpt(prompt.model.as_deref()) {
+            self.chatgpt.start(prompt)
+        } else {
+            self.claude.start(prompt)
+        }
+    }
+    fn check(&self, model: Option<String>) -> Check<'_> {
+        match model {
+            Some(m) if is_gpt(Some(&m)) => Box::pin(self.chatgpt.check(m)),
+            other => self.claude.check(other),
+        }
+    }
+    fn set_key(&self, key: Option<&str>) -> Result<()> {
+        self.claude.set_key(key)
+    }
+    fn credential_source(&self) -> &'static str {
+        self.claude.credential_source()
+    }
+    fn vendor(&self, model: Option<&str>) -> &'static str {
+        if is_gpt(model) {
+            "OpenAI"
+        } else {
+            "Anthropic"
+        }
+    }
+    fn login(&self) -> Result<String> {
+        self.chatgpt.login()
+    }
+    fn logout(&self) -> Result<()> {
+        self.chatgpt.logout()
+    }
+    fn account(&self) -> Option<String> {
+        self.chatgpt.account()
     }
 }
 
