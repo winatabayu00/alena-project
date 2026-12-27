@@ -181,6 +181,43 @@ final class ContractTests: XCTestCase {
         XCTAssertEqual(grid.compactMap { $0 }.count, 31)
     }
 
+    func testEveryThemeKeepsTextReadable() {
+        func channels(_ v: UInt32) -> [Double] { [v >> 16, v >> 8, v].map { Double($0 & 0xFF) / 255 } }
+        func luminance(_ c: [Double]) -> Double {
+            let l = c.map { $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
+            return 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2]
+        }
+        func ratio(_ a: [Double], _ b: [Double]) -> Double {
+            let (x, y) = (luminance(a), luminance(b))
+            return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+        }
+        for name in ThemeName.allCases {
+            let p = name.palette
+            let pairs: [(UInt32, UInt32)] = [
+                (p.text, p.panel), (p.text, p.elevated), (p.muted, p.panel), (p.muted, p.elevated), (p.mint, p.panel), (p.mint, p.elevated),
+                (p.mintText, p.mint), (p.mint, p.successBackground), (p.idleText, p.idleBackground),
+                (p.attentionText, p.attentionBackground), (p.errorText, p.errorBackground), (p.text, p.statusPill),
+            ]
+            for (n, pair) in pairs.enumerated() {
+                XCTAssertGreaterThanOrEqual(ratio(channels(pair.0), channels(pair.1)), 4.5, "\(name) pair \(n)")
+            }
+            // Over the darkest and the brightest picture a wallpaper can be.
+            for picture in [0.0, 1.0] {
+                let under = channels(p.panel).map { $0 * Theme.wallpaperCover + picture * (1 - Theme.wallpaperCover) }
+                for text in [p.text, p.muted] {
+                    XCTAssertGreaterThanOrEqual(ratio(channels(text), under), 4.5, "\(name) over \(picture)")
+                }
+            }
+        }
+    }
+
+    func testEveryProfileKeepsDecisionsInSight() {
+        for profile in Profile.allCases {
+            XCTAssertTrue(profile.routes.contains(.approve))
+            XCTAssertFalse(profile.tools.isEmpty)
+        }
+    }
+
     func testToolInputsAreRead() throws {
         XCTAssertEqual(decimal(" 12,5 "), 12.5)
         XCTAssertNil(decimal("dua"))

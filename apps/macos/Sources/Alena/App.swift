@@ -39,7 +39,7 @@ struct MainView: View {
                 detail.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .scrollContentBackground(.hidden)
-            .background(Theme.panel)
+            .background { ZStack { Theme.panel; Wallpaper() } }
             .toolbar {
                 let shown = !widgets.hidden && widgets.isShown(.assistant)
                 Button(shown ? L("Hide widget", "Sembunyikan widget") : L("Show widget", "Tampilkan widget"),
@@ -56,8 +56,7 @@ struct MainView: View {
             Onboarding().environmentObject(store)
         }
         .frame(minWidth: 820, minHeight: 520)
-        .tint(accent)
-        .preferredColorScheme(.dark)
+        .modifier(Themed())
         .onAppear {
             AppModel.shared.openMainWindow = { openWindow(id: "main") }
         }

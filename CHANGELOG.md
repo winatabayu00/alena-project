@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.0 (unreleased)
+- Profiles (developer, marketing, design), five themes and a wallpaper from your own picture, in Settings.
 - A Tools menu in the widget: monthly calendar of tasks and time blocks, quick links, targets, colour palettes and a moodboard.
 - A plan the assistant writes can be edited and sent to Claude with one click.
 - A Show/Hide widget button in the main window.

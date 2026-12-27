@@ -103,3 +103,21 @@ async fn tasks_can_be_listed_for_a_range_of_days() {
     titles.sort_unstable();
     assert_eq!(titles, ["due inside", "planned inside", "timed inside"]);
 }
+
+#[tokio::test]
+async fn profile_and_theme_take_only_known_names() {
+    let h = Harness::new().await;
+    for (key, good) in [("profile", "design"), ("theme", "comic")] {
+        h.ok("settings.update", json!({ "key": key, "value": good }))
+            .await;
+        assert_eq!(
+            h.err(
+                &h.ui,
+                "settings.update",
+                json!({ "key": key, "value": "neon" })
+            )
+            .await,
+            Code::BadInput
+        );
+    }
+}

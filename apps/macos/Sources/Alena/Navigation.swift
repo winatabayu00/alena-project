@@ -34,6 +34,34 @@ enum Route: String, CaseIterable, Identifiable {
     }
 }
 
+/// What the owner mostly does. It only changes what is shown; nothing is turned off.
+enum Profile: String, CaseIterable, Identifiable {
+    case developer, marketing, design
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .developer: "Developer"
+        case .marketing: "Marketing"
+        case .design: L("Design", "Desain")
+        }
+    }
+
+    /// Approve stays in every profile: a waiting decision must never be out of sight.
+    var routes: [Route] {
+        self == .developer ? Route.allCases : Route.allCases.filter { $0 != .delegate && $0 != .monitor }
+    }
+
+    /// In the order the Tools menu shows them.
+    var tools: [Tool] {
+        switch self {
+        case .developer: Tool.allCases
+        case .marketing: [.targets, .calendar, .links, .moodboard]
+        case .design: [.moodboard, .palettes, .calendar, .links]
+        }
+    }
+}
+
 /// The cards in one row at the top of the widget.
 struct NavigationBar: View {
     @EnvironmentObject var store: AppStore
@@ -41,7 +69,7 @@ struct NavigationBar: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            ForEach(Route.allCases) { card($0) }
+            ForEach((Profile(rawValue: store.string("profile") ?? "") ?? .developer).routes) { card($0) }
         }
     }
 

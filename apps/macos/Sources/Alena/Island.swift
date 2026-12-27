@@ -39,7 +39,7 @@ struct IslandView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.statusPill, in: RoundedRectangle(cornerRadius: 22))
         .foregroundStyle(Theme.text)
-        .environment(\.colorScheme, .dark)
+        .modifier(Themed())
     }
 }
 

@@ -76,11 +76,10 @@ struct WidgetHost: View {
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .foregroundStyle(Theme.text)
-        .tint(Theme.mint)
         .background(Glass().accessibilityHidden(true))
         .clipShape(RoundedRectangle(cornerRadius: Theme.widgetRadius))
         .overlay(RoundedRectangle(cornerRadius: Theme.widgetRadius).stroke(Theme.border, lineWidth: 1))
-        .environment(\.colorScheme, .dark)
+        .modifier(Themed())
         .onHover { hovering.v = $0 }
         // Lets VoiceOver (and UI tests) tell one widget from another.
         .accessibilityElement(children: .contain)
@@ -133,7 +132,10 @@ struct Glass: View {
     @Environment(\.accessibilityReduceTransparency) private var solid
 
     var body: some View {
-        if solid { Theme.panel } else { Blur().overlay(Theme.panel.opacity(0.35)) }
+        ZStack {
+            if solid { Theme.panel } else { Blur().overlay(Theme.panel.opacity(Theme.palette.glass)) }
+            Wallpaper()
+        }
     }
 }
 

@@ -29,6 +29,11 @@ fn check_setting(key: &str, v: &Value) -> Result<()> {
         | "island_fullscreen"
         | "brainstorm_consent" => v.is_boolean(),
         "widgets_all_spaces" => v.is_boolean(),
+        "profile" => matches!(v.as_str(), Some("developer" | "marketing" | "design")),
+        "theme" => matches!(
+            v.as_str(),
+            Some("dark" | "light" | "pastel" | "anime" | "comic")
+        ),
         // Workspace id to the folder whose files the assistant may read.
         "moodboard" | "assistant_repo" | "quiet_hours" | "herdr" | "assistant_provider"
         | "pm_target" | "git" | "update" => v.is_object() || v.is_null(),

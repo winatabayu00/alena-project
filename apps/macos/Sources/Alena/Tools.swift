@@ -19,15 +19,18 @@ enum Tool: String, CaseIterable, Identifiable {
 }
 
 struct ToolsView: View {
-    @AppStorage("tool") private var chosen = Tool.calendar.rawValue
+    @EnvironmentObject var store: AppStore
+    @AppStorage("tool") private var chosen = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Picker("", selection: $chosen) {
-                ForEach(Tool.allCases) { Text(verbatim: $0.title).tag($0.rawValue) }
+        let shown = (Profile(rawValue: store.string("profile") ?? "") ?? .developer).tools
+        let tool = Tool(rawValue: chosen).flatMap { shown.contains($0) ? $0 : nil } ?? shown[0]
+        return VStack(alignment: .leading, spacing: 8) {
+            Picker("", selection: Binding(get: { tool }, set: { chosen = $0.rawValue })) {
+                ForEach(shown) { Text(verbatim: $0.title).tag($0) }
             }
             .pickerStyle(.segmented).labelsHidden().fixedSize()
-            switch Tool(rawValue: chosen) ?? .calendar {
+            switch tool {
             case .calendar: CalendarTool()
             case .links: LinksTool()
             case .targets: TargetsTool()
