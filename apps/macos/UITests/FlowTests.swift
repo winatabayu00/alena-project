@@ -218,6 +218,38 @@ final class FlowTests: XCTestCase {
         app.terminate()
     }
 
+    func testTalkInTheWidgetHeaderOpensTheAssistantListening() throws {
+        let app = try app()
+        onboard(app)
+        let main = mainWindow(app)
+        main.staticTexts["Settings"].firstMatch.click()
+        // The picker has no label of its own; its value names it.
+        let mode = main.popUpButtons.matching(NSPredicate(format: "value == 'Off'")).firstMatch
+        XCTAssertTrue(mode.waitForExistence(timeout: 10))
+        scroll(main, to: mode)
+        mode.click()
+        app.menuItems["Internal (Claude API or ChatGPT)"].click()
+        sleep(2)
+        app.terminate()
+
+        app.launchEnvironment["ALENA_FLOAT_WIDGETS"] = "1"
+        app.launch()
+        let talk = app.buttons["voice-open"]
+        XCTAssertTrue(talk.waitForExistence(timeout: 20), "offered with the internal assistant")
+        talk.click()
+        XCTAssertTrue(app.textFields["Ask Alena…"].waitForExistence(timeout: 10), "the assistant opened")
+        // The microphone starts by itself, so the plain Talk button is gone from the sheet.
+        let started = app.buttons["Stop talking"].waitForExistence(timeout: 10)
+            || app.staticTexts["Preparing the microphone…"].exists
+            || app.buttons["Download Indonesian dictation from Apple"].exists
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "talk"
+        shot.lifetime = .keepAlways
+        add(shot)
+        XCTAssertTrue(started, "listening, preparing or asking for the dictation model")
+        app.terminate()
+    }
+
     func testChatAsksBeforeATool() throws {
         let app = try app()
         let tests = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
