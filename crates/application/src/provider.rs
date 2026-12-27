@@ -42,8 +42,13 @@ pub enum ProviderError {
     Unknown(String),
 }
 
+/// Receives the visible text of a reply as it arrives.
+pub type Sink = std::sync::Arc<dyn Fn(&str) + Send + Sync>;
+
 #[async_trait]
 pub trait Session: Send {
+    /// An adapter that cannot stream ignores this; the finished reply is all there is.
+    fn listen(&mut self, _on_text: Sink) {}
     async fn step(&mut self, results: Vec<ToolOutput>) -> Result<Step, ProviderError>;
 }
 

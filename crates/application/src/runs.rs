@@ -928,6 +928,8 @@ impl App {
                 if let Err(e) = app.finish_job(&job_id, outcome, reply).await {
                     tracing::warn!(error = %e, "could not record the assistant turn");
                 }
+                // Only now: until the reply is stored, the partial text stands in for it.
+                app.partials.remove(&message);
             });
             return Ok(());
         }

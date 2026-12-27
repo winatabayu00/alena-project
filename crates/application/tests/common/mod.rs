@@ -122,15 +122,26 @@ pub struct Model {
     pub steps: VecDeque<std::result::Result<Step, ProviderError>>,
     pub prompts: Vec<(String, String, Vec<String>)>,
     pub results: Vec<(bool, String)>,
+    /// Text the next step streams, and what it then waits for.
+    pub stream: Option<(String, Arc<tokio::sync::Notify>)>,
 }
 
 pub struct Provider(pub Arc<Mutex<Model>>);
 
-struct Turn(Arc<Mutex<Model>>);
+struct Turn(Arc<Mutex<Model>>, Option<Sink>);
 
 #[async_trait]
 impl Session for Turn {
+    fn listen(&mut self, on_text: Sink) {
+        self.1 = Some(on_text);
+    }
+
     async fn step(&mut self, results: Vec<ToolOutput>) -> std::result::Result<Step, ProviderError> {
+        let stream = self.0.lock().unwrap().stream.take();
+        if let (Some((text, go)), Some(sink)) = (stream, &self.1) {
+            sink(&text);
+            go.notified().await;
+        }
         let mut m = self.0.lock().unwrap();
         m.results
             .extend(results.into_iter().map(|r| (r.is_error, r.content)));
@@ -153,7 +164,7 @@ impl AssistantProvider for Provider {
             .unwrap()
             .prompts
             .push((p.system, format!("{history}{}", p.user), tools));
-        Ok(Box::new(Turn(self.0.clone())))
+        Ok(Box::new(Turn(self.0.clone(), None)))
     }
     fn set_key(&self, _: Option<&str>) -> Result<()> {
         Ok(())

@@ -373,6 +373,7 @@ impl ChatGpt {
             provider: self.clone(),
             session,
             body,
+            on_text: None,
         }))
     }
 }
@@ -418,10 +419,23 @@ struct Turn {
     provider: ChatGpt,
     session: String,
     body: Value,
+    on_text: Option<Sink>,
+}
+
+/// The visible text one line of the event stream adds, if any.
+fn delta(line: &[u8]) -> Option<String> {
+    let data = line.strip_prefix(b"data:")?;
+    let event: Value = serde_json::from_slice(data).ok()?;
+    (event["type"] == "response.output_text.delta")
+        .then(|| event["delta"].as_str().map(str::to_string))?
 }
 
 #[async_trait]
 impl Session for Turn {
+    fn listen(&mut self, on_text: Sink) {
+        self.on_text = Some(on_text);
+    }
+
     async fn step(&mut self, results: Vec<ToolOutput>) -> std::result::Result<Step, ProviderError> {
         let input = self.body["input"]
             .as_array_mut()
@@ -436,7 +450,7 @@ impl Session for Turn {
                 .push(json!({ "type": "function_call_output", "call_id": r.id, "output": output }));
         }
         let tokens = self.provider.tokens().await?;
-        let reply = client()?
+        let mut reply = client()?
             .post(format!("{}/responses", self.provider.api))
             .bearer_auth(&tokens.access)
             .header("chatgpt-account-id", &tokens.account_id)
@@ -448,10 +462,21 @@ impl Session for Turn {
             .await
             .map_err(|e| ProviderError::Unknown(format!("no response: {e}")))?;
         let status = reply.status();
-        let text = reply
-            .text()
+        let (mut body, mut read) = (Vec::new(), 0);
+        while let Some(chunk) = reply
+            .chunk()
             .await
-            .map_err(|e| ProviderError::Unknown(format!("no complete response: {e}")))?;
+            .map_err(|e| ProviderError::Unknown(format!("no complete response: {e}")))?
+        {
+            body.extend_from_slice(&chunk);
+            while let Some(end) = body[read..].iter().position(|&b| b == b'\n') {
+                if let (Some(said), Some(sink)) = (delta(&body[read..read + end]), &self.on_text) {
+                    sink(&said);
+                }
+                read += end + 1;
+            }
+        }
+        let text = String::from_utf8_lossy(&body);
         if !status.is_success() {
             let what = match status.as_u16() {
                 401 | 403 => "ChatGPT refused the sign-in. Sign in again in Settings.",

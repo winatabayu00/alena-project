@@ -10,6 +10,7 @@ pub mod chat;
 mod data;
 pub mod mcp;
 mod orchestrator;
+mod partial;
 pub mod phone;
 pub mod policy;
 pub mod portable;
@@ -80,6 +81,7 @@ pub struct App {
     /// Workspaces with a brainstorm turn in flight.
     brainstorming: std::sync::Mutex<std::collections::HashSet<String>>,
     voice_engine: std::sync::OnceLock<std::sync::Arc<dyn voice::VoiceEngine>>,
+    partials: partial::Partials,
     chat_engine: std::sync::OnceLock<std::sync::Arc<dyn chat::ChatEngine>>,
     mcp_host: std::sync::OnceLock<mcp::McpHost>,
     phone: std::sync::Mutex<phone::Phone>,
@@ -241,6 +243,7 @@ impl App {
             brainstormer: Default::default(),
             brainstorming: Default::default(),
             voice_engine: Default::default(),
+            partials: Default::default(),
             chat_engine: Default::default(),
             mcp_host: Default::default(),
             phone: Default::default(),
