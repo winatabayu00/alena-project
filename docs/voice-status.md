@@ -1,0 +1,27 @@
+# Voice engine status
+
+Blueprint: [voice-engine/](voice-engine/). Decisions: [12-decisions-and-references.md](12-decisions-and-references.md). Status words as in [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md).
+
+| ID | Feature | Status | Evidence, gap and next action |
+|---|---|---|---|
+| V01 | Speak and stop a final reply | IN_PROGRESS | Speaker button, `voice.speak`; playback not heard by the owner yet |
+| V02 | Local engine, verified model, offline | IMPLEMENTED_VERIFIED | `crates/voice` tests; real download and synthesis (`tests/real.rs`) |
+| V03 | Indonesian and mixed-language normalization | IMPLEMENTED_VERIFIED | `spoken.rs` golden tests; pronunciation needs a listener |
+| V04 | Personality presets | IN_PROGRESS | Presets set speed and pause only; wording is not changed |
+| V05 | Voice settings, auto-read, test voice, text fallback | IN_PROGRESS | Settings > Voice; auto-read in M2 |
+| V06 | Helper isolation, restart, bounded buffers | IMPLEMENTED_VERIFIED | `crates/voice/tests/engine.rs` |
+| V07 | Streaming text to audio | NOT_STARTED | |
+| V08 | Push-to-talk, local STT, editable transcript | IN_PROGRESS | Apple STT exists (`Voice.swift`); no editable preview |
+| V09 | Submit through `assistant.message` | IN_PROGRESS | Existing Talk sends; not reworked |
+| V10 | Context consent and conversation binding | IN_PROGRESS | Existing assistant rules apply |
+| V11 | Diagnostics, benchmark, model manager | NOT_STARTED | |
+| V12 | Hands-free, end of turn, barge-in | IN_PROGRESS | Existing Talk has barge-in and silence end; no explicit modes |
+| V13 | Native emotion and prosody | NOT_STARTED | |
+| V14 | Custom voice profile | DEFERRED_P3 | Owner decision |
+| V15 | Bundled release, rollback, license list | NOT_STARTED | |
+
+## Differences from the blueprint found while building M1
+
+- Settings live in the existing `settings` table under `voice`; no new migration.
+- No `voice.stop`, `voice.preview` or `voice.models.activate`: playback is stopped in the app, the sample uses `voice.synthesize`, and choosing a voice is a settings update.
+- Model downloads run inside one call with an indeterminate progress indicator; they cannot be cancelled.

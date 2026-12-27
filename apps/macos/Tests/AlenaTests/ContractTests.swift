@@ -31,7 +31,8 @@ final class ContractTests: XCTestCase {
     override func tearDown() async throws {
         rpc?.close()
         daemon?.terminate()
-        daemon?.waitUntilExit()
+        // `waitUntilExit` can hang on an async thread: its run loop is never woken.
+        while daemon?.isRunning == true { try await Task.sleep(for: .milliseconds(20)) }
         if let home { try? FileManager.default.removeItem(at: home) }
     }
 

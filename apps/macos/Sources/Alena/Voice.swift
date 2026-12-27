@@ -28,6 +28,9 @@ final class VoiceSession: ObservableObject {
 
     /// A finished sentence from the owner.
     var onUtterance: (String) -> Void = { _ in }
+    /// The local voice, when the owner turned it on; nil leaves the Apple voice.
+    var render: ((String) async -> AVAudioPCMBuffer?)?
+    private var queue = PlayQueue()
 
     private static let silence = Duration.milliseconds(1500)
     private var engine: AVAudioEngine?
@@ -150,7 +153,7 @@ final class VoiceSession: ObservableObject {
         }
     }
 
-    nonisolated private static func convert(_ buffer: AVAudioPCMBuffer, with converter: AVAudioConverter, to target: AVAudioFormat) -> AVAudioPCMBuffer? {
+    nonisolated static func convert(_ buffer: AVAudioPCMBuffer, with converter: AVAudioConverter, to target: AVAudioFormat) -> AVAudioPCMBuffer? {
         let size = AVAudioFrameCount(Double(buffer.frameLength) * target.sampleRate / buffer.format.sampleRate) + 32
         guard let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: size) else { return nil }
         var used = false
@@ -195,17 +198,38 @@ final class VoiceSession: ObservableObject {
         if !sentence.isEmpty { onUtterance(sentence) }
     }
 
-    func say(_ text: String) {
+    func say(_ text: String) { say([text]) }
+
+    func say(_ segments: [String]) {
         hush()
-        guard state == .listening, let player, !text.isEmpty else { return }
-        let utterance = AVSpeechUtterance(string: text)
-        // The default is the small built-in voice even when a better one has been downloaded.
-        utterance.voice = AVSpeechSynthesisVoice.speechVoices().filter { $0.language == "id-ID" }.max { $0.quality.rawValue < $1.quality.rawValue }
+        let segments = segments.filter { !$0.isEmpty }
+        guard state == .listening, player != nil, !segments.isEmpty else { return }
         let speech = Speaking()
         self.speech = speech
         synthesizer = AVSpeechSynthesizer()
+        queue = PlayQueue()
+        Task { await speak(segments, speech) }
+    }
+
+    /// Played through the same engine as the microphone, so it can be cancelled out.
+    private func speak(_ segments: [String], _ speech: Speaking) async {
+        var rest = segments[...]
+        if let render {
+            while let text = rest.first {
+                // Segments longer than the worker takes are only free-form notices; Apple reads those.
+                guard text.count <= 400, await queue.wait(below: 3, while: { speech.live }),
+                      let buffer = await render(text), speech.live, let player,
+                      let converter = AVAudioConverter(from: buffer.format, to: Self.playback),
+                      let converted = Self.convert(buffer, with: converter, to: Self.playback) else { break }
+                player.play()
+                queue.schedule(converted, on: player)
+                rest = rest.dropFirst()
+            }
+        }
+        guard speech.live, let player, !rest.isEmpty else { return }
+        let utterance = AVSpeechUtterance(string: rest.joined(separator: " "))
+        utterance.voice = appleVoice()
         player.play()
-        // Played through the same engine as the microphone, so it can be cancelled out.
         Self.render(utterance, with: synthesizer, into: player, while: speech)
     }
 
@@ -272,7 +296,9 @@ func describe(_ step: AssistantStep) -> String {
 /// Voice mode on the assistant screen: what is said becomes a message, the answer is read out.
 @available(macOS 26, *)
 struct VoicePanel: View {
+    @EnvironmentObject var store: AppStore
     let messages: [Message]
+    var conversation = ""
     /// News about the Claude chat, read out as it arrives.
     var report = ""
     var startNow = false
@@ -290,6 +316,10 @@ struct VoicePanel: View {
         VoiceBar(voice: voice)
             .onChange(of: messages.map { "\($0.id) \($0.status) \($0.steps?.count ?? 0)" }) { answer() }
             .onChange(of: voice.state) { bind() }
+            .task(id: "\(store.revision) \(voice.state == .listening)") {
+                let local = await VoiceSettings.load(store)?.local == true
+                voice.render = local ? { [store] in await synthesize(store, $0) } : nil
+            }
             .onChange(of: report) { voice.say(report) }
             .onDisappear { voice.stop() }
             .task { if startNow { await voice.start() } }
@@ -314,7 +344,11 @@ struct VoicePanel: View {
         guard let seen = before.v, let last = messages.last, !seen.contains(last.id) else { return }
         if last.senderKind != "owner" {
             before.v = nil
-            voice.say(speakable(last.content))
+            // The daemon's spoken form of the reply; the plain text if it cannot be asked.
+            Task {
+                let segments = await speechSegments(store, conversation: conversation, message: last.id)
+                voice.say(segments.isEmpty ? [speakable(last.content)] : segments)
+            }
         } else if let error = last.error {
             before.v = nil
             voice.say(L("That failed. ", "Gagal. ") + error)

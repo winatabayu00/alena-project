@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "enabled": false,
+  "local_only": true,
+  "locale": "id-ID",
+  "profile": {
+    "preset": "friendly",
+    "tts_model_id": null,
+    "stt_model_id": null,
+    "rate": 1.0,
+    "pause_ms": 180,
+    "expressiveness": null
+  },
+  "interaction": {
+    "auto_read": false,
+    "mic_mode": "off",
+    "handsfree_auto_submit": false,
+    "barge_in": false
+  },
+  "privacy": {
+    "persist_raw_audio": false,
+    "read_sensitive_content": false,
+    "allow_voice_network_fallback": false
+  },
+  "resources": {
+    "max_utterance_seconds": 30,
+    "max_audio_buffer_ms": 3000,
+    "worker_idle_unload_seconds": 120
+  }
+}
