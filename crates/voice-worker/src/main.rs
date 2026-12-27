@@ -53,11 +53,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             speed: request.speed.clamp(0.7, 1.3),
             ..Default::default()
         };
-        let audio = tts.generate_with_config(
-            &request.text,
-            &settings,
-            None::<fn(&[f32], f32) -> bool>,
-        );
+        let audio =
+            tts.generate_with_config(&request.text, &settings, None::<fn(&[f32], f32) -> bool>);
         let Some(audio) = audio else {
             writeln!(out, "{}", serde_json::json!({"error": "synthesis failed"}))?;
             out.flush()?;

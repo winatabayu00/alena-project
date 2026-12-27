@@ -17,11 +17,13 @@ mod repo;
 mod reports;
 mod runs;
 pub mod runtime;
+pub mod spoken;
 pub mod sql;
 mod system;
 mod tasks;
 pub mod toolbox;
 mod tools;
+pub mod voice;
 mod workspaces;
 
 pub use approvals::confirmation_message;
@@ -75,6 +77,7 @@ pub struct App {
     brainstormer: std::sync::OnceLock<std::sync::Arc<dyn brainstorm::Brainstormer>>,
     /// Workspaces with a brainstorm turn in flight.
     brainstorming: std::sync::Mutex<std::collections::HashSet<String>>,
+    voice_engine: std::sync::OnceLock<std::sync::Arc<dyn voice::VoiceEngine>>,
     chat_engine: std::sync::OnceLock<std::sync::Arc<dyn chat::ChatEngine>>,
     chats: Mutex<std::collections::HashMap<String, chat::Live>>,
     chat_limits: std::sync::OnceLock<(
@@ -209,6 +212,9 @@ fn is_mutation(method: &str) -> bool {
             | "preview"
             | "status"
             | "search"
+            | "capabilities"
+            | "speak"
+            | "synthesize"
     )
 }
 
@@ -230,6 +236,7 @@ impl App {
             provider: Default::default(),
             brainstormer: Default::default(),
             brainstorming: Default::default(),
+            voice_engine: Default::default(),
             chat_engine: Default::default(),
             chats: Default::default(),
             chat_limits: Default::default(),
@@ -419,6 +426,17 @@ impl App {
             policy::authorize(actor, method)?;
             return self.screen(params).await;
         }
+        // Downloads and synthesis take seconds, so they never hold the write lock.
+        if matches!(
+            method,
+            "voice.capabilities" | "voice.speak" | "voice.synthesize"
+        ) || method.starts_with("voice.models.")
+        {
+            if let Some(o) = params.as_object_mut() {
+                o.remove("idempotency_key");
+            }
+            return self.voice(actor, method, params).await;
+        }
         if method == "system.health" {
             return self.health(actor).await;
         }
@@ -452,6 +470,9 @@ impl App {
             let mut tx = self.begin(&actor).await?;
             approvals::expire(&mut tx.ctx()).await?;
             tx.commit().await?;
+        }
+        if let Some(engine) = self.voice_engine.get() {
+            engine.tick().await;
         }
         self.supervise_runtimes().await?;
         self.drain_chats().await?;
@@ -554,6 +575,7 @@ impl App {
             "reports" => reports::handle(ctx, method, p).await,
             "tools_data" => toolbox::handle(ctx, method, p).await,
             "tasks" | "subtasks" | "snapshot" | "events" => tasks::handle(ctx, method, p).await,
+            "voice" => voice::handle(ctx, method, p).await,
             "settings" | "widgets" => system::handle(ctx, method, p).await,
             "grants" => auth::handle(ctx, &self.data_dir, method, p).await,
             _ => Err(AppError::new(

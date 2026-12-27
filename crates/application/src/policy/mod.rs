@@ -135,6 +135,14 @@ const CLI_DENIED: &[&str] = &[
     "runs.enroll",
     "runs.reconcile",
     "grants.create",
+    "voice.capabilities",
+    "voice.settings.get",
+    "voice.settings.update",
+    "voice.models.list",
+    "voice.models.prepare",
+    "voice.models.remove",
+    "voice.speak",
+    "voice.synthesize",
 ];
 
 pub fn authorize(actor: &Actor, method: &str) -> Result<()> {
