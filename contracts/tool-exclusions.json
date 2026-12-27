@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "note": "Every service method is in tool-registry.json or here with a reason (AGENTS.md \u00a74).",
+  "note": "Every service method is in tool-registry.json or here with a reason (AGENTS.md §4).",
   "excluded": [
     {
       "reason": "Owner-only decision or confirmation; AI may only propose.",
@@ -13,7 +13,6 @@
         "runs.enroll",
         "runs.reconcile",
         "runs.cancel_local",
-        "tasks.complete",
         "tasks.cancel",
         "security.enroll_owner_key",
         "settings.update"
@@ -133,10 +132,7 @@
         "tasks.resume",
         "tasks.reopen",
         "tasks.restore",
-        "tasks.start",
-        "subtasks.create",
         "subtasks.update",
-        "subtasks.set_checked",
         "subtasks.delete",
         "runs.get",
         "runs.dispatch_preview",

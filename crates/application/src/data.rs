@@ -15,6 +15,7 @@ const EXPORTED: &[&str] = &[
     "workspaces",
     "tasks",
     "subtasks",
+    "task_comments",
     "task_runs",
     "reports",
     "approval_requests",
@@ -114,6 +115,11 @@ impl App {
             ));
         }
         tracing::warn!(actor = %actor.id, "erasing all local data");
+        for chat in self.query("SELECT id FROM chat_sessions", &[]).await? {
+            let _ = std::fs::remove_dir_all(crate::chat::files_dir(
+                chat["id"].as_str().unwrap_or("none"),
+            ));
+        }
         {
             let mut db = self.db.write().await;
             let live = db.path.clone();

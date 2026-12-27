@@ -184,6 +184,121 @@ final class ChatDrafts: ObservableObject {
     @Published var task: [String: TaskItem] = [:]
     /// The open chat of each project, shared by the widget and the main window.
     @Published var open: [String: String] = [:]
+    @Published var files: [String: [URL]] = [:]
+    /// The message box that has the keyboard, which is where ⌘V goes.
+    var focused: String?
+
+    private init() {
+        // A text field swallows ⌘V, so files and pictures are taken before it sees the key.
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            let paste = event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command && event.charactersIgnoringModifiers == "v"
+            guard paste, let self, let key = self.focused else { return event }
+            let urls = pastedFiles(NSPasteboard.general)
+            if urls.isEmpty { return event }
+            self.add(urls, to: key)
+            return nil
+        }
+    }
+
+    func add(_ urls: [URL], to key: String) {
+        var list = files[key] ?? []
+        list += urls.filter { $0.isFileURL && !list.contains($0) }
+        files[key] = list
+    }
+}
+
+/// Copied files, or a copied picture (a screenshot) saved so it can be attached. Text stays text.
+func pastedFiles(_ board: NSPasteboard) -> [URL] {
+    let files = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+    if !files.isEmpty { return files }
+    guard board.string(forType: .string) == nil, let image = NSImage(pasteboard: board),
+          let tiff = image.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
+    else { return [] }
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("pasted-\(UUID().uuidString.prefix(8)).png")
+    return (try? png.write(to: url)) == nil ? [] : [url]
+}
+
+/// Tool calls in a row are one step list, so they do not drown the conversation.
+struct ChatGroup: Identifiable {
+    let id: Int
+    var entries: [ChatEntry]
+    var isSteps: Bool { entries.first.map(isStep) ?? false }
+}
+
+private func isStep(_ entry: ChatEntry) -> Bool {
+    entry.kind == "tool" || entry.kind == "note" && (entry.body == "waiting" || entry.body.hasPrefix("allowed:"))
+}
+
+func chatGroups(_ items: [ChatEntry]) -> [ChatGroup] {
+    var groups: [ChatGroup] = []
+    for item in items {
+        if isStep(item), groups.last?.isSteps == true {
+            groups[groups.count - 1].entries.append(item)
+        } else {
+            groups.append(ChatGroup(id: item.id, entries: [item]))
+        }
+    }
+    return groups
+}
+
+struct ToolSteps: View {
+    let calls: [String]
+    @StateObject private var open = Box(false)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button { open.v.toggle() } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: open.v ? "chevron.down" : "chevron.right").frame(width: 10)
+                    Image(systemName: "terminal")
+                    Text(L(calls.count == 1 ? "1 step" : "\(calls.count) steps", "\(calls.count) langkah")).fontWeight(.medium)
+                    if !open.v { Text(verbatim: calls.last ?? "").font(.caption.monospaced()).lineLimit(1).truncationMode(.tail) }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if open.v {
+                ForEach(Array(calls.enumerated()), id: \.offset) { _, call in
+                    Text(verbatim: call).font(.caption.monospaced()).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true).padding(.leading, 22)
+                }
+            }
+        }
+        .font(.caption)
+        .foregroundStyle(Theme.muted)
+    }
+}
+
+struct ChatTranscript: View {
+    let items: [ChatEntry]
+
+    var body: some View {
+        ForEach(chatGroups(items)) { group in
+            if group.isSteps {
+                let calls = group.entries.filter { $0.kind == "tool" }.map(\.body)
+                if !calls.isEmpty { ToolSteps(calls: calls) }
+            } else if let item = group.entries.first {
+                switch item.kind {
+                case "user": message(item.body) { Text(verbatim: item.body).textSelection(.enabled).padding(.horizontal, 12).padding(.vertical, 8)
+                        .background(Color.accentColor.opacity(0.28), in: RoundedRectangle(cornerRadius: 12))
+                        .frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 60) }
+                case "assistant": message(item.body) { MarkdownText(source: item.body) }
+                default:
+                    if let note = chatNote(item.body) { Text(verbatim: note).font(.caption).foregroundStyle(Theme.muted) }
+                }
+            }
+        }
+    }
+
+    private func message(_ text: String, @ViewBuilder _ content: () -> some View) -> some View {
+        content().contextMenu {
+            Button(L("Copy message", "Salin pesan")) {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+            }
+        }
+    }
 }
 
 struct ChatScreen: View {
@@ -197,6 +312,7 @@ struct ChatScreen: View {
     @StateObject private var folder = Box("")
     @StateObject private var state = Box(ChatState())
     @ObservedObject private var drafts = ChatDrafts.shared
+    @FocusState private var typing: Bool
     @StateObject private var problem = Box("")
     @StateObject private var changes = Box<[String: Any]?>(nil)
     @StateObject private var deleting = Box("")
@@ -303,8 +419,8 @@ struct ChatScreen: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text(L("Trust this folder?", "Percayai folder ini?")).font(.title3.bold())
                 Text(verbatim: folder.v).font(.body.monospaced()).textSelection(.enabled)
-                Text(L("Claude will work in this folder. Settings and hooks inside it can run programs without asking. Your messages, and whatever Claude reads here, go to Anthropic.",
-                       "Claude akan bekerja di folder ini. Pengaturan dan hook di dalamnya bisa menjalankan program tanpa bertanya. Pesan Anda, dan apa pun yang dibaca Claude di sini, dikirim ke Anthropic."))
+                Text(L("Claude will work in this folder in auto mode: most commands run without asking you. Settings and hooks inside it can run programs too. Your messages, and whatever Claude reads here, go to Anthropic.",
+                       "Claude akan bekerja di folder ini dalam mode auto: sebagian besar perintah jalan tanpa bertanya. Pengaturan dan hook di dalamnya juga bisa menjalankan program. Pesan Anda, dan apa pun yang dibaca Claude di sini, dikirim ke Anthropic."))
                 Button(L("Trust this folder", "Percayai folder ini")) {
                     Task {
                         await store.send("chat.trust", ["workspace_id": project])
@@ -334,10 +450,26 @@ struct ChatScreen: View {
                     }
                     .font(.caption)
                 }
+                ForEach(drafts.files[key] ?? [], id: \.self) { file in
+                    HStack {
+                        Label { Text(verbatim: file.lastPathComponent).lineLimit(1) } icon: { Image(systemName: "paperclip") }
+                        Button { drafts.files[key]?.removeAll { $0 == file } } label: { Image(systemName: "xmark.circle.fill") }
+                            .buttonStyle(.plain).accessibilityLabel(L("Remove \(file.lastPathComponent)", "Lepas \(file.lastPathComponent)"))
+                        Spacer()
+                    }
+                    .font(.caption)
+                }
                 HStack(alignment: .bottom) {
+                    Button(action: choose) { Image(systemName: "paperclip") }
+                        .help(L("Attach files. You can also drag them here or press ⌘V.", "Lampirkan file. Bisa juga diseret ke sini atau tekan ⌘V."))
+                        .accessibilityLabel(L("Attach files", "Lampirkan file"))
                     TextField(L("Message Claude…", "Tulis ke Claude…"), text: draft, axis: .vertical)
                         .textFieldStyle(.roundedBorder).lineLimit(1...8)
                         .onSubmit(send)
+                        .focused($typing)
+                        .onChange(of: typing) { _, on in drafts.focused = on ? key : nil }
+                        .onChange(of: key) { _, new in if typing { drafts.focused = new } }
+                        .onDisappear { if drafts.focused == key { drafts.focused = nil } }
                         .accessibilityIdentifier("chat-message")
                     taskMenu
                     Button(L("Changes", "Perubahan")) { showChanges() }
@@ -345,41 +477,37 @@ struct ChatScreen: View {
                         Button(L("Stop", "Stop")) { Task { await store.send("chat.stop", ["chat_id": selected]); nudge.v += 1 } }
                             .keyboardShortcut(".", modifiers: .command)
                     } else {
-                        Button(L("Send", "Kirim"), action: send).disabled(draft.wrappedValue.isEmpty || !store.writable)
+                        Button(L("Send", "Kirim"), action: send).disabled((draft.wrappedValue.isEmpty && (drafts.files[key] ?? []).isEmpty) || !store.writable)
                     }
                 }
             }
             .padding(12)
+            .dropDestination(for: URL.self) { urls, _ in
+                drafts.add(urls, to: key)
+                return urls.contains { $0.isFileURL }
+            }
         }
+    }
+
+    private func choose() {
+        let target = key
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        if panel.runModal() == .OK { drafts.add(panel.urls, to: target) }
     }
 
     private var transcript: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 8) {
-                ForEach(state.v.items) { item in
-                    switch item.kind {
-                    case "user": bubble(item.body, mine: true)
-                    case "assistant": bubble(item.body, mine: false)
-                    case "tool":
-                        Label { Text(verbatim: item.body).font(.caption.monospaced()).lineLimit(2) } icon: { Image(systemName: "wrench.and.screwdriver") }
-                            .foregroundStyle(Theme.muted)
-                    default:
-                        if let note = chatNote(item.body) { Text(verbatim: note).font(.caption).foregroundStyle(Theme.muted) }
-                    }
-                }
-                if !state.v.partial.isEmpty { bubble(state.v.partial, mine: false) }
+            LazyVStack(alignment: .leading, spacing: 12) {
+                ChatTranscript(items: state.v.items)
+                if !state.v.partial.isEmpty { MarkdownText(source: state.v.partial) }
                 if state.v.running && state.v.asks.isEmpty { ProgressView().controlSize(.small) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 4)
         }
         .defaultScrollAnchor(.bottom)
-    }
-
-    private func bubble(_ text: String, mine: Bool) -> some View {
-        Text(verbatim: text).textSelection(.enabled)
-            .padding(10)
-            .background(mine ? Color.accentColor.opacity(0.25) : Theme.elevated, in: RoundedRectangle(cornerRadius: 10))
-            .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
     }
 
     private var taskMenu: some View {
@@ -438,9 +566,11 @@ struct ChatScreen: View {
 
     private func send() {
         let from = key, message = draft.wrappedValue
-        guard !state.v.running, !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let files = drafts.files[from] ?? []
+        guard !state.v.running, !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty else { return }
         let task = drafts.task[from]
         drafts.text[from] = ""
+        drafts.files[from] = nil
         state.v.running = true
         problem.v = ""
         Task {
@@ -449,6 +579,7 @@ struct ChatScreen: View {
             // In the widget the first message opens the chat.
             if chat.isEmpty { chat = await store.raw("chat.start", ["workspace_id": project])?["id"] as? String ?? "" }
             var params: [String: Any] = ["chat_id": chat, "message": message]
+            if !files.isEmpty { params["files"] = files.map(\.path) }
             if let task {
                 params["task_id"] = task.id
                 params["expected_version"] = task.version
@@ -460,6 +591,7 @@ struct ChatScreen: View {
                 store.errorMessage = nil
                 state.v.running = false
                 drafts.text[key] = message
+                drafts.files[key] = files
             } else {
                 drafts.task[from] = nil
             }

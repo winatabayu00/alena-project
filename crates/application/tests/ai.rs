@@ -129,6 +129,8 @@ async fn ai05_06_09_22_privileged_methods_are_denied_to_every_ai_role() {
         for method in &methods {
             if ["tools.list", "tools.call"].contains(&method.as_str())
                 || (kind == ActorKind::AgentBridge && bridge_reads.contains(&method.as_str()))
+                // Policy 1.1: the chat's PM may finish manual tasks (tested in chat.rs).
+                || (kind == ActorKind::ExternalPm && method == "tasks.complete")
             {
                 continue;
             }

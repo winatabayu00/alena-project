@@ -10,6 +10,17 @@ use std::process::Stdio;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
 
+/// Version 1 (owner decision, 2026-12-27): the chat keeps the owner's task list by itself.
+const TRACKING: &str = "You keep the owner's task tracker through the alena tools, without being asked. \
+This is part of every job, not an optional extra. \
+Before you change anything (code, files, configuration, a branch or pull request), make sure it is tracked: \
+look at tasks_list, then use the matching task or create one with a short description and checklist steps, and start it. \
+This applies to small jobs you finish at once too. Follow-up work you notice gets its own task. \
+As you go, tick steps that are really done and comment on findings, results and blockers. \
+Complete the task only when the work is verified, and leave it open with a comment when in doubt. \
+Do not record questions or small talk. After changing the tracker, say what changed in one line. \
+Never put secrets or raw command output in a task or comment.";
+
 #[derive(Default)]
 pub struct ClaudeChat {
     /// Overrides the search, for tests.
@@ -153,12 +164,16 @@ impl ChatEngine for ClaudeChat {
             "stream-json",
             "--verbose",
             "--include-partial-messages",
-            // Overrides a looser default mode in the owner's settings.
+            // Owner decision: Claude Code judges most commands itself and asks about the rest.
             "--permission-mode",
-            "manual",
+            "auto",
             "--permission-prompt-tool",
             "stdio",
         ]);
+        if spec.mcp_config.is_some() {
+            command.args(["--append-system-prompt", TRACKING]);
+        }
+        command.arg("--add-dir").arg(&spec.files);
         if let Some(config) = &spec.mcp_config {
             command.args(["--mcp-config", config]);
         }
@@ -299,6 +314,7 @@ echo 'out of quota' >&2
                 folder: dir.path().into(),
                 resume: Some("abc".into()),
                 mcp_config: Some("cfg.json".into()),
+                files: "/tmp/attached".into(),
             })
             .await
             .unwrap();
@@ -327,8 +343,8 @@ echo 'out of quota' >&2
         let read = |f: &str| std::fs::read_to_string(dir.path().join(f)).unwrap();
         assert!(read("answer").contains(r#""behavior":"deny""#));
         let argv = read("argv");
-        assert!(argv.contains("--permission-mode manual --permission-prompt-tool stdio"));
-        assert!(argv.contains("--mcp-config cfg.json --resume abc"));
+        assert!(argv.contains("--permission-mode auto --permission-prompt-tool stdio"));
+        assert!(argv.contains("--add-dir /tmp/attached --mcp-config cfg.json --resume abc"));
         assert!(
             !argv.contains("secret idea") && !argv.contains("dangerously"),
             "{argv}"

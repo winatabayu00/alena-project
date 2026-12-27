@@ -410,3 +410,84 @@ async fn a_stop_that_is_ignored_ends_the_process() {
         .unwrap()
         .is_closed());
 }
+
+#[tokio::test]
+async fn attached_files_are_copied_named_and_removed_with_the_chat() {
+    let (h, engine, _, chat) = trusted(None).await;
+    let file = h.dir.path().join("shot.png");
+    std::fs::write(&file, b"png").unwrap();
+    for bad in [json!(["/no/such/file"]), json!([h.dir.path()])] {
+        let params = json!({ "chat_id": chat, "message": "look", "files": bad });
+        assert_eq!(h.err(&h.ui, "chat.send", params).await, Code::BadInput);
+    }
+    h.ok(
+        "chat.send",
+        json!({ "chat_id": chat, "message": "", "files": [file] }),
+    )
+    .await;
+    let ChatInput::User(text) = engine.0.lock().unwrap()[0].input.try_recv().unwrap() else {
+        panic!("no message");
+    };
+    let copy = std::path::PathBuf::from(text.rsplit("- ").next().unwrap());
+    assert_eq!(std::fs::read(&copy).unwrap(), b"png");
+    assert!(!copy.starts_with(h.dir.path()));
+    assert_eq!(lines(&get(&h, &chat).await)[0].1, "📎 shot.png");
+    h.ok("chat.delete", json!({ "chat_id": chat })).await;
+    assert!(!copy.exists());
+}
+
+#[tokio::test]
+async fn an_agent_keeps_the_tracker_but_cannot_finish_what_is_not_done() {
+    let h = common::Harness::new().await;
+    let w = h.workspace("Proj").await;
+    let t = h.task(&w, "Fix login", "manual").await;
+    let other = h
+        .task(&h.workspace("Other").await, "Elsewhere", "manual")
+        .await;
+    let pm = alena_application::Actor {
+        kind: alena_application::policy::ActorKind::ExternalPm,
+        id: "grant".into(),
+        workspaces: Some(vec![w.clone()]),
+        run_id: None,
+        conversation_id: None,
+    };
+    h.ok_as(
+        &pm,
+        "tasks.comment",
+        json!({ "task_id": t, "body": "found it" }),
+    )
+    .await;
+    h.ok_as(
+        &pm,
+        "subtasks.create",
+        json!({ "task_id": t, "title": "test" }),
+    )
+    .await;
+    let denied = json!({ "task_id": other, "body": "x" });
+    assert_eq!(h.err(&pm, "tasks.comment", denied).await, Code::Forbidden);
+    let version = h.get_task(&t).await["version"].clone();
+    let done = json!({ "task_id": t, "expected_version": version });
+    assert_eq!(
+        h.err(&pm, "tasks.complete", done.clone()).await,
+        Code::RequiresUserAction
+    );
+    let mut forced = done.clone();
+    forced["override_reason"] = json!("trust me");
+    // The tool schema has no override, so it never reaches the service.
+    assert_eq!(h.err(&pm, "tasks.complete", forced).await, Code::BadInput);
+    assert_eq!(
+        h.err(&pm, "tasks.cancel", done.clone()).await,
+        Code::Forbidden
+    );
+    let task = h.get_task(&t).await;
+    assert_eq!(task["comments"][0]["author"], "external_pm");
+    let step = &task["subtasks"][0];
+    h.ok_as(
+        &pm,
+        "subtasks.set_checked",
+        json!({ "subtask_id": step["id"], "expected_version": step["version"], "checked": true }),
+    )
+    .await;
+    h.ok_as(&pm, "tasks.complete", done).await;
+    assert_eq!(h.get_task(&t).await["status"], "completed");
+}

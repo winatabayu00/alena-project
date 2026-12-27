@@ -2,6 +2,8 @@
 
 Date: 2026-12-27. Status: approved by the owner on 2026-12-27.
 
+Change on 2026-12-27 after first use: the owner chose `--permission-mode auto` instead of `manual`. Where this document says the mode is always `manual`, read `auto`.
+
 ## Intent
 The owner works with Claude Code from Alena's own screen, without a terminal. Claude Code stays the engine.
 

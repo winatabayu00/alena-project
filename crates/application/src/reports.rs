@@ -100,6 +100,13 @@ pub async fn handle(ctx: &mut Ctx<'_>, method: &str, p: Value) -> Result<Value> 
         &range,
     )
     .await?;
+    let comments = all(
+        ctx.tx,
+        "SELECT c.id, c.author, c.body, c.created_at, t.title AS task_title FROM task_comments c JOIN tasks t ON t.id=c.task_id \
+         WHERE c.created_at>=?1 AND c.created_at<?2 AND (?3 IS NULL OR t.workspace_id=?3) ORDER BY c.created_at LIMIT 500",
+        &range,
+    )
+    .await?;
     let focus = all(
         ctx.tx,
         "SELECT COALESCE(SUM(f.accumulated_ms),0) AS ms FROM focus_sessions f LEFT JOIN tasks t ON t.id=f.task_id \
@@ -196,6 +203,14 @@ pub async fn handle(ctx: &mut Ctx<'_>, method: &str, p: Value) -> Result<Value> 
             ));
         }
     }
+    text.push_str(&format!("\n## Task comments ({})\n", comments.len()));
+    for c in &comments {
+        text.push_str(&format!(
+            "- {}: {}\n",
+            md(c.s("task_title")),
+            md(c.s("body"))
+        ));
+    }
     if focus_ms > 0 {
         text.push_str(&format!(
             "\nFocus time (recorded sessions): {} min\n",
@@ -211,6 +226,6 @@ pub async fn handle(ctx: &mut Ctx<'_>, method: &str, p: Value) -> Result<Value> 
         "local_date": day.to_string(), "timezone": p.timezone,
         "completed_count": completed.len(), "open_count_current": open.len(), "reopened_count": reopened,
         "completed": completed, "open": open, "decisions": decisions, "pending_decisions": pending.len(),
-        "reports": reports, "focus_ms": focus_ms, "limitations": limitations, "markdown": text,
+        "reports": reports, "comments": comments, "focus_ms": focus_ms, "limitations": limitations, "markdown": text,
     }))
 }

@@ -34,9 +34,11 @@ Open **Agents → Claude chat**, or press **Chat** in the widget with a project 
 
 1. Trust the project folder once. Settings and hooks in that folder can run programs without asking.
 2. **New chat**, write, press Return. Replies appear as they are written; **Stop** (⌘.) ends the turn.
-3. When Claude needs a tool, a card shows the exact command or change. **Allow once** or **Deny**. No answer in 10 minutes means denied. Rules you already allowed in your own Claude settings still run without a card.
-4. **Task** puts a task into the message. A delegated task sent this way is tracked: Claude reports on it (each report command asks permission) and you review it under Agents.
-5. **Changes** shows uncommitted Git changes in the folder.
+3. Claude runs in **auto mode**: most commands run at once and only appear as a line in the chat. When Claude Code still asks, a card shows the exact command or change: **Allow once** or **Deny**, and no answer in 10 minutes means denied.
+4. Attach files with the paperclip, by dragging them onto the chat, or with ⌘V (copied files or a screenshot) while the message box is active. Up to 10 files of 20 MB; Alena keeps copies in a temporary folder until you delete the chat.
+5. **Task** puts a task into the message. A delegated task sent this way is tracked: Claude reports on it (each report command asks permission) and you review it under Agents.
+6. Claude keeps the tracker for you: it records real work as tasks with a description and checklist, ticks steps, comments, and marks a task done when verified. You can add, edit and comment on tasks yourself. Delegated tasks still need your review.
+7. **Changes** shows uncommitted Git changes in the folder.
 
 Alena keeps your messages, Claude's replies and one line per tool call, not tool output. Right-click a chat to delete it. Alena's sign-in token is a file any process of your user can read, so do not allow a command that touches Alena's data folder unless you mean it; the card warns about it but cannot stop a disguised one.
 

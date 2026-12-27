@@ -1,5 +1,5 @@
 {
-  "policy_version": "1.0",
+  "policy_version": "1.1",
   "status": "design_draft",
   "enforcement": "Rust application service + authenticated actor + scoped registry + provider capability; never prompt-only",
   "defaults": {
@@ -49,7 +49,12 @@
         "agents_list",
         "runs_propose_dispatch",
         "approvals_list",
-        "reports_daily"
+        "reports_daily",
+        "tasks_comment",
+        "subtasks_create",
+        "subtasks_set_checked",
+        "tasks_start",
+        "tasks_complete"
       ],
       "default": "deny",
       "must_use_authenticated_actor": true,
@@ -136,7 +141,6 @@
     "approvals.decide",
     "reviews.submit",
     "runs.dispatch",
-    "tasks.complete",
     "tasks.cancel",
     "workspaces.archive",
     "settings.update",
@@ -164,7 +168,7 @@
   },
   "completion": {
     "runtime_done_is_task_complete": false,
-    "manual_complete_authority": "owner",
+    "manual_complete_authority": "owner, or external_pm for manual tasks with every required step checked",
     "delegated_complete_authority": "verified_owner_review",
     "report_success_state": "awaiting_review",
     "unavailable_report": "never_fake_persistence"

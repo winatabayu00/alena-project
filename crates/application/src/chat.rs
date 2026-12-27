@@ -1,5 +1,5 @@
-//! Claude chats the owner drives from Alena. The engine is Claude Code; every tool it wants to
-//! use that the owner has not already allowed waits for one click here (docs/superpowers/specs/
+//! Claude chats the owner drives from Alena. The engine is Claude Code in its auto mode; what it
+//! asks permission for waits for one click here (docs/superpowers/specs/
 //! 2026-12-27-claude-chat-design.md).
 
 use crate::sql::{all, exec, opt, Get};
@@ -15,6 +15,42 @@ use tokio::sync::mpsc;
 
 const MAX_MESSAGE: usize = 32_000;
 const MAX_DIFF: usize = 200_000;
+const MAX_FILES: usize = 10;
+const MAX_FILE: u64 = 20 * 1024 * 1024;
+
+/// Copies of what the owner attached. Outside the data folder, which Claude must not be given.
+/// shortcut: macOS clears the temp folder after some days; move it if old attachments are missed.
+pub(crate) fn files_dir(chat: &str) -> PathBuf {
+    std::env::temp_dir().join("alena-chat").join(chat)
+}
+
+/// Every file is checked before any is copied, so a refused message leaves nothing behind.
+fn attach(chat: &str, files: &[String]) -> Result<Vec<PathBuf>> {
+    let dir = files_dir(chat);
+    if files.len() > MAX_FILES {
+        return Err(AppError::bad("attach up to 10 files at a time"));
+    }
+    for file in files {
+        let path = Path::new(file);
+        let meta = std::fs::metadata(path)
+            .map_err(|_| AppError::bad(format!("cannot read the file: {file}")))?;
+        if !path.is_absolute() || !meta.is_file() || meta.len() > MAX_FILE {
+            return Err(AppError::bad(format!(
+                "attach files of up to 20 MB, not folders: {file}"
+            )));
+        }
+    }
+    let mut copied = Vec::new();
+    for file in files {
+        // One folder per file keeps the name, and two files of the same name apart.
+        let own = dir.join(new_id());
+        std::fs::create_dir_all(&own).map_err(alena_storage::io_err)?;
+        let to = own.join(Path::new(file).file_name().unwrap_or_default());
+        std::fs::copy(file, &to).map_err(alena_storage::io_err)?;
+        copied.push(to);
+    }
+    Ok(copied)
+}
 /// An unanswered permission request is refused after this.
 const ASK_LIMIT: Duration = Duration::from_secs(600);
 /// A quiet process is stopped after this; the next message resumes the conversation.
@@ -27,6 +63,8 @@ pub struct ChatStart {
     /// Claude's own id of an earlier conversation.
     pub resume: Option<String>,
     pub mcp_config: Option<String>,
+    /// Where attached files are put; readable without asking.
+    pub files: PathBuf,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -112,6 +150,9 @@ struct ChatRef {
 struct Outgoing {
     chat_id: String,
     message: String,
+    /// Absolute paths the owner attached.
+    #[serde(default)]
+    files: Vec<String>,
     /// Makes this message the start of a tracked run for that task.
     task_id: Option<String>,
     expected_version: Option<i64>,
@@ -289,7 +330,8 @@ impl App {
     }
 
     async fn chat_send(&self, actor: &Actor, p: Outgoing) -> Result<Value> {
-        if p.message.trim().is_empty() || p.message.chars().count() > MAX_MESSAGE {
+        let empty = p.message.trim().is_empty() && p.files.is_empty();
+        if empty || p.message.chars().count() > MAX_MESSAGE {
             return Err(AppError::bad("write a message of up to 32000 characters"));
         }
         self.drain_chats().await?;
@@ -320,8 +362,11 @@ impl App {
         }
         if !chats.contains_key(&p.chat_id) {
             let (grant, mcp_config) = self.chat_grant(actor, &workspace, &name).await?;
+            let files = files_dir(&p.chat_id);
+            std::fs::create_dir_all(&files).map_err(alena_storage::io_err)?;
             let started = engine
                 .start(ChatStart {
+                    files,
                     folder: PathBuf::from(&folder),
                     resume: row.so("claude_session_id").map(str::to_string),
                     mcp_config: Some(mcp_config),
@@ -351,8 +396,18 @@ impl App {
                 },
             );
         }
-        let title: String = p.message.trim().chars().take(60).collect();
+        let copied = attach(&p.chat_id, &p.files)?;
         let mut text = p.message.clone();
+        let mut kept = p.message.clone();
+        if !copied.is_empty() {
+            text.push_str("\n\nAttached files (read them):");
+            for file in &copied {
+                text.push_str(&format!("\n- {}", file.display()));
+                let name = file.file_name().unwrap_or_default().to_string_lossy();
+                kept.push_str(&format!("\n📎 {name}"));
+            }
+        }
+        let title: String = kept.trim().chars().take(60).collect();
         if let Some(task) = &p.task_id {
             let owner = owner();
             let mut tx = self.begin(&owner).await?;
@@ -372,7 +427,7 @@ impl App {
         self.chat_write(
             &p.chat_id,
             &workspace,
-            &[("user", p.message.clone())],
+            &[("user", kept.trim().to_string())],
             Some(&title),
         )
         .await?;
@@ -473,6 +528,8 @@ impl App {
         if let Some(live) = live {
             self.revoke_chat_grant(&live.grant).await;
         }
+        // Nothing to remove for a chat without attachments.
+        let _ = std::fs::remove_dir_all(files_dir(&p.chat_id));
         self.cancel_chat_runs(&p.chat_id, "the chat was deleted")
             .await?;
         let owner = owner();

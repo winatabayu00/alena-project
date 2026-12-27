@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "status": "design_draft",
   "notes": [
     "Registry intentionally excludes approvals.decide, secrets and raw shell.",
@@ -269,6 +269,72 @@
           "version": {
             "type": "integer",
             "minimum": 1
+          },
+          "kind": {
+            "type": "string",
+            "maxLength": 20
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 16000
+          },
+          "priority": {
+            "type": "string",
+            "maxLength": 10
+          },
+          "plan_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subtasks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "title": {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                "checked": {
+                  "type": "integer"
+                },
+                "required": {
+                  "type": "integer"
+                },
+                "version": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "comments": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "author": {
+                  "type": "string",
+                  "maxLength": 40
+                },
+                "body": {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                "created_at": {
+                  "type": "string",
+                  "maxLength": 40
+                }
+              },
+              "additionalProperties": false
+            }
           }
         },
         "required": [
@@ -1087,6 +1153,27 @@
               "maxLength": 500
             },
             "maxItems": 50
+          },
+          "comments": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "task_title": {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                "author": {
+                  "type": "string",
+                  "maxLength": 40
+                },
+                "body": {
+                  "type": "string",
+                  "maxLength": 4000
+                }
+              },
+              "additionalProperties": false
+            }
           }
         },
         "required": [
@@ -1163,6 +1250,305 @@
       },
       "audit_event": "assistant.replied",
       "idempotency": "actor_scoped_key"
+    },
+    {
+      "name": "tasks_comment",
+      "version": "1.0",
+      "description": "Add a progress note or finding to a task",
+      "service_method": "tasks.comment",
+      "required_scopes": [
+        "task:write"
+      ],
+      "risk": "R1",
+      "requires_user_action": false,
+      "allowed_actor_kinds": [
+        "external_pm"
+      ],
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "body": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "task_id",
+          "body",
+          "idempotency_key"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "id",
+          "version"
+        ],
+        "additionalProperties": false
+      },
+      "audit_event": "task.commented",
+      "idempotency": "actor_scoped_key; owner intent required"
+    },
+    {
+      "name": "subtasks_create",
+      "version": "1.0",
+      "description": "Add a checklist step to a task",
+      "service_method": "subtasks.create",
+      "required_scopes": [
+        "task:write"
+      ],
+      "risk": "R1",
+      "requires_user_action": false,
+      "allowed_actor_kinds": [
+        "external_pm"
+      ],
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "task_id",
+          "title",
+          "idempotency_key"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "id",
+          "version"
+        ],
+        "additionalProperties": false
+      },
+      "audit_event": "task.subtask_changed",
+      "idempotency": "actor_scoped_key; owner intent required"
+    },
+    {
+      "name": "subtasks_set_checked",
+      "version": "1.0",
+      "description": "Tick or untick a checklist step",
+      "service_method": "subtasks.set_checked",
+      "required_scopes": [
+        "task:write"
+      ],
+      "risk": "R1",
+      "requires_user_action": false,
+      "allowed_actor_kinds": [
+        "external_pm"
+      ],
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "subtask_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "checked": {
+            "type": "boolean"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "subtask_id",
+          "expected_version",
+          "checked",
+          "idempotency_key"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "id",
+          "version"
+        ],
+        "additionalProperties": false
+      },
+      "audit_event": "task.subtask_changed",
+      "idempotency": "actor_scoped_key; owner intent required"
+    },
+    {
+      "name": "tasks_start",
+      "version": "1.0",
+      "description": "Mark a task as being worked on",
+      "service_method": "tasks.start",
+      "required_scopes": [
+        "task:write"
+      ],
+      "risk": "R1",
+      "requires_user_action": false,
+      "allowed_actor_kinds": [
+        "external_pm"
+      ],
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "task_id",
+          "expected_version",
+          "idempotency_key"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "id",
+          "version"
+        ],
+        "additionalProperties": false
+      },
+      "audit_event": "task.changed",
+      "idempotency": "actor_scoped_key; owner intent required"
+    },
+    {
+      "name": "tasks_complete",
+      "version": "1.0",
+      "description": "Mark a manual task done once its work is verified. Refused for delegated tasks and unchecked required steps",
+      "service_method": "tasks.complete",
+      "required_scopes": [
+        "task:write"
+      ],
+      "risk": "R1",
+      "requires_user_action": false,
+      "allowed_actor_kinds": [
+        "external_pm"
+      ],
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "task_id",
+          "expected_version",
+          "idempotency_key"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "id",
+          "version"
+        ],
+        "additionalProperties": false
+      },
+      "audit_event": "task.changed",
+      "idempotency": "actor_scoped_key; owner intent required"
     }
   ]
 }

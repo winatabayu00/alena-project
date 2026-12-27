@@ -465,6 +465,11 @@ async fn update(ctx: &mut Ctx<'_>, p: Value) -> Result<Value> {
 
 async fn act(ctx: &mut Ctx<'_>, method: &str, p: Value) -> Result<Value> {
     let p: Act = params(p)?;
+    if !ctx.actor.kind.is_owner() && p.override_reason.is_some() {
+        return Err(AppError::forbidden(
+            "only the owner may complete with unchecked steps",
+        ));
+    }
     let task = versioned(ctx, &p.task_id, p.expected_version).await?;
     let reason = p
         .reason
@@ -575,8 +580,10 @@ pub async fn get(ctx: &mut Ctx<'_>, id: &str) -> Result<Value> {
     .await?;
     let tags = all(ctx.tx, "SELECT g.label FROM task_tags tt JOIN tags g ON g.id=tt.tag_id WHERE tt.task_id=? ORDER BY g.label", &[json!(id)]).await?;
     let runs = all(ctx.tx, "SELECT r.*, a.display_name AS agent_name, a.provider FROM task_runs r JOIN agent_sessions a ON a.id=r.agent_session_id WHERE r.task_id=? ORDER BY r.created_at DESC", &[json!(id)]).await?;
+    let comments = all(ctx.tx, "SELECT id,author,body,created_at FROM task_comments WHERE task_id=? ORDER BY created_at, rowid", &[json!(id)]).await?;
     let history = all(ctx.tx, "SELECT seq,event_type,actor_id,payload_json,occurred_at FROM domain_events WHERE entity_id=? ORDER BY seq DESC LIMIT 100", &[json!(id)]).await?;
     t["subtasks"] = json!(subtasks);
+    t["comments"] = json!(comments);
     t["tags"] = json!(tags.iter().map(|x| x.s("label")).collect::<Vec<_>>());
     t["runs"] = json!(runs);
     t["history"] = json!(history);
@@ -701,6 +708,42 @@ async fn subtask(ctx: &mut Ctx<'_>, method: &str, p: Value) -> Result<Value> {
     Ok(ctx.ack(&p.subtask_id, version))
 }
 
+async fn comment(ctx: &mut Ctx<'_>, p: Value) -> Result<Value> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Comment {
+        task_id: String,
+        body: String,
+    }
+    let p: Comment = params(p)?;
+    // Finished tasks can still be discussed. `find` also enforces the grant's workspaces.
+    let task = find(ctx, &p.task_id).await?;
+    let id = new_id();
+    let body = domain::text("body", &p.body, 4000)?;
+    exec(
+        ctx.tx,
+        "INSERT INTO task_comments(id,task_id,author,body,created_at) VALUES(?,?,?,?,?)",
+        &[
+            json!(id),
+            json!(p.task_id),
+            json!(ctx.actor.kind.as_str()),
+            json!(body),
+            ctx.stamp(),
+        ],
+    )
+    .await?;
+    ctx.emit(
+        "task.commented",
+        "task",
+        &p.task_id,
+        task.i("version"),
+        task.so("workspace_id"),
+        json!({ "comment_id": id }),
+    )
+    .await?;
+    Ok(ctx.ack(&id, 1))
+}
+
 /// Events after a cursor, for replay.
 async fn events(ctx: &mut Ctx<'_>, p: Value) -> Result<Value> {
     #[derive(Deserialize)]
@@ -754,6 +797,7 @@ pub async fn handle(ctx: &mut Ctx<'_>, method: &str, p: Value) -> Result<Value> 
         }
         "tasks.update" => update(ctx, p).await,
         "tasks.move" => move_task(ctx, p).await,
+        "tasks.comment" => comment(ctx, p).await,
         "subtasks.create" | "subtasks.set_checked" | "subtasks.update" | "subtasks.delete" => {
             subtask(ctx, method, p).await
         }
