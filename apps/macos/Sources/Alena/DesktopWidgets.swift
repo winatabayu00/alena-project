@@ -24,7 +24,9 @@ struct AssistantWidget: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var chatting = Box(false)
 
-    private var talking: Bool { widgets.brainstorming && !widgets.project.isEmpty }
+    private var talking: Bool { (widgets.brainstorming || widgets.chatFull) && !widgets.project.isEmpty }
+    /// The project's lower half is Claude in Alena's own view, or the Herdr terminal.
+    @AppStorage("widgetPanel") private var panel = "claude"
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -42,7 +44,20 @@ struct AssistantWidget: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: widgets.route)
             Theme.separator.frame(height: 1).padding(.horizontal, 20)
-            AgentChat()
+            if widgets.project.isEmpty {
+                AgentChat()
+            } else {
+                Picker("", selection: $panel) {
+                    Text(verbatim: "Claude").tag("claude")
+                    Text(verbatim: "Terminal (Herdr)").tag("terminal")
+                }
+                .pickerStyle(.segmented).labelsHidden().fixedSize().padding([.horizontal, .top], 8)
+                if panel == "terminal" {
+                    AgentChat()
+                } else if !talking {
+                    ChatScreen(fixed: widgets.project).id(widgets.project).frame(maxHeight: .infinity)
+                }
+            }
             HStack {
                 Label(L("Rust core · this Mac", "Rust core · Mac ini"), systemImage: "link")
                 Spacer()
@@ -55,7 +70,18 @@ struct AssistantWidget: View {
         .opacity(talking ? 0 : 1)
         .disabled(talking)
         .overlay {
-            if talking { BrainstormView(talk: widgets.talk(widgets.project), workspace: widgets.project).id(widgets.project) }
+            if talking && widgets.brainstorming { BrainstormView(talk: widgets.talk(widgets.project), workspace: widgets.project).id(widgets.project) }
+            if talking && !widgets.brainstorming {
+                VStack(spacing: 0) {
+                    HStack {
+                        Text(verbatim: "Claude").font(.headline)
+                        Spacer()
+                        Button(L("Back", "Kembali")) { widgets.chatFull = false }.accessibilityIdentifier("chat-close")
+                    }
+                    .padding([.horizontal, .top], 12)
+                    ChatScreen(fixed: widgets.project).id(widgets.project)
+                }
+            }
         }
         .sheet(isPresented: $chatting.v) {
             VStack {

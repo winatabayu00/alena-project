@@ -182,15 +182,19 @@ final class ChatDrafts: ObservableObject {
     static let shared = ChatDrafts()
     @Published var text: [String: String] = [:]
     @Published var task: [String: TaskItem] = [:]
+    /// The open chat of each project, shared by the widget and the main window.
+    @Published var open: [String: String] = [:]
 }
 
 struct ChatScreen: View {
     @EnvironmentObject var store: AppStore
-    @AppStorage("chatProject") private var project = ""
+    /// Set by the widget, which has its own project menu and no room for a sidebar.
+    var fixed: String?
+    @AppStorage("chatProject") private var chosenProject = ""
+    private var project: String { fixed ?? chosenProject }
     @StateObject private var chats = Box<[[String: Any]]>([])
     @StateObject private var trusted = Box(true)
     @StateObject private var folder = Box("")
-    @StateObject private var selected = Box("")
     @StateObject private var state = Box(ChatState())
     @ObservedObject private var drafts = ChatDrafts.shared
     @StateObject private var problem = Box("")
@@ -200,36 +204,68 @@ struct ChatScreen: View {
     @StateObject private var tasks = Box<[TaskItem]>([])
 
     private var projects: [Workspace] { store.workspaces.filter { $0.localPath?.isEmpty == false } }
+    private var selected: String {
+        get { drafts.open[project] ?? "" }
+        nonmutating set { drafts.open[project] = newValue }
+    }
+    /// What is typed before a chat exists belongs to the project.
+    private var key: String { selected.isEmpty ? "new:\(project)" : selected }
     private var draft: Binding<String> {
-        Binding(get: { drafts.text[selected.v] ?? "" }, set: { drafts.text[selected.v] = $0 })
+        Binding(get: { drafts.text[key] ?? "" }, set: { drafts.text[key] = $0 })
     }
 
     var body: some View {
         HStack(spacing: 0) {
-            sidebar.frame(width: 240)
-            Divider()
-            conversation.frame(maxWidth: .infinity, maxHeight: .infinity)
+            if fixed == nil {
+                sidebar.frame(width: 240)
+                Divider()
+            }
+            VStack(spacing: 0) {
+                if fixed != nil && trusted.v { chatBar }
+                conversation.frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         }
         .task(id: "\(project) \(store.revision) \(nudge.v)") { await loadList() }
-        .task(id: "\(selected.v) \(store.revision) \(nudge.v)") { await follow() }
+        .task(id: "\(selected) \(store.revision) \(nudge.v)") { await follow() }
         .onChange(of: project) { _, _ in
-            selected.v = ""
             state.v = ChatState()
             changes.v = nil
             problem.v = ""
             // Nothing of the last project may be shown, or trusted, under this one.
             (chats.v, tasks.v, trusted.v, folder.v) = ([], [], false, "")
         }
-        .onChange(of: selected.v) { _, _ in problem.v = "" }
+        .onChange(of: selected) { _, _ in
+            (state.v, problem.v) = (ChatState(), "")
+        }
         .sheet(isPresented: Binding(get: { changes.v != nil }, set: { if !$0 { changes.v = nil } })) { ChangesSheet(changes: changes.v ?? [:]) { changes.v = nil } }
         .confirmationDialog(L("Delete this chat?", "Hapus obrolan ini?"), isPresented: Binding(get: { !deleting.v.isEmpty }, set: { if !$0 { deleting.v = "" } })) {
             Button(L("Delete", "Hapus"), role: .destructive) { delete(deleting.v) }
         }
     }
 
+    private var chatBar: some View {
+        HStack {
+            Picker(L("Chat", "Chat"), selection: Binding(get: { selected }, set: { selected = $0 })) {
+                Text(L("New chat", "Obrolan baru")).tag("")
+                ForEach(chats.v.compactMap { $0["id"] as? String }, id: \.self) { id in
+                    let title = chats.v.first { $0["id"] as? String == id }?["title"] as? String ?? ""
+                    Text(verbatim: title.isEmpty ? L("New chat", "Obrolan baru") : title).tag(id)
+                }
+            }
+            .labelsHidden().frame(maxWidth: 280)
+            Button(L("New chat", "Obrolan baru")) { newChat() }.disabled(!store.writable).accessibilityIdentifier("chat-new")
+            if !selected.isEmpty {
+                Button { deleting.v = selected } label: { Image(systemName: "trash") }
+                    .accessibilityLabel(L("Delete chat", "Hapus obrolan"))
+            }
+            Spacer()
+        }
+        .padding([.horizontal, .top], 12)
+    }
+
     private var sidebar: some View {
         VStack(alignment: .leading) {
-            Picker(L("Project", "Project"), selection: $project) {
+            Picker(L("Project", "Project"), selection: $chosenProject) {
                 Text(L("Choose…", "Pilih…")).tag("")
                 ForEach(projects) { Text(verbatim: $0.name).tag($0.id) }
             }
@@ -237,7 +273,7 @@ struct ChatScreen: View {
             Button(L("New chat", "Obrolan baru")) { newChat() }
                 .disabled(project.isEmpty || !store.writable)
                 .accessibilityIdentifier("chat-new")
-            List(selection: Binding(get: { selected.v.isEmpty ? nil : selected.v }, set: { selected.v = $0 ?? ""; state.v = ChatState() })) {
+            List(selection: Binding(get: { selected.isEmpty ? nil : selected }, set: { selected = $0 ?? "" })) {
                 ForEach(chats.v.compactMap { $0["id"] as? String }, id: \.self) { id in
                     let chat = chats.v.first { $0["id"] as? String == id } ?? [:]
                     let title = chat["title"] as? String ?? ""
@@ -278,7 +314,7 @@ struct ChatScreen: View {
                 .accessibilityIdentifier("chat-trust")
             }
             .padding(24).frame(maxWidth: 560)
-        } else if selected.v.isEmpty {
+        } else if selected.isEmpty && fixed == nil {
             EmptyHint(text: L("Start a new chat.", "Mulai obrolan baru."))
         } else {
             VStack(spacing: 8) {
@@ -289,11 +325,11 @@ struct ChatScreen: View {
                     AskCard(ask: ask) { allow, answers in respond(ask.id, allow, answers) }.id(ask.id)
                 }
                 if !problem.v.isEmpty { Text(verbatim: problem.v).foregroundStyle(Theme.errorText) }
-                if let task = drafts.task[selected.v] {
+                if let task = drafts.task[key] {
                     HStack {
                         Label { Text(verbatim: task.title) } icon: { Image(systemName: "checklist") }
                         Text(L("Claude will report on this task and you review it.", "Claude melapor untuk task ini dan Anda mereviewnya.")).foregroundStyle(Theme.muted)
-                        Button(L("Remove", "Lepas")) { drafts.task[selected.v] = nil }
+                        Button(L("Remove", "Lepas")) { drafts.task[key] = nil }
                         Spacer()
                     }
                     .font(.caption)
@@ -306,7 +342,7 @@ struct ChatScreen: View {
                     taskMenu
                     Button(L("Changes", "Perubahan")) { showChanges() }
                     if state.v.running {
-                        Button(L("Stop", "Stop")) { Task { await store.send("chat.stop", ["chat_id": selected.v]); nudge.v += 1 } }
+                        Button(L("Stop", "Stop")) { Task { await store.send("chat.stop", ["chat_id": selected]); nudge.v += 1 } }
                             .keyboardShortcut(".", modifiers: .command)
                     } else {
                         Button(L("Send", "Kirim"), action: send).disabled(draft.wrappedValue.isEmpty || !store.writable)
@@ -351,7 +387,7 @@ struct ChatScreen: View {
             ForEach(tasks.v.filter { !["completed", "cancelled"].contains($0.status) }) { task in
                 Button(task.title) {
                     draft.wrappedValue = [task.title, task.description].filter { !$0.isEmpty }.joined(separator: "\n\n")
-                    drafts.task[selected.v] = task.isManual ? nil : task
+                    drafts.task[key] = task.isManual ? nil : task
                 }
             }
         }
@@ -374,12 +410,12 @@ struct ChatScreen: View {
 
     /// Polls only while a turn runs; otherwise an event restarts this.
     private func follow() async {
-        let id = selected.v
+        let id = selected
         guard !id.isEmpty else { return }
         var misses = 0
         repeat {
             let out = await store.peek("chat.get", ["chat_id": id])
-            guard !Task.isCancelled, id == selected.v else { return }
+            guard !Task.isCancelled, id == selected else { return }
             if let out {
                 misses = 0
                 state.v = ChatState(out)
@@ -395,39 +431,44 @@ struct ChatScreen: View {
     private func newChat() {
         Task {
             guard let out = await store.raw("chat.start", ["workspace_id": project]), let id = out["id"] as? String else { return }
-            state.v = ChatState()
-            selected.v = id
+            selected = id
             nudge.v += 1
         }
     }
 
     private func send() {
-        let chat = selected.v, message = draft.wrappedValue
+        let from = key, message = draft.wrappedValue
         guard !state.v.running, !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        drafts.text[chat] = ""
+        let task = drafts.task[from]
+        drafts.text[from] = ""
         state.v.running = true
         problem.v = ""
-        var params: [String: Any] = ["chat_id": chat, "message": message]
-        let task = drafts.task[chat]
-        if let task {
-            params["task_id"] = task.id
-            params["expected_version"] = task.version
-        }
         Task {
             store.errorMessage = nil
-            if await store.raw("chat.send", params) == nil {
+            var chat = selected
+            // In the widget the first message opens the chat.
+            if chat.isEmpty { chat = await store.raw("chat.start", ["workspace_id": project])?["id"] as? String ?? "" }
+            var params: [String: Any] = ["chat_id": chat, "message": message]
+            if let task {
+                params["task_id"] = task.id
+                params["expected_version"] = task.version
+            }
+            let sent = chat.isEmpty ? nil : await store.raw("chat.send", params)
+            if !chat.isEmpty { selected = chat }
+            if sent == nil {
                 problem.v = store.errorMessage ?? L("Not sent.", "Belum terkirim.")
                 store.errorMessage = nil
-                if (drafts.text[chat] ?? "").isEmpty { drafts.text[chat] = message }
+                state.v.running = false
+                drafts.text[key] = message
             } else {
-                drafts.task[chat] = nil
+                drafts.task[from] = nil
             }
             nudge.v += 1
         }
     }
 
     private func respond(_ request: String, _ allow: Bool, _ answers: [String: String]?) {
-        var params: [String: Any] = ["chat_id": selected.v, "request_id": request, "allow": allow]
+        var params: [String: Any] = ["chat_id": selected, "request_id": request, "allow": allow]
         if let answers { params["answers"] = answers }
         Task {
             await store.send("chat.answer", params)
@@ -438,10 +479,7 @@ struct ChatScreen: View {
     private func delete(_ chat: String) {
         Task {
             await store.send("chat.delete", ["chat_id": chat])
-            if selected.v == chat {
-                selected.v = ""
-                state.v = ChatState()
-            }
+            if selected == chat { selected = "" }
             nudge.v += 1
         }
     }
