@@ -159,6 +159,7 @@ impl ChatEngine for ClaudeChat {
             "--permission-prompt-tool",
             "stdio",
         ]);
+        command.arg("--add-dir").arg(&spec.files);
         if let Some(config) = &spec.mcp_config {
             command.args(["--mcp-config", config]);
         }
@@ -299,6 +300,7 @@ echo 'out of quota' >&2
                 folder: dir.path().into(),
                 resume: Some("abc".into()),
                 mcp_config: Some("cfg.json".into()),
+                files: "/tmp/attached".into(),
             })
             .await
             .unwrap();
@@ -328,7 +330,7 @@ echo 'out of quota' >&2
         assert!(read("answer").contains(r#""behavior":"deny""#));
         let argv = read("argv");
         assert!(argv.contains("--permission-mode manual --permission-prompt-tool stdio"));
-        assert!(argv.contains("--mcp-config cfg.json --resume abc"));
+        assert!(argv.contains("--add-dir /tmp/attached --mcp-config cfg.json --resume abc"));
         assert!(
             !argv.contains("secret idea") && !argv.contains("dangerously"),
             "{argv}"

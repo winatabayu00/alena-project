@@ -410,3 +410,28 @@ async fn a_stop_that_is_ignored_ends_the_process() {
         .unwrap()
         .is_closed());
 }
+
+#[tokio::test]
+async fn attached_files_are_copied_named_and_removed_with_the_chat() {
+    let (h, engine, _, chat) = trusted(None).await;
+    let file = h.dir.path().join("shot.png");
+    std::fs::write(&file, b"png").unwrap();
+    for bad in [json!(["/no/such/file"]), json!([h.dir.path()])] {
+        let params = json!({ "chat_id": chat, "message": "look", "files": bad });
+        assert_eq!(h.err(&h.ui, "chat.send", params).await, Code::BadInput);
+    }
+    h.ok(
+        "chat.send",
+        json!({ "chat_id": chat, "message": "", "files": [file] }),
+    )
+    .await;
+    let ChatInput::User(text) = engine.0.lock().unwrap()[0].input.try_recv().unwrap() else {
+        panic!("no message");
+    };
+    let copy = std::path::PathBuf::from(text.rsplit("- ").next().unwrap());
+    assert_eq!(std::fs::read(&copy).unwrap(), b"png");
+    assert!(!copy.starts_with(h.dir.path()));
+    assert_eq!(lines(&get(&h, &chat).await)[0].1, "📎 shot.png");
+    h.ok("chat.delete", json!({ "chat_id": chat })).await;
+    assert!(!copy.exists());
+}
