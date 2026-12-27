@@ -199,7 +199,8 @@ final class VoiceSession: ObservableObject {
         hush()
         guard state == .listening, let player, !text.isEmpty else { return }
         let utterance = AVSpeechUtterance(string: text)
-        utterance.voice = AVSpeechSynthesisVoice(language: "id-ID")
+        // The default is the small built-in voice even when a better one has been downloaded.
+        utterance.voice = AVSpeechSynthesisVoice.speechVoices().filter { $0.language == "id-ID" }.max { $0.quality.rawValue < $1.quality.rawValue }
         let speech = Speaking()
         self.speech = speech
         synthesizer = AVSpeechSynthesizer()
