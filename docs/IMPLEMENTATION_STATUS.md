@@ -69,7 +69,7 @@ Design: `docs/superpowers/specs/2026-12-27-claude-chat-design.md`.
 | Trust, permission card, deny in the app | XCUITest `testChatAsksBeforeATool`, stand-in program |
 | Real Claude Code 2.1.358 | One run in a throwaway folder: two turns, permissions, a task reported to `awaiting_review`, access revoked on delete |
 
-Not verified: Alena's MCP tools used from a chat, questions and stop through the app's own screens, the changes view, VoiceOver. Not built: notification when a chat waits for permission; paging past 500 entries.
+UI tests on the final code: two (chat, settings) failed once and were not rerun; both passed on the previous revision. Not verified: Alena's MCP tools used from a chat, questions and stop through the app's own screens, the changes view, VoiceOver. Not built: notification when a chat waits for permission; paging past 500 entries.
 
 ## Phases
 

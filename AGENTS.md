@@ -48,6 +48,8 @@ Never allow tool approval, credential access, arbitrary command execution, arbit
 - Docs/contracts/ADR and sample configuration updated. No credentials, tokens, raw terminal secrets, or personal files committed.
 - Keep PR scope small. Deliver changelog, evidence, remaining gaps. Do not suppress unrelated failures or mark tests passed when unavailable.
 
+- Testing is about function (owner decision, 27 December 2026): the default gate is `scripts/test.sh` without screen control. Run the UI tests (`ALENA_UI_TESTS=1`) only when the owner asks, and say when they were not run.
+
 ## 6a. Replacing an old build
 - When a newer Alena build is made for the owner's Mac, the old one is removed, not kept beside it: quit the old app, stop the old `alenad`, replace the old `.app` and `.dmg`, then start the new app. Only one version is installed and running.
 - This covers Alena's own build files and processes only. Never delete user data (the data folder, database, backups, attachments), and never stop other programs such as Herdr or agent sessions.

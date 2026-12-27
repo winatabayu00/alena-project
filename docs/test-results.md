@@ -2,7 +2,7 @@
 
 Recorded 26 Dec 2026, branch `feat/close-gaps`. Machine: macOS 27.3 arm64, Rust 1.100.1, Swift 6.4.4, Xcode 27.3, Herdr 0.9.5.
 
-Run everything with `scripts/test.sh`. There is no CI.
+Run `scripts/test.sh` for the functional checks; `ALENA_UI_TESTS=1 scripts/test.sh` adds the UI tests, run only when the owner asks. There is no CI.
 
 | Suite | Result |
 |---|---|

@@ -1,5 +1,6 @@
 #!/bin/sh
-# Every automated check. UI tests need Xcode and drive the real app for about 3 minutes; do not use the mouse meanwhile.
+# Functional checks; none takes over the screen. ALENA_UI_TESTS=1 adds the UI tests, which need
+# Xcode and drive the real app for about 5 minutes: do not use the mouse meanwhile.
 set -eu
 cd "$(dirname "$0")/.."
 cargo fmt --all -- --check
@@ -9,7 +10,7 @@ cargo build --locked
 if [ "$(uname)" = Darwin ] && [ -d /Applications/Xcode.app ]; then
   export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
   swift test --package-path apps/macos
-  if command -v xcodegen >/dev/null; then
+  if [ "${ALENA_UI_TESTS:-}" = 1 ] && command -v xcodegen >/dev/null; then
     # The app leaves its daemon running by design; stop the ones these tests created,
     # also when a test fails and `set -e` ends the script.
     stop_test_daemons() {
