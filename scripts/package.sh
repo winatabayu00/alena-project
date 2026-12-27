@@ -17,7 +17,7 @@ cp -R prompts "$app/Contents/Resources/prompts"
 sed "s/__VERSION__/$version/g" apps/macos/Resources/Info.plist > "$app/Contents/Info.plist"
 identity=${ALENA_SIGN_ID:--}
 codesign --force --options runtime --sign "$identity" "$app/Contents/MacOS/alenad" "$app/Contents/Resources/alena"
-codesign --force --options runtime --sign "$identity" "$app"
+codesign --force --options runtime --entitlements apps/macos/Resources/Alena.entitlements --sign "$identity" "$app"
 codesign --verify --deep --strict "$app"
 dmg=$out/Alena-$version.dmg
 hdiutil create -quiet -volname Alena -srcfolder "$app" -ov -format UDZO "$dmg"

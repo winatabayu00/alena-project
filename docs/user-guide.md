@@ -32,8 +32,7 @@ Pick a project, then **Brainstorm** in the widget header. Talk the idea through,
 ## Assistant with ChatGPT
 Settings → Assistant → **Sign in with ChatGPT**, then finish in the browser. Signing in sets the mode to Internal and the model to ChatGPT. Messages and selected task titles go to OpenAI. The sign-in imitates the Codex CLI: it is unofficial, can stop working, and OpenAI may restrict the account. **Sign out** removes the tokens from the Keychain. Another app using port 1455 (a Codex sign-in) must be closed first.
 
-## Claude chat
-Open **Agents → Claude chat**, or press **Chat** in the widget with a project selected. Claude Code must be installed and signed in.
+### Voice mode\nOn the Assistant screen (Mode *Internal*, macOS 26 or later), click **Talk** or press ⇧⌘M. Speak Indonesian; a 1.5 second pause sends the sentence, and the answer is read aloud. Talk over it to stop it. The first time, allow the microphone and download Apple's dictation model. Speech is turned into text on this Mac; only the text goes to the model. The microphone is off outside voice mode.\n\n## Claude chat\nOpen **Agents → Claude chat**, or press **Chat** in the widget with a project selected. Claude Code must be installed and signed in.
 
 1. Trust the project folder once. Settings and hooks in that folder can run programs without asking.
 2. **New chat**, write, press Return. Replies appear as they are written; **Stop** (⌘.) ends the turn.
