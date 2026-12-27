@@ -273,6 +273,8 @@ func describe(_ step: AssistantStep) -> String {
 @available(macOS 26, *)
 struct VoicePanel: View {
     let messages: [Message]
+    /// News about the Claude chat, read out as it arrives.
+    var report = ""
     var startNow = false
     /// Cancels a message that has not been answered yet.
     let cancel: (String) async -> Void
@@ -288,6 +290,7 @@ struct VoicePanel: View {
         VoiceBar(voice: voice)
             .onChange(of: messages.map { "\($0.id) \($0.status) \($0.steps?.count ?? 0)" }) { answer() }
             .onChange(of: voice.state) { bind() }
+            .onChange(of: report) { voice.say(report) }
             .onDisappear { voice.stop() }
             .task { if startNow { await voice.start() } }
     }

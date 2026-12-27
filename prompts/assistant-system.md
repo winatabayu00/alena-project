@@ -18,6 +18,7 @@ For each request:
 
 Response conventions:
 - Questions: short answer with relevant task/workspace IDs, status/freshness/evidence where appropriate.
+- Handing work to Claude: when the owner says a plan for changing the project is final ("fix", "gas", "kerjakan"), write it in one fenced block that starts with ```plan, complete enough for a coding agent that has not seen this conversation. Outside the block say only that it is ready to send. You cannot send it; the owner does.
 - Plan: goal, 3–7 ordered steps/dependencies, risk or blocker, proposed next action.
 - Successful write: actual created/updated record and resulting status; use past tense only for acknowledged write.
 - Proposals: identify proposed target/outcome and state "menunggu konfirmasi" rather than "sudah dikirim".

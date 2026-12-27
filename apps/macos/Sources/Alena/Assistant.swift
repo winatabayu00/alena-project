@@ -15,6 +15,8 @@ struct AssistantScreen: View {
     @StateObject private var text = Box("")
     @StateObject private var include = Box(true)
     @StateObject private var preview = Box<String?>(nil)
+    /// What the voice should say about a plan that went to Claude.
+    @StateObject private var report = Box("")
 
     var body: some View {
         let mode = store.string("assistant_mode") ?? "off"
@@ -78,8 +80,11 @@ struct AssistantScreen: View {
                             }))
                         .disabled(!store.writable)
                 }
+                if mode == "internal", let last = messages.v.last(where: { $0.senderKind == "assistant" }), let plan = planBlock(last.content) {
+                    PlanCard(messageId: last.id, workspace: workspace.v, plan: plan) { report.v = $0 }.id(last.id)
+                }
                 if #available(macOS 26, *), mode == "internal" {
-                    VoicePanel(messages: messages.v, startNow: listening,
+                    VoicePanel(messages: messages.v, report: report.v, startNow: listening,
                                cancel: { await store.send("assistant.cancel", ["message_id": $0]) },
                                send: { send($0) })
                 }

@@ -158,6 +158,13 @@ final class ContractTests: XCTestCase {
         XCTAssertFalse(isQuiet(nil, now: clock("23:30")))
     }
 
+    func testOnlyAPlanBlockBecomesAPlan() {
+        XCTAssertEqual(planBlock("Siap.\n```plan\n1. ubah login\n```"), "1. ubah login")
+        XCTAssertEqual(planBlock("```plan\nlama\n```\n```plan\nbaru\n```"), "baru")
+        XCTAssertNil(planBlock("```swift\nlet a = 1\n```"))
+        XCTAssertNil(planBlock("```plan\nbelum ditutup"))
+    }
+
     func testVoiceReadsProseAndSkipsCodeAndTables() {
         let reply = "## Status\n\n**Sudah** selesai.\n\n```sh\nrm -rf x\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n- lanjut"
         XCTAssertEqual(speakable(reply), "Status. Sudah selesai.. lanjut")
