@@ -261,6 +261,7 @@ struct VoiceBar: View {
 @available(macOS 26, *)
 struct VoicePanel: View {
     let messages: [Message]
+    var startNow = false
     /// Cancels a message that has not been answered yet.
     let cancel: (String) async -> Void
     let send: (String) -> Void
@@ -274,6 +275,7 @@ struct VoicePanel: View {
             .onChange(of: messages.map { $0.id + $0.status }) { answer() }
             .onChange(of: voice.state) { bind() }
             .onDisappear { voice.stop() }
+            .task { if startNow { await voice.start() } }
     }
 
     private func bind() {

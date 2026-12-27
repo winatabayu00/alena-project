@@ -4,6 +4,8 @@ import SwiftUI
 struct AssistantScreen: View {
     @EnvironmentObject var store: AppStore
     var compact = false
+    /// Start the microphone as soon as the screen opens.
+    var listening = false
     @StateObject private var conversations = Box<[Conversation]>([])
     @StateObject private var conversation = Box("")
     @StateObject private var messages = Box<[Message]>([])
@@ -61,7 +63,7 @@ struct AssistantScreen: View {
                 }
                 Toggle(L("Include today's task summary", "Sertakan ringkasan tugas hari ini"), isOn: $include.v)
                 if #available(macOS 26, *), mode == "internal" {
-                    VoicePanel(messages: messages.v,
+                    VoicePanel(messages: messages.v, startNow: listening,
                                cancel: { await store.send("assistant.cancel", ["message_id": $0]) },
                                send: { send($0) })
                 }
