@@ -36,6 +36,7 @@ struct SettingsScreen: View {
             desktop
             runtime
             assistant
+            VoiceSection()
             safety
             AutomationSection()
             data

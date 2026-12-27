@@ -4,12 +4,12 @@ Blueprint: [voice-engine/](voice-engine/). Decisions: [12-decisions-and-referenc
 
 | ID | Feature | Status | Evidence, gap and next action |
 |---|---|---|---|
-| V01 | Speak and stop a final reply | NOT_STARTED | |
-| V02 | Local engine, verified model, offline | IN_PROGRESS | Worker synthesizes from the pinned model; no model store yet |
-| V03 | Indonesian and mixed-language normalization | NOT_STARTED | |
-| V04 | Personality presets | NOT_STARTED | |
-| V05 | Voice settings, auto-read, test voice, text fallback | NOT_STARTED | |
-| V06 | Helper isolation, restart, bounded buffers | IN_PROGRESS | Separate process; no supervisor yet |
+| V01 | Speak and stop a final reply | IN_PROGRESS | Speaker button, `voice.speak`; playback not heard by the owner yet |
+| V02 | Local engine, verified model, offline | IMPLEMENTED_VERIFIED | `crates/voice` tests; real download and synthesis (`tests/real.rs`) |
+| V03 | Indonesian and mixed-language normalization | IMPLEMENTED_VERIFIED | `spoken.rs` golden tests; pronunciation needs a listener |
+| V04 | Personality presets | IN_PROGRESS | Presets set speed and pause only; wording is not changed |
+| V05 | Voice settings, auto-read, test voice, text fallback | IN_PROGRESS | Settings > Voice; auto-read in M2 |
+| V06 | Helper isolation, restart, bounded buffers | IMPLEMENTED_VERIFIED | `crates/voice/tests/engine.rs` |
 | V07 | Streaming text to audio | NOT_STARTED | |
 | V08 | Push-to-talk, local STT, editable transcript | IN_PROGRESS | Apple STT exists (`Voice.swift`); no editable preview |
 | V09 | Submit through `assistant.message` | IN_PROGRESS | Existing Talk sends; not reworked |
@@ -19,3 +19,9 @@ Blueprint: [voice-engine/](voice-engine/). Decisions: [12-decisions-and-referenc
 | V13 | Native emotion and prosody | NOT_STARTED | |
 | V14 | Custom voice profile | DEFERRED_P3 | Owner decision |
 | V15 | Bundled release, rollback, license list | NOT_STARTED | |
+
+## Differences from the blueprint found while building M1
+
+- Settings live in the existing `settings` table under `voice`; no new migration.
+- No `voice.stop`, `voice.preview` or `voice.models.activate`: playback is stopped in the app, the sample uses `voice.synthesize`, and choosing a voice is a settings update.
+- Model downloads run inside one call with an indeterminate progress indicator; they cannot be cancelled.

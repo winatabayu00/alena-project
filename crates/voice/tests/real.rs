@@ -15,7 +15,9 @@ async fn the_pinned_voice_installs_and_speaks() {
         let start = Instant::now();
         let (rate, pcm) = engine.synthesize("nina-v3", text, 1.0).await.unwrap();
         let seconds = pcm.len() as f64 / 2.0 / f64::from(rate);
-        let loud = pcm.chunks(2).any(|s| i16::from_le_bytes([s[0], s[1]]).abs() > 3000);
+        let loud = pcm
+            .chunks(2)
+            .any(|s| i16::from_le_bytes([s[0], s[1]]).abs() > 3000);
         println!("{seconds:.2}s of audio in {:?}", start.elapsed());
         assert!(rate == 22050 && seconds > 0.3 && loud);
     }

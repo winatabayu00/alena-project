@@ -48,7 +48,12 @@ struct AssistantScreen: View {
                 List {
                     ForEach(messages.v) { m in
                         VStack(alignment: .leading) {
-                            Text(verbatim: "\(m.senderKind) · \(m.status)").font(.caption).foregroundStyle(.secondary)
+                            HStack {
+                                Text(verbatim: "\(m.senderKind) · \(m.status)").font(.caption).foregroundStyle(.secondary)
+                                if m.senderKind != "owner" {
+                                    SpeakButton(conversation: conversation.v, message: m.id)
+                                }
+                            }
                             Text(verbatim: m.content).textSelection(.enabled)
                             ForEach(Array((m.steps ?? []).enumerated()), id: \.offset) { n, step in
                                 Text(verbatim: "\(n + 1). \(describe(step))").font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
@@ -84,7 +89,7 @@ struct AssistantScreen: View {
                     PlanCard(messageId: last.id, workspace: workspace.v, plan: plan) { report.v = $0 }.id(last.id)
                 }
                 if #available(macOS 26, *), mode == "internal" {
-                    VoicePanel(messages: messages.v, report: report.v, startNow: listening,
+                    VoicePanel(messages: messages.v, conversation: conversation.v, report: report.v, startNow: listening,
                                cancel: { await store.send("assistant.cancel", ["message_id": $0]) },
                                send: { send($0) })
                 }
