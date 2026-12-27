@@ -435,3 +435,59 @@ async fn attached_files_are_copied_named_and_removed_with_the_chat() {
     h.ok("chat.delete", json!({ "chat_id": chat })).await;
     assert!(!copy.exists());
 }
+
+#[tokio::test]
+async fn an_agent_keeps_the_tracker_but_cannot_finish_what_is_not_done() {
+    let h = common::Harness::new().await;
+    let w = h.workspace("Proj").await;
+    let t = h.task(&w, "Fix login", "manual").await;
+    let other = h
+        .task(&h.workspace("Other").await, "Elsewhere", "manual")
+        .await;
+    let pm = alena_application::Actor {
+        kind: alena_application::policy::ActorKind::ExternalPm,
+        id: "grant".into(),
+        workspaces: Some(vec![w.clone()]),
+        run_id: None,
+        conversation_id: None,
+    };
+    h.ok_as(
+        &pm,
+        "tasks.comment",
+        json!({ "task_id": t, "body": "found it" }),
+    )
+    .await;
+    h.ok_as(
+        &pm,
+        "subtasks.create",
+        json!({ "task_id": t, "title": "test" }),
+    )
+    .await;
+    let denied = json!({ "task_id": other, "body": "x" });
+    assert_eq!(h.err(&pm, "tasks.comment", denied).await, Code::Forbidden);
+    let version = h.get_task(&t).await["version"].clone();
+    let done = json!({ "task_id": t, "expected_version": version });
+    assert_eq!(
+        h.err(&pm, "tasks.complete", done.clone()).await,
+        Code::RequiresUserAction
+    );
+    let mut forced = done.clone();
+    forced["override_reason"] = json!("trust me");
+    // The tool schema has no override, so it never reaches the service.
+    assert_eq!(h.err(&pm, "tasks.complete", forced).await, Code::BadInput);
+    assert_eq!(
+        h.err(&pm, "tasks.cancel", done.clone()).await,
+        Code::Forbidden
+    );
+    let task = h.get_task(&t).await;
+    assert_eq!(task["comments"][0]["author"], "external_pm");
+    let step = &task["subtasks"][0];
+    h.ok_as(
+        &pm,
+        "subtasks.set_checked",
+        json!({ "subtask_id": step["id"], "expected_version": step["version"], "checked": true }),
+    )
+    .await;
+    h.ok_as(&pm, "tasks.complete", done).await;
+    assert_eq!(h.get_task(&t).await["status"], "completed");
+}

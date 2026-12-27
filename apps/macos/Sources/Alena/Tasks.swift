@@ -141,6 +141,7 @@ struct TaskEditor: View {
     @StateObject private var plan: Box<String>
     @StateObject private var due: Box<String>
     @StateObject private var step = Box("")
+    @StateObject private var note = Box("")
     @StateObject private var detail = Box<TaskDetail?>(nil)
     @StateObject private var dispatching = Box(false)
 
@@ -211,6 +212,18 @@ struct TaskEditor: View {
                 }
             }
 
+            Section(L("Comments", "Komentar")) {
+                ForEach(detail.v?.comments ?? []) { comment in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(verbatim: comment.author.hasPrefix("owner") ? L("You", "Anda") : "Claude").font(.caption.weight(.semibold))
+                        MarkdownText(source: comment.body)
+                    }
+                }
+                TextField(L("Add a comment", "Tambah komentar"), text: $note.v).onSubmit {
+                    write("tasks.comment", ["task_id": task.id, "body": note.v])
+                    note.v = ""
+                }
+            }
             if let runs = detail.v?.runs, !runs.isEmpty {
                 Section(L("Agent runs", "Run agent")) {
                     ForEach(runs) { run in RunRow(run: run) }

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.0 (unreleased)
+- Tasks have comments. Claude chats record tasks by themselves, keep the checklist and comments, and can finish manual tasks. The daily report lists the day's comments.
 - Claude chats now run in auto mode, so permission cards appear only when Claude Code asks.
 - Attach files to a Claude chat: paperclip, drag and drop, or ⌘V for files and screenshots.
 - Claude chat inside Alena (Agents → Claude chat): streaming replies, one-time permission buttons, questions, stop, resume, send a delegated task, see uncommitted changes.

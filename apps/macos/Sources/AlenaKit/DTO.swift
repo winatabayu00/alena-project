@@ -67,10 +67,18 @@ public struct Run: Decodable, Identifiable, Sendable {
     public let createdAt: String
 }
 
+public struct TaskComment: Decodable, Identifiable, Sendable {
+    public let id: String
+    public let author: String
+    public let body: String
+    public let createdAt: String
+}
+
 public struct TaskDetail: Decodable, Sendable {
     public let id: String
     public let subtasks: [Subtask]
     public let runs: [Run]
+    public let comments: [TaskComment]
 }
 
 public struct Report: Decodable, Identifiable, Sendable {

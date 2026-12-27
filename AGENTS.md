@@ -40,6 +40,7 @@ Never allow tool approval, credential access, arbitrary command execution, arbit
 - Do not bypass provider's own runtime permission hooks, endorse elevated actions automatically or add allow-always hotkeys. Keep dangerous actions in native agent terminal unless specific structured bridge and policy were verified.
 - Exception (owner decision, 27 December 2026): Claude chats that Alena itself runs may be approved in Alena, one request at a time, through the structured permission request, showing the exact input. Terminal and Herdr sessions are unchanged.
 - Owner decision, 27 December 2026: those chats start Claude Code in `auto` permission mode, so most tools run without an Alena click; only what Claude Code asks about shows a card. Never `bypassPermissions` without a new, explicit owner decision.
+- Owner decision, 27 December 2026: a chat records and updates tasks by itself, and may complete a manual task whose required steps are all checked (policy 1.1). Delegated tasks still finish only through owner review; cancel and delete stay with the owner.
 - Separate attention alerts from actionable approvals. Redact secrets. Never route approval to active pane or fallback session.
 
 ## 6. Definition of done

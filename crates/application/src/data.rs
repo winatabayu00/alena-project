@@ -15,6 +15,7 @@ const EXPORTED: &[&str] = &[
     "workspaces",
     "tasks",
     "subtasks",
+    "task_comments",
     "task_runs",
     "reports",
     "approval_requests",
