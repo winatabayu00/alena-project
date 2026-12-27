@@ -82,6 +82,34 @@ pub(crate) fn write_grant_file(dir: &Path, name: &str, secret: &str) -> Result<S
     Ok(path.display().to_string())
 }
 
+/// Delete credential files whose grant is gone, revoked or expired.
+/// Only client-grant files (`<uuid>.token`, `<uuid>.mcp.json`); run and PM files have other names.
+pub(crate) async fn sweep_grant_files(c: &mut sqlx::SqliteConnection, dir: &Path) -> Result<()> {
+    let live: std::collections::HashSet<String> = all(
+        c,
+        "SELECT id FROM client_grants WHERE revoked_at IS NULL AND expires_at>?",
+        &[json!(fmt_instant(Utc::now()))],
+    )
+    .await?
+    .iter()
+    .map(|r| r.s("id").to_string())
+    .collect();
+    for entry in std::fs::read_dir(dir.join("grants"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let id = name
+            .strip_suffix(".token")
+            .or_else(|| name.strip_suffix(".mcp.json"));
+        if id.is_some_and(|id| uuid::Uuid::parse_str(id).is_ok() && !live.contains(id)) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+    Ok(())
+}
+
 fn denied() -> AppError {
     AppError::new(
         Code::AuthRequired,
@@ -149,6 +177,13 @@ struct Create {
     workspace_ids: Vec<String>,
     conversation_id: Option<String>,
     ttl_hours: Option<i64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Renew {
+    grant_id: String,
+    ttl_hours: i64,
 }
 
 #[derive(Deserialize)]
@@ -254,6 +289,41 @@ pub async fn handle(ctx: &mut Ctx<'_>, dir: &Path, method: &str, p: Value) -> Re
             ctx.emit("grant.revoked", "grant", &p.grant_id, 1, None, json!({}))
                 .await?;
             Ok(ctx.ack(&p.grant_id, 1))
+        }
+        "grants.renew" => {
+            let p: Renew = params(p)?;
+            let grant = one(
+                ctx.tx,
+                "grant",
+                "SELECT * FROM client_grants WHERE id=?",
+                &[json!(p.grant_id)],
+            )
+            .await?;
+            if !grant["revoked_at"].is_null() {
+                return Err(AppError::transition("Revoked access cannot be renewed"));
+            }
+            // Same secret, later end: a running agent keeps working.
+            let until = ctx.now + Duration::hours(p.ttl_hours.clamp(1, 24 * 30));
+            exec(
+                ctx.tx,
+                "UPDATE client_grants SET expires_at=? WHERE id=?",
+                &[json!(fmt_instant(until)), json!(p.grant_id)],
+            )
+            .await?;
+            ctx.emit("grant.renewed", "grant", &p.grant_id, 1, None, json!({}))
+                .await?;
+            Ok(ctx.ack(&p.grant_id, 1))
+        }
+        "grants.remove_inactive" => {
+            exec(
+                ctx.tx,
+                "DELETE FROM client_grants WHERE revoked_at IS NOT NULL OR expires_at<=?",
+                &[ctx.stamp()],
+            )
+            .await?;
+            ctx.emit("grant.removed", "grant", "inactive", 1, None, json!({}))
+                .await?;
+            Ok(ctx.ack("inactive", 1))
         }
         _ => Err(AppError::new(Code::UnsupportedCapability, "unknown method")),
     }

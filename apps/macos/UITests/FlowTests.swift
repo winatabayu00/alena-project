@@ -172,6 +172,52 @@ final class FlowTests: XCTestCase {
         app.terminate()
     }
 
+    func testBrainstormMakesOnlyTheTickedTasks() throws {
+        let app = try app()
+        let tests = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        app.launchEnvironment["ALENA_FLOAT_WIDGETS"] = "1"
+        app.launchEnvironment["ALENA_CLAUDE_PATH"] = tests.appendingPathComponent("fake-claude.sh").path
+        // No Herdr to find under this HOME, so adding a project starts no real agent.
+        app.launchEnvironment["HOME"] = home
+        onboard(app)
+        let widget = app.descendants(matching: .any).matching(identifier: "widget-assistant").firstMatch
+        XCTAssertTrue(widget.waitForExistence(timeout: 10))
+        app.descendants(matching: .any).matching(identifier: "project-menu").firstMatch.click()
+        app.menuItems["Add project…"].click()
+        let choose = app.buttons["Add project"].firstMatch
+        XCTAssertTrue(choose.waitForExistence(timeout: 10))
+        app.typeKey("g", modifierFlags: [.command, .shift])
+        sleep(1)
+        app.typeText(tests.path + "\n")
+        sleep(1)
+        choose.click()
+
+        let open = app.buttons["brainstorm-open"]
+        XCTAssertTrue(open.waitForExistence(timeout: 10), "offered once a project is picked")
+        open.click()
+        let message = app.textFields["brainstorm-message"]
+        XCTAssertTrue(message.waitForExistence(timeout: 10))
+        app.buttons["brainstorm-allow"].click()
+        XCTAssertTrue(app.buttons["brainstorm-allow"].waitForNonExistence(timeout: 10))
+        message.click()
+        message.typeText("An idea\n")
+        XCTAssertTrue(app.staticTexts["Who will use it?"].waitForExistence(timeout: 20), "the reply")
+        app.buttons["brainstorm-make"].click()
+        let unwanted = app.checkBoxes["Tell the sales team"]
+        XCTAssertTrue(unwanted.waitForExistence(timeout: 20), "proposals to review")
+        XCTAssertTrue(app.staticTexts["Stores partners."].exists, "what will be saved is shown")
+        // Like the widget's task checkbox, XCUITest calls it "not hittable" over the hidden views.
+        unwanted.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        XCTAssertEqual(unwanted.value as? Int, 0, "a real click unticks it")
+        app.buttons["Create 1 task"].click()
+        XCTAssertTrue(app.staticTexts["1 task created."].waitForExistence(timeout: 10))
+        app.buttons["nav-plan"].click()
+        XCTAssertTrue(message.waitForNonExistence(timeout: 10), "a menu click leaves the brainstorm screen")
+        XCTAssertTrue(widget.buttons["Complete Add the table"].waitForExistence(timeout: 10))
+        XCTAssertFalse(widget.buttons["Complete Tell the sales team"].exists)
+        app.terminate()
+    }
+
     private func scroll(_ window: XCUIElement, to element: XCUIElement) {
         let form = window.scrollViews.element(boundBy: window.scrollViews.count - 1)
         // Well inside the visible part: a field at the very edge does not take focus.

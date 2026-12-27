@@ -38,6 +38,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         fallback: Box::new(alena_runtime_herdr::HerdrFactory::default()),
     }));
     app.set_provider(Arc::new(alena_assistant::Claude));
+    let mut claude = alena_assistant::ClaudeCli::default();
+    // UI tests stand in a script for Claude; a release build cannot be redirected this way.
+    if cfg!(debug_assertions) {
+        claude.program = std::env::var_os("ALENA_CLAUDE_PATH").map(Into::into);
+    }
+    app.set_brainstormer(Arc::new(claude));
     let worker = app.clone();
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_millis(500));

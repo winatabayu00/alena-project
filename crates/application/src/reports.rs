@@ -131,6 +131,23 @@ pub async fn handle(ctx: &mut Ctx<'_>, method: &str, p: Value) -> Result<Value> 
             t.s("kind")
         ));
     }
+    for (title, status) in [
+        ("Blocked or waiting", "waiting"),
+        ("Waiting for your review", "awaiting_review"),
+    ] {
+        let matching: Vec<&Value> = open.iter().filter(|t| t.s("status") == status).collect();
+        text.push_str(&format!("\n## {title} ({})\n", matching.len()));
+        for t in matching {
+            let why = t
+                .so("waiting_reason")
+                .map_or(String::new(), |r| format!(" ({r})"));
+            text.push_str(&format!(
+                "- {} — {}{why}\n",
+                md(t.s("title")),
+                md(t.s("workspace"))
+            ));
+        }
+    }
     text.push_str(&format!("\n## Open now ({})\n", open.len()));
     for t in &open {
         text.push_str(&format!(
@@ -162,6 +179,22 @@ pub async fn handle(ctx: &mut Ctx<'_>, method: &str, p: Value) -> Result<Value> 
             r.so("outcome").unwrap_or("-"),
             md(r.s("summary"))
         ));
+        for test in r["evidence"]["tests"].as_array().into_iter().flatten() {
+            text.push_str(&format!(
+                "  - agent says test {}: {}\n",
+                md(test["name"]
+                    .as_str()
+                    .or(test["command"].as_str())
+                    .unwrap_or("?")),
+                md(test["status"].as_str().unwrap_or("?"))
+            ));
+        }
+        for limit in r["limitations"].as_array().into_iter().flatten() {
+            text.push_str(&format!(
+                "  - limitation: {}\n",
+                md(limit.as_str().unwrap_or("?"))
+            ));
+        }
     }
     if focus_ms > 0 {
         text.push_str(&format!(

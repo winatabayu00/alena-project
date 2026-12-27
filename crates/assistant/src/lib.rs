@@ -1,10 +1,13 @@
 //! Claude provider on the official Anthropic SDK, and its Keychain-held API key.
 
+mod brainstorm;
+pub use brainstorm::ClaudeCli;
+
 use alena_application::provider::*;
 use alena_domain::{AppError, Code, Result};
 use anthropic::types::beta::messages::{
-    BetaContentBlock, BetaFallbacksParam, BetaMessageParam, BetaStopReason, BetaTool,
-    BetaToolInputSchema, BetaToolResultBlockParam, MessageCreateParams,
+    BetaContentBlock, BetaMessageParam, BetaStopReason, BetaTool, BetaToolInputSchema,
+    BetaToolResultBlockParam, MessageCreateParams,
 };
 use anthropic::{CallError, Client, ClientBuilder};
 use async_trait::async_trait;
@@ -86,17 +89,35 @@ impl AssistantProvider for Claude {
             .collect();
         messages.push(BetaMessageParam::user(prompt.user.as_str()));
         let model = prompt.model.unwrap_or_else(|| DEFAULT_MODEL.into());
-        let mut params = MessageCreateParams::new(model, messages, MAX_TOKENS)
-            .system(prompt.system)
-            .add_beta("server-side-fallback-2026-07-01")
-            .fallbacks(BetaFallbacksParam::Default);
+        let mut params = request(model.clone(), messages, prompt.system);
         for tool in prompt.tools {
             let schema = BetaToolInputSchema::try_from(tool.input_schema)
                 .map_err(|_| ProviderError::Failed(format!("bad schema for {}", tool.name)))?;
             params =
                 params.add_tool(BetaTool::new(tool.name, schema).description(tool.description));
         }
-        Ok(Box::new(Chat { client, params }))
+        Ok(Box::new(Chat {
+            client,
+            params,
+            model,
+        }))
+    }
+
+    fn check(&self, model: Option<String>) -> Check<'_> {
+        Box::pin(async move {
+            let model = model.unwrap_or_else(|| DEFAULT_MODEL.into());
+            match self.client()?.models().retrieve(model.as_str()).await {
+                Ok(found) => Ok(found.id),
+                Err(CallError::Api(e)) => Err(ProviderError::Failed(explain(
+                    e.status().as_u16(),
+                    &model,
+                    &e.to_string(),
+                ))),
+                Err(e) => Err(ProviderError::Failed(format!(
+                    "could not reach Anthropic: {e}"
+                ))),
+            }
+        })
     }
 
     fn set_key(&self, key: Option<&str>) -> Result<()> {
@@ -114,9 +135,29 @@ impl AssistantProvider for Claude {
     }
 }
 
+/// Only the model the owner chose. No `fallbacks`: another model answering would be a silent
+/// substitution (contracts/ai-policy.json `fallback_provider`).
+fn request(model: String, messages: Vec<BetaMessageParam>, system: String) -> MessageCreateParams {
+    MessageCreateParams::new(model, messages, MAX_TOKENS).system(system)
+}
+
+/// What the owner can do about it.
+fn explain(status: u16, model: &str, detail: &str) -> String {
+    let what = match status {
+        401 | 403 => "Anthropic refused the credential. Check the API key in Settings.".into(),
+        404 => format!("The model {model} is not available. Choose another in Settings."),
+        429 => format!("{model} is rate limited. Try again later or choose another model."),
+        529 => format!("{model} is overloaded. Try again later or choose another model."),
+        _ => "The provider returned an error.".to_string(),
+    };
+    let detail: String = detail.chars().take(300).collect();
+    format!("{what} ({detail})")
+}
+
 struct Chat {
     client: Client,
     params: MessageCreateParams,
+    model: String,
 }
 
 #[async_trait]
@@ -143,19 +184,12 @@ impl Session for Chat {
             .create(&self.params)
             .await
             .map_err(|e| match e {
-                CallError::Api(e) => ProviderError::Failed(format!("provider error: {e}")),
+                CallError::Api(e) => {
+                    ProviderError::Failed(explain(e.status().as_u16(), &self.model, &e.to_string()))
+                }
                 CallError::Request(e) => ProviderError::Failed(format!("request rejected: {e}")),
                 other => ProviderError::Unknown(format!("no complete response: {other}")),
             })?;
-        // Calls made before a fallback block came from the model that refused: never run them.
-        if let Some(at) = reply.content.iter().position(|b| b.kind() == "fallback") {
-            let mut index = 0;
-            reply.content.retain(|b| {
-                let keep = index >= at || !matches!(b.kind(), "thinking" | "tool_use");
-                index += 1;
-                keep
-            });
-        }
         reply
             .content
             .retain(|b| !matches!(b, BetaContentBlock::Text(t) if t.text.is_empty()));
@@ -194,5 +228,30 @@ impl Session for Chat {
             }
             other => Err(ProviderError::Failed(format!("model stopped: {other:?}"))),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_request_names_one_model_and_no_fallback() {
+        let params = request(
+            "claude-opus-5-6".into(),
+            vec![BetaMessageParam::user("hi")],
+            "s".into(),
+        );
+        let body = serde_json::to_value(&params).unwrap();
+        assert_eq!(body["model"], "claude-opus-5-6", "{body}");
+        assert!(body.get("fallbacks").is_none(), "{body}");
+        assert!(!format!("{params:?}").contains("server-side-fallback"));
+    }
+
+    #[test]
+    fn errors_say_what_the_owner_can_do() {
+        assert!(explain(404, "m-1", "x").contains("m-1 is not available"));
+        assert!(explain(429, "m-1", "x").contains("rate limited"));
+        assert!(explain(401, "m-1", "x").contains("API key"));
     }
 }

@@ -4,7 +4,7 @@
 use alena_application::provider::*;
 use alena_application::runtime::*;
 use alena_application::{Actor, ActorKind, App};
-use alena_domain::{Code, Result, RuntimeState};
+use alena_domain::{AppError, Code, Result, RuntimeState};
 use async_trait::async_trait;
 use p256::ecdsa::{signature::Signer, Signature, SigningKey};
 use serde_json::{json, Value};
@@ -18,6 +18,7 @@ pub struct Runtime {
     pub opened: Vec<(String, String)>,
     /// The MCP config file each opened agent was started with.
     pub mcp_configs: Vec<String>,
+    pub open_fails: bool,
     pub sent: Vec<(String, String)>,
     pub verified: bool,
     pub offline: bool,
@@ -77,6 +78,9 @@ impl RuntimeAdapter for Adapter {
             .opened
             .push((path.into(), label.into()));
         self.0.lock().unwrap().mcp_configs.push(mcp_config.into());
+        if self.0.lock().unwrap().open_fails {
+            return Err(AppError::new(Code::AdapterUnavailable, "herdr went away"));
+        }
         Ok("w1".into())
     }
     async fn screen(&self, pane: &str) -> Result<String> {
@@ -137,6 +141,10 @@ impl Session for Turn {
 }
 
 impl AssistantProvider for Provider {
+    fn check(&self, model: Option<String>) -> alena_application::provider::Check<'_> {
+        Box::pin(async move { Ok(model.unwrap_or_else(|| "fake-model".into())) })
+    }
+
     fn start(&self, p: Prompt) -> std::result::Result<Box<dyn Session>, ProviderError> {
         let tools = p.tools.iter().map(|t| t.name.clone()).collect();
         let history: String = p.history.iter().map(|h| h.1.as_str()).collect();

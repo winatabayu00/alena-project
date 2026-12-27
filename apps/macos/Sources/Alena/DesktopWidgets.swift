@@ -24,6 +24,8 @@ struct AssistantWidget: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var chatting = Box(false)
 
+    private var talking: Bool { widgets.brainstorming && !widgets.project.isEmpty }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             // All six stay alive, so a draft or a scroll position survives switching.
@@ -48,6 +50,12 @@ struct AssistantWidget: View {
                 if store.demo { Text(L("Demo", "Simulasi")) }
             }
             .font(.callout).foregroundStyle(Theme.muted).padding(.horizontal, 20).padding(.vertical, 12)
+        }
+        // The six views stay alive underneath, so their drafts survive.
+        .opacity(talking ? 0 : 1)
+        .disabled(talking)
+        .overlay {
+            if talking { BrainstormView(talk: widgets.talk(widgets.project), workspace: widgets.project).id(widgets.project) }
         }
         .sheet(isPresented: $chatting.v) {
             VStack {

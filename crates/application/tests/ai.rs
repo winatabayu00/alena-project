@@ -386,6 +386,12 @@ async fn ai14_29_unknown_provider_outcomes_are_not_retried() {
         conversation.to_string().contains("unknown"),
         "{conversation}"
     );
+    // The owner is told why, and the question is still there to send again.
+    assert_eq!(
+        conversation["messages"][0]["error"], "timeout",
+        "{conversation}"
+    );
+    assert_eq!(conversation["messages"][0]["content"], "hello");
 }
 
 #[tokio::test]
@@ -537,4 +543,20 @@ async fn qa26_ai23_a_pm_reply_returns_to_its_own_conversation() {
         )
         .await;
     assert!(got.to_string().contains("here is the plan"));
+}
+
+#[tokio::test]
+async fn only_the_owner_window_can_check_the_provider() {
+    let h = Harness::new().await;
+    let out = h.ok("assistant.check", json!({})).await;
+    assert_eq!(out["provider"], "Anthropic");
+    assert_eq!(
+        (out["ok"].clone(), out["model"].clone()),
+        (json!(true), json!("fake-model")),
+        "{out}"
+    );
+    assert_eq!(
+        h.err(&h.cli, "assistant.check", json!({})).await,
+        Code::Forbidden
+    );
 }

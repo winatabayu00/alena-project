@@ -47,7 +47,13 @@ pub trait Session: Send {
     async fn step(&mut self, results: Vec<ToolOutput>) -> Result<Step, ProviderError>;
 }
 
+/// The model that answered a connectivity check.
+pub type Check<'a> =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, ProviderError>> + Send + 'a>>;
+
 pub trait AssistantProvider: Send + Sync {
+    /// Look the model up: proves the credential and the model name without generating anything.
+    fn check(&self, model: Option<String>) -> Check<'_>;
     fn start(&self, prompt: Prompt) -> Result<Box<dyn Session>, ProviderError>;
     /// Store or remove the API key in the OS secret store.
     fn set_key(&self, key: Option<&str>) -> alena_domain::Result<()>;

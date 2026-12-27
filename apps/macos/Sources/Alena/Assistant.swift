@@ -43,6 +43,15 @@ struct AssistantScreen: View {
                         VStack(alignment: .leading) {
                             Text(verbatim: "\(m.senderKind) · \(m.status)").font(.caption).foregroundStyle(.secondary)
                             Text(verbatim: m.content).textSelection(.enabled)
+                            if let error = m.error, m.senderKind == "owner" {
+                                Text(verbatim: error).font(.caption).foregroundStyle(.red).textSelection(.enabled)
+                                // Never resent by itself. After an unknown outcome it may have arrived already.
+                                Button(m.status == "unknown" ? L("Send again (it may have arrived)", "Kirim lagi (mungkin sudah sampai)") : L("Try again", "Coba lagi")) {
+                                    text.v = m.content
+                                    send()
+                                }
+                                .disabled(!store.writable)
+                            }
                             if m.status == "queued" || (mode == "internal" && m.senderKind == "owner" && m.status == "claimed") {
                                 Button(L("Cancel", "Batal")) { Task { await store.send("assistant.cancel", ["message_id": m.id]) } }
                             }

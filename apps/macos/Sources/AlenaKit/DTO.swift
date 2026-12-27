@@ -98,6 +98,14 @@ public struct RunDetail: Decodable, Sendable {
     public let id: String
     public let state: String
     public let reports: [Report]
+    public struct Review: Decodable, Sendable {
+        public let runId: String
+        public let decision: String
+        public let notes: String?
+        public let overrideReason: String?
+        public let reviewedAt: String
+    }
+    public let reviews: [Review]?
 }
 
 public struct Agent: Decodable, Identifiable, Hashable, Sendable {
@@ -144,6 +152,11 @@ public struct ApprovalSummary: Decodable, Identifiable, Sendable {
     public let canDirectRespond: Int
     public let taskTitle: String?
     public let workspaceId: String?
+    public let workspaceName: String?
+    public let agentName: String?
+    public let agentSessionId: String?
+    public let decision: String?
+    public let deliveryState: String?
 }
 
 public struct ApprovalDetail: Decodable, Identifiable, Sendable {
@@ -165,6 +178,19 @@ public struct ApprovalDetail: Decodable, Identifiable, Sendable {
     public let expiresAt: String
     public let canDirectRespond: Int
     public let source: String
+    public let workspaceName: String?
+    public let agentName: String?
+    public let taskTitle: String?
+    public let runId: String?
+    public let externalPaneId: String?
+    public let createdAt: String?
+    public struct Outcome: Decodable, Sendable {
+        public let decision: String
+        public let optionId: String?
+        public let decidedAt: String?
+        public let deliveryState: String?
+    }
+    public let decision: Outcome?
 }
 
 public struct Conversation: Decodable, Identifiable, Sendable {
@@ -179,6 +205,8 @@ public struct Message: Decodable, Identifiable, Sendable {
     public let senderKind: String
     public let content: String
     public let status: String
+    /// Why it failed, or why the outcome is unknown.
+    public let error: String?
 }
 
 public struct ConversationDetail: Decodable, Sendable { public let messages: [Message] }

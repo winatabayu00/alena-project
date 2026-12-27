@@ -9,6 +9,7 @@ struct SettingsScreen: View {
     @StateObject private var apiKey = Box("")
     @StateObject private var model = Box("")
     @StateObject private var credential = Box("")
+    @StateObject private var provider = Box("")
     @StateObject private var backups = Box<[String]>([])
     @StateObject private var restore = Box<(String, String)?>(nil)
     @StateObject private var links = Box<[RuntimeLink]>([])
@@ -215,7 +216,21 @@ struct SettingsScreen: View {
                     ForEach(store.agents.filter(\.fresh)) { Text(verbatim: "\($0.displayName) — \($0.connectionName)").tag($0.id) }
                 }
             }
+            flag("brainstorm_consent", L("Brainstorm may send messages and project files to Anthropic", "Brainstorm boleh mengirim pesan dan file project ke Anthropic"))
             if store.string("assistant_mode") == "internal" {
+                HStack {
+                    Button(L("Check connection", "Cek koneksi")) {
+                        Task {
+                            provider.v = L("Checking…", "Memeriksa…")
+                            let out = await store.raw("assistant.check")
+                            let model = out?["model"] as? String ?? "?"
+                            provider.v = out?["ok"] as? Bool == true
+                                ? L("Anthropic: connected, \(model) is available.", "Anthropic: terhubung, \(model) tersedia.")
+                                : "Anthropic: \(out?["detail"] as? String ?? L("no answer", "tidak ada jawaban"))"
+                        }
+                    }
+                    Text(verbatim: provider.v).font(.caption)
+                }
                 flag("assistant_allow_writes", L("May create and edit local tasks when you ask", "Boleh membuat dan mengubah tugas lokal saat diminta"))
                 HStack {
                     TextField(L("Model (empty = claude-opus-5-6)", "Model (kosong = claude-opus-5-6)"), text: $model.v)
@@ -239,8 +254,22 @@ struct SettingsScreen: View {
                 HStack {
                     Text(verbatim: grant["text"] ?? "").font(.caption)
                     Spacer()
-                    Button(L("Revoke", "Cabut")) { write("grants.revoke", ["grant_id": grant["id"] ?? ""]) }
+                    if grant["state"] != "revoked" {
+                        Button(L("Renew", "Perpanjang")) { write("grants.renew", ["grant_id": grant["id"] ?? "", "ttl_hours": tokenDays.v * 24]) }
+                        Button(L("Revoke", "Cabut")) { write("grants.revoke", ["grant_id": grant["id"] ?? ""]) }
+                    }
                 }
+            }
+            if grants.v.contains(where: { $0["state"] != "active" }) {
+                Button(L("Remove revoked and expired access", "Hapus akses yang dicabut dan kedaluwarsa")) { write("grants.remove_inactive", [:]) }
+            }
+            Picker(L("Access for agents Alena starts", "Akses agent yang dimulai Alena"), selection: Binding(
+                get: { (store.settings["agent_grant_days"] as? Int) ?? 30 },
+                set: { set("agent_grant_days", $0) }
+            )) {
+                Text(L("1 day", "1 hari")).tag(1)
+                Text(L("7 days", "7 hari")).tag(7)
+                Text(L("30 days", "30 hari")).tag(30)
             }
             Picker(L("Token lifetime", "Masa berlaku token"), selection: $tokenDays.v) {
                 Text(L("1 day", "1 hari")).tag(1)
@@ -358,8 +387,14 @@ struct SettingsScreen: View {
         }
         if profile.v.isEmpty { profile.v = store.string("layout_profile") ?? "default" }
         let listed = await store.raw("grants.list")?["items"] as? [[String: Any]] ?? []
-        grants.v = listed.filter { $0["revoked_at"] is NSNull }.map { row in
-            ["id": row["id"] as? String ?? "", "text": "\(row["label"] as? String ?? "") · \(row["kind"] as? String ?? "") · \(row["expires_at"] as? String ?? "")"]
+        let names = Dictionary(store.workspaces.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+        let now = ISO8601DateFormatter().string(from: Date())
+        grants.v = listed.map { row in
+            let expires = row["expires_at"] as? String ?? ""
+            let state = !(row["revoked_at"] is NSNull) ? "revoked" : expires < now ? "expired" : "active"
+            let scope = (row["workspaces"] as? [String] ?? []).map { names[$0] ?? $0 }.joined(separator: ", ")
+            let label = state == "revoked" ? L("revoked", "dicabut") : state == "expired" ? L("expired", "kedaluwarsa") : L("until \(expires.prefix(10))", "sampai \(expires.prefix(10))")
+            return ["id": row["id"] as? String ?? "", "state": state, "text": "\(row["label"] as? String ?? "") · \(row["kind"] as? String ?? "") · \(scope) · \(label)"]
         }
         backups.v = await store.raw("backup.list")?["items"] as? [String] ?? []
         runtimes.v = await store.fetch(Page<Runtime>.self, "runtimes.list")?.items ?? []

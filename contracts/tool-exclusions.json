@@ -42,7 +42,11 @@
         "agents.get",
         "agents.open_origin",
         "agents.screen",
-        "runtimes.open_project"
+        "runtimes.open_project",
+        "brainstorm.send",
+        "assistant.check",
+        "grants.renew",
+        "grants.remove_inactive"
       ]
     },
     {

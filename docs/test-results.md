@@ -1,17 +1,17 @@
 # Test results
 
-Recorded 26 Dec 2026, branch `feat/implementation`. Machine: macOS 27.3 arm64, Rust 1.100.1, Swift 6.4.4, Xcode 27.3, Herdr 0.9.5.
+Recorded 26 Dec 2026, branch `feat/close-gaps`. Machine: macOS 27.3 arm64, Rust 1.100.1, Swift 6.4.4, Xcode 27.3, Herdr 0.9.5.
 
-Run everything with `scripts/test.sh`.
+Run everything with `scripts/test.sh`. There is no CI.
 
 | Suite | Result |
 |---|---|
-| `cargo test --workspace` | 79 passed |
-| `swift test` (real `alenad`) | 9 passed |
-| XCUITest: add and relaunch, widget checkbox, settings (rename, PM token, automation rule), six menus with a kept draft | 4 passed; one unexplained failure of the first in one run, not reproduced |
+| `cargo test --workspace` | 96 passed |
+| `swift test` (real `alenad`) | 10 passed |
+| XCUITest: add and relaunch, widget checkbox, settings, six menus with a kept draft, brainstorm | 5 passed. Runs sometimes fail to start with "Timed out while enabling automation mode"; a rerun passed |
 | `scripts/smoke.py` (real Herdr, stand-in agent process) | passed |
-| CI, Linux | passed |
-| CI, macOS and Swift | passed; one earlier run failed because GitHub had no runner |
+| Real Claude Code brainstorm in a throwaway folder | asked a question, proposed two tasks, created none, wrote no file |
+| `ALENA_OUT=<folder> scripts/package.sh` | `.app`, `.dmg`, SHA-256 verified; bundled daemon and CLI ran |
 
 Statuses: **Pass** = an automated test or recorded run shows it. **Partial** = only the named part is shown. **Not tested** and **Blocked** are not passes.
 

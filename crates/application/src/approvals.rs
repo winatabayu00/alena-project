@@ -186,6 +186,15 @@ pub async fn expire(ctx: &mut Ctx<'_>) -> Result<()> {
     {
         finish(ctx, &a, "expired").await?;
     }
+    // A decision nobody collected in time can no longer be delivered; say so instead of "queued".
+    exec(
+        ctx.tx,
+        "UPDATE jobs SET state='failed', outcome_json='{\"detail\":\"the agent did not collect the decision before it expired\"}', updated_at=? \
+         WHERE kind='approval_delivery' AND state='queued' AND decision_id IN \
+         (SELECT d.id FROM approval_decisions d JOIN approval_requests r ON r.id=d.approval_id WHERE r.expires_at<=?)",
+        &[ctx.stamp(), ctx.stamp()],
+    )
+    .await?;
     Ok(())
 }
 
@@ -198,8 +207,9 @@ async fn find(ctx: &mut Ctx<'_>, id: &str) -> Result<Value> {
         ctx.tx,
         "approval",
         "SELECT a.*, t.workspace_id, t.id AS task_id, t.title AS task_title, s.display_name AS agent_name, s.provider, s.external_pane_id, \
-         s.ended_at AS session_ended_at FROM approval_requests a JOIN task_runs r ON r.id=a.run_id JOIN tasks t ON t.id=r.task_id \
-         JOIN agent_sessions s ON s.id=a.agent_session_id WHERE a.id=?",
+         s.ended_at AS session_ended_at, \
+         w.name AS workspace_name FROM approval_requests a JOIN task_runs r ON r.id=a.run_id JOIN tasks t ON t.id=r.task_id \
+         JOIN agent_sessions s ON s.id=a.agent_session_id JOIN workspaces w ON w.id=t.workspace_id WHERE a.id=?",
         &[json!(id)],
     )
     .await?;
@@ -541,9 +551,12 @@ pub async fn handle(ctx: &mut Ctx<'_>, method: &str, p: Value) -> Result<Value> 
             let offset: i64 = p.cursor.and_then(|c| c.parse().ok()).unwrap_or(0);
             let mut items = all(
                 ctx.tx,
-                "SELECT a.id, a.kind, a.risk, a.question, a.expires_at, a.created_at, a.can_direct_respond, a.run_id, t.title AS task_title, t.workspace_id, \
+                "SELECT a.id, a.kind, a.risk, a.question, a.expires_at, a.created_at, a.can_direct_respond, a.run_id, a.agent_session_id, t.title AS task_title, t.workspace_id, \
+                 w.name AS workspace_name, s.display_name AS agent_name, d.decision, j.state AS delivery_state, \
                  CASE WHEN a.status='pending' AND a.expires_at<=?1 THEN 'expired' ELSE a.status END AS status \
                  FROM approval_requests a JOIN task_runs r ON r.id=a.run_id JOIN tasks t ON t.id=r.task_id \
+                 JOIN workspaces w ON w.id=t.workspace_id JOIN agent_sessions s ON s.id=a.agent_session_id \
+                 LEFT JOIN approval_decisions d ON d.approval_id=a.id LEFT JOIN jobs j ON j.decision_id=d.id \
                  WHERE (?2 IS NULL OR t.workspace_id=?2) AND (?3 IS NULL OR a.status=?3) ORDER BY (a.status<>'pending'), a.created_at DESC LIMIT ?4 OFFSET ?5",
                 &[ctx.stamp(), json!(p.workspace_id), json!(p.status), json!(limit + 1), json!(offset)],
             )

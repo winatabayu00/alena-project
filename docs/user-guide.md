@@ -21,7 +21,13 @@ Choose starter widgets or **Try the demo**. The demo uses a separate data folder
 - **Widgets**: turn on in Settings. Drag by the header. Lock or float each one.
 - **Agents**: connect a Herdr session, a file inbox or tmux, link it to a workspace, then dispatch with a confirmation.
 - **Decisions**: agent requests appear here. Approving needs Touch ID or your password and must be enabled in Settings. Otherwise answer in the agent's own terminal.
-- **Assistant**: off by default. *External PM* sends to a coding-agent session you pick. *Internal* uses the Anthropic API with your key, billed by Anthropic. The default model keeps data for 30 days, and server-side model fallback is enabled, so a declined request may be answered by another Claude model.
+- **Assistant**: off by default. *External PM* sends to a coding-agent session you pick. *Internal* uses the Anthropic API with your key, billed by Anthropic. The default model keeps data for 30 days, and server-side model fallback is enabled, so a declined request may be answered by another Claude model. Alena never switches to another model by itself: if the chosen one is unavailable or rate limited, the message fails with the reason and you decide whether to try again. **Check connection** in Settings looks the model up without generating anything.
+
+## Wide view
+Drag the widget wider than about 1100 points to get Today and Workspaces on the left, and agents, what needs you and recent runs on the right.
+
+## Brainstorm
+Pick a project, then **Brainstorm** in the widget header. Talk the idea through, press **Make tasks**, then tick, rename and assign the proposals to **Agent** or **Me**. The first time, press **Allow**: your messages and what Claude reads go to Anthropic (turn it off again in Settings). Tasks exist only after you press **Create**. This uses your own Claude Code (`claude -p`) in the project folder with read-only tools, so it can read files there but not change them, and what it reads goes to Anthropic as with any Claude Code session. The widget forgets the chat when you quit Alena, and **New chat** starts over. Claude Code itself keeps the session on disk like any other, so `claude -c` in that folder may resume the brainstorm. Assume the project's `CLAUDE.md` is read too.
 
 ## Connect Claude Code
 A `claude` that Alena starts (**Add project…**, **Start Claude here**) is already connected to that project over MCP for 30 days: no token or command to copy, and your Claude configuration is not changed. Revoke it in Settings. The steps below are only for a `claude` you started yourself.
@@ -60,3 +66,7 @@ Turn off "Open at login", quit all, delete the app, then delete the data folder 
 Backups, encrypted exports and folder sync contain the database **and** attached files. Restoring puts missing files back; it never overwrites one that is there. Encrypted copies are limited to 512 MiB.
 
 Restoring keeps this Mac's approval key, revokes agent and client tokens, and closes pending requests.
+
+## Agent access
+
+An agent Alena starts can see and edit tasks of that project only. In Settings you choose how long that lasts (1, 7 or 30 days), renew or revoke each access, and remove the inactive ones. Alena revokes it if the agent fails to start, and deletes the credential files of revoked or expired access.

@@ -198,7 +198,11 @@ fn report_instructions(run_id: &str, task_id: &str) -> String {
     let cli = crate::auth::shell_quote(&crate::auth::cli_path());
     format!(
         "\n\n---\nAlena run {run_id} (task {task_id}). Report with:\n  {cli} agent report --run {run_id} --seq 1 --kind progress --summary \"...\"\n\
-         Finish with --kind completion --outcome success|partial|failure|unknown. Ask decisions with `{cli} agent request --run {run_id} --request-file FILE`.\n\
+         Finish with --kind completion --outcome success|partial|failure|unknown. \n\
+         Need the owner to decide? Write FILE as JSON: {{\"external_request_id\":\"q1\",\"kind\":\"permission\" or \"choice\",\"question\":\"...\",\
+         \"action_details\":{{\"command\":\"the exact action\"}},\"options\":[{{\"id\":\"yes\",\"label\":\"Yes\",\"meaning\":\"what it allows\"}}]}}\n\
+         then run `{cli} agent request --run {run_id} --request-file FILE` and poll `{cli} agent decision --run {run_id} --request APPROVAL_ID` \
+         until it returns a decision. No decision, or an expired request, means do not do it.\n\
          A report never completes the task; the owner reviews it."
     )
 }
@@ -669,6 +673,15 @@ pub async fn handle(app: &App, ctx: &mut Ctx<'_>, method: &str, p: Value) -> Res
                     ctx.tx,
                     "SELECT * FROM reports WHERE run_id=? ORDER BY seq DESC LIMIT 100",
                     &[json!(p.run_id)]
+                )
+                .await?
+            );
+            // Every decision on the task, so a revision's history stays visible on the next run.
+            run["reviews"] = json!(
+                all(
+                    ctx.tx,
+                    "SELECT run_id,report_id,decision,notes,override_reason,reviewed_at FROM review_records WHERE task_id=? ORDER BY reviewed_at DESC LIMIT 50",
+                    &[task["id"].clone()]
                 )
                 .await?
             );

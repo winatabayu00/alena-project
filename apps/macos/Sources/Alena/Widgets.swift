@@ -40,6 +40,7 @@ struct DragHandle: NSViewRepresentable {
 }
 
 struct WidgetHost: View {
+    @EnvironmentObject var controller: WidgetController
     @EnvironmentObject var store: AppStore
     @StateObject private var hovering = Box(false)
     let kind: WidgetKind
@@ -53,6 +54,10 @@ struct WidgetHost: View {
                 Text(verbatim: kind.title).font(.headline)
                 Spacer()
                 ProjectMenu()
+                if !controller.project.isEmpty {
+                    Button(L("Brainstorm", "Brainstorm")) { controller.brainstorming = true }
+                        .accessibilityIdentifier("brainstorm-open")
+                }
                 trailing
                 if hovering.v {
                     Button(action: close) { Image(systemName: "xmark") }.buttonStyle(.plain)
@@ -88,7 +93,21 @@ struct WidgetHost: View {
     @ViewBuilder private var content: some View {
         VStack(spacing: 0) {
             NavigationBar().padding([.horizontal, .top], 12)
-            AssistantWidget()
+            GeometryReader { space in
+                let wide = space.size.width >= threeColumnWidth
+                // The centre keeps its place in the tree, so drafts survive resizing.
+                HStack(spacing: 0) {
+                    if wide {
+                        LeftColumn().frame(width: 290)
+                        Theme.separator.frame(width: 1)
+                    }
+                    AssistantWidget().frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if wide {
+                        Theme.separator.frame(width: 1)
+                        RightColumn().frame(width: 290)
+                    }
+                }
+            }
         }
     }
 }
@@ -125,8 +144,22 @@ final class WidgetController: NSObject, ObservableObject, NSWindowDelegate {
     }
     /// The project the widget is focused on; empty means all of them.
     @Published var project = UserDefaults.standard.string(forKey: "project") ?? "" {
-        didSet { UserDefaults.standard.set(project, forKey: "project") }
+        didSet {
+            UserDefaults.standard.set(project, forKey: "project")
+            if project != oldValue { brainstorming = false }
+        }
     }
+    /// The brainstorm screen covers the widget while this is on.
+    @Published var brainstorming = false
+    private var talks: [String: Brainstorm] = [:]
+
+    func talk(_ project: String) -> Brainstorm {
+        if let talk = talks[project] { return talk }
+        let talk = Brainstorm()
+        talks[project] = talk
+        return talk
+    }
+
     /// Menu bar "hide all" leaves the saved layout untouched.
     @Published var hidden = false { didSet { sync() } }
 
@@ -234,6 +267,7 @@ final class WidgetController: NSObject, ObservableObject, NSWindowDelegate {
 
     /// Clicking a menu shows its view, bringing the assistant widget back if it was hidden.
     func open(_ route: Route) {
+        brainstorming = false
         self.route = route
         if !isShown(.assistant) { setShown(.assistant, true) }
     }

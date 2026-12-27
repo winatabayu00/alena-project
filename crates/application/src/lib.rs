@@ -5,6 +5,7 @@ mod assistant;
 mod attachments;
 pub mod auth;
 mod automation;
+pub mod brainstorm;
 mod data;
 mod orchestrator;
 pub mod policy;
@@ -68,6 +69,9 @@ pub struct App {
     pub(crate) owner_cli_hash: String,
     factory: std::sync::OnceLock<std::sync::Arc<dyn runtime::AdapterFactory>>,
     provider: std::sync::OnceLock<std::sync::Arc<dyn provider::AssistantProvider>>,
+    brainstormer: std::sync::OnceLock<std::sync::Arc<dyn brainstorm::Brainstormer>>,
+    /// Workspaces with a brainstorm turn in flight.
+    brainstorming: std::sync::Mutex<std::collections::HashSet<String>>,
     /// Connection generations that already have a sync loop.
     pub(crate) looping: std::sync::Mutex<std::collections::HashSet<String>>,
     pub(crate) adapters:
@@ -214,6 +218,8 @@ impl App {
             owner_cli_hash,
             factory: Default::default(),
             provider: Default::default(),
+            brainstormer: Default::default(),
+            brainstorming: Default::default(),
             looping: Default::default(),
             adapters: Default::default(),
             db: RwLock::new(db),
@@ -234,12 +240,37 @@ impl App {
         let _ = self.factory.set(f);
     }
 
+    pub fn set_brainstormer(&self, b: std::sync::Arc<dyn brainstorm::Brainstormer>) {
+        let _ = self.brainstormer.set(b);
+    }
+
     pub fn set_provider(&self, p: std::sync::Arc<dyn provider::AssistantProvider>) {
         let _ = self.provider.set(p);
     }
 
     pub(crate) fn provider(&self) -> Option<std::sync::Arc<dyn provider::AssistantProvider>> {
         self.provider.get().cloned()
+    }
+
+    /// An owner's click only, outside any transaction: it goes to the network.
+    async fn check_provider(&self, actor: &Actor) -> Result<Value> {
+        let provider = self
+            .provider()
+            .ok_or_else(|| AppError::new(Code::UnsupportedCapability, "no model provider"))?;
+        let settings = self.read_as(actor, "settings.get", json!({})).await?;
+        let chosen = settings["values"]["assistant_provider"]["model"]
+            .as_str()
+            .map(str::to_string);
+        let (ok, model, detail) = match provider.check(chosen.clone()).await {
+            Ok(model) => (true, Some(model), None),
+            Err(provider::ProviderError::Failed(e) | provider::ProviderError::Unknown(e)) => {
+                (false, chosen, Some(e))
+            }
+        };
+        Ok(json!({
+            "provider": "Anthropic", "ok": ok, "model": model, "detail": detail,
+            "credential_source": provider.credential_source(),
+        }))
     }
 
     /// Secrets bypass the command path so they never reach the database or logs.
@@ -340,6 +371,17 @@ impl App {
             policy::authorize(actor, method)?;
             return self.open_project(actor, params).await;
         }
+        if method == "assistant.check" {
+            policy::authorize(actor, method)?;
+            return self.check_provider(actor).await;
+        }
+        if method == "brainstorm.send" {
+            if let Some(o) = params.as_object_mut() {
+                o.remove("idempotency_key");
+            }
+            policy::authorize(actor, method)?;
+            return self.brainstorm(actor, params).await;
+        }
         if method == "agents.screen" {
             if let Some(o) = params.as_object_mut() {
                 o.remove("idempotency_key");
@@ -373,7 +415,8 @@ impl App {
     pub async fn tick(self: &std::sync::Arc<Self>) -> Result<()> {
         let actor = Actor::owner(ActorKind::OwnerUi);
         let due = self
-            .query("SELECT COUNT(*) AS n FROM approval_requests WHERE status='pending' AND expires_at<=?", &[json!(fmt_instant(Utc::now()))])
+            .query("SELECT COUNT(*) AS n FROM approval_requests a LEFT JOIN approval_decisions d ON d.approval_id=a.id LEFT JOIN jobs j ON j.decision_id=d.id \
+                    WHERE a.expires_at<=? AND (a.status='pending' OR j.state='queued')", &[json!(fmt_instant(Utc::now()))])
             .await?;
         if due.first().is_some_and(|r| r.i("n") > 0) {
             let mut tx = self.begin(&actor).await?;

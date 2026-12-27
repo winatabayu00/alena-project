@@ -101,6 +101,28 @@ async fn qa06_revision_keeps_the_report_and_returns_the_task() {
         .await
         .to_string()
         .contains("first try"));
+    let history = h.ok("runs.get", json!({ "run_id": run })).await["reviews"].clone();
+    assert_eq!(
+        (
+            history[0]["decision"].as_str(),
+            history[0]["notes"].as_str()
+        ),
+        (Some("revise"), Some("redo")),
+        "{history}"
+    );
+    let daily = h
+        .ok(
+            "reports.daily",
+            json!({ "local_date": chrono::Utc::now().date_naive().to_string(), "timezone": "UTC" }),
+        )
+        .await;
+    let text = daily["markdown"].as_str().unwrap();
+    for section in [
+        "## Blocked or waiting (0)",
+        "## Waiting for your review (0)",
+    ] {
+        assert!(text.contains(section), "{section}: {text}");
+    }
 }
 
 #[tokio::test]
@@ -614,5 +636,194 @@ async fn opening_a_project_starts_an_agent_in_its_folder_and_links_it() {
         )
         .await,
         Code::BadInput
+    );
+}
+
+#[tokio::test]
+async fn an_agent_is_told_how_to_ask_and_how_to_collect_the_answer() {
+    let h = Harness::new().await;
+    let w = h.workspace("Ask").await;
+    let (task, _) = dispatch_params(&h, &w).await;
+    let preview = h
+        .ok("runs.dispatch_preview", json!({ "task_id": task }))
+        .await;
+    let appended = preview["appended"].as_str().unwrap();
+    for needed in [
+        "external_request_id",
+        "action_details",
+        "options",
+        "agent decision --run",
+    ] {
+        assert!(appended.contains(needed), "{needed}: {appended}");
+    }
+}
+
+#[tokio::test]
+async fn the_owner_sees_who_asks_and_an_uncollected_answer_stops_being_queued() {
+    let h = Harness::new().await;
+    let (run, detail) = pending(&h).await;
+    for field in [
+        "workspace_name",
+        "agent_name",
+        "task_title",
+        "run_id",
+        "external_pane_id",
+        "created_at",
+        "expires_at",
+    ] {
+        assert!(detail[field].is_string(), "{field}: {detail}");
+    }
+    h.ok("approvals.decide", decide(&detail, "reject", None))
+        .await;
+    let listed = h.ok("approvals.list", json!({})).await["items"][0].clone();
+    assert_eq!(
+        (
+            listed["decision"].as_str(),
+            listed["delivery_state"].as_str()
+        ),
+        (Some("reject"), Some("queued")),
+        "{listed}"
+    );
+    // The agent never comes back for it.
+    let db = h.dir.path().join("alena.db");
+    let past = std::process::Command::new("sqlite3")
+        .arg(&db)
+        .arg("UPDATE approval_requests SET expires_at='2000-01-01T00:00:00.000Z'")
+        .status()
+        .unwrap();
+    assert!(past.success());
+    h.tick_until(
+        "approvals.get",
+        json!({ "approval_id": detail["id"] }),
+        |v| v["decision"]["delivery_state"] == "failed",
+    )
+    .await;
+    assert_eq!(
+        h.ok("runs.get", json!({ "run_id": run })).await["state"],
+        "blocked",
+        "the run is not silently resumed"
+    );
+}
+
+async fn project(h: &Harness) -> (String, Value) {
+    let dir = h.dir.path().to_string_lossy().into_owned();
+    let w = h
+        .ok(
+            "workspaces.create",
+            json!({ "name": "Shop", "mode": "project", "local_path": dir }),
+        )
+        .await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let c = h
+        .ok(
+            "runtimes.connect",
+            json!({ "name": "fake", "endpoint": "/tmp/fake.sock" }),
+        )
+        .await;
+    h.tick_until("runtimes.list", json!({}), |v| {
+        v["items"][0]["status"] == "online"
+    })
+    .await;
+    let params = json!({ "workspace_id": w, "connection_id": c["id"] });
+    (w, params)
+}
+
+async fn grants(h: &Harness) -> Vec<Value> {
+    h.ok("grants.list", json!({})).await["items"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+#[tokio::test]
+async fn a_failed_start_leaves_no_usable_credential() {
+    let h = Harness::new().await;
+    let (_, params) = project(&h).await;
+    h.runtime.lock().unwrap().open_fails = true;
+    h.err(&h.ui, "runtimes.open_project", params).await;
+    assert!(grants(&h).await[0]["revoked_at"].is_string());
+    let config = h.runtime.lock().unwrap().mcp_configs[0].clone();
+    assert!(!std::path::Path::new(&config).exists(), "files removed");
+}
+
+#[tokio::test]
+async fn the_owner_controls_how_long_agent_access_lasts_and_can_clear_it_out() {
+    let h = Harness::new().await;
+    let (_, params) = project(&h).await;
+    h.ok(
+        "settings.update",
+        json!({ "key": "agent_grant_days", "value": 1 }),
+    )
+    .await;
+    h.ok("runtimes.open_project", params).await;
+    let grant = grants(&h).await[0].clone();
+    assert!(
+        grant["label"].as_str().unwrap().contains("w1"),
+        "which runtime workspace: {grant}"
+    );
+    let until = |g: &Value| {
+        chrono::DateTime::parse_from_rfc3339(g["expires_at"].as_str().unwrap()).unwrap()
+    };
+    assert!(until(&grant) < chrono::Utc::now() + chrono::Duration::hours(25));
+    let id = grant["id"].clone();
+    h.ok("grants.renew", json!({ "grant_id": id, "ttl_hours": 168 }))
+        .await;
+    assert!(until(&grants(&h).await[0]) > chrono::Utc::now() + chrono::Duration::days(6));
+    assert_eq!(
+        h.err(
+            &h.cli,
+            "grants.renew",
+            json!({ "grant_id": id, "ttl_hours": 1 })
+        )
+        .await,
+        Code::Forbidden
+    );
+
+    h.ok("grants.revoke", json!({ "grant_id": id })).await;
+    assert_eq!(
+        h.err(
+            &h.ui,
+            "grants.renew",
+            json!({ "grant_id": id, "ttl_hours": 1 })
+        )
+        .await,
+        Code::InvalidTransition,
+        "revoked access never comes back"
+    );
+    h.ok("grants.remove_inactive", json!({})).await;
+    assert!(grants(&h).await.is_empty());
+}
+
+#[tokio::test]
+async fn expired_and_orphaned_credential_files_are_swept() {
+    let h = Harness::new().await;
+    let (_, params) = project(&h).await;
+    h.ok("runtimes.open_project", params).await;
+    let config = h.runtime.lock().unwrap().mcp_configs[0].clone();
+    let folder = std::path::Path::new(&config)
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let orphan = folder.join("00000000-0000-0000-0000-000000000000.token");
+    std::fs::write(&orphan, "x").unwrap();
+    h.app.maintain().await.unwrap();
+    assert!(
+        std::path::Path::new(&config).exists(),
+        "a live grant keeps its files"
+    );
+    assert!(!orphan.exists());
+    let db = h.dir.path().join("alena.db");
+    assert!(std::process::Command::new("sqlite3")
+        .arg(&db)
+        .arg("UPDATE client_grants SET expires_at='2000-01-01T00:00:00.000Z'")
+        .status()
+        .unwrap()
+        .success());
+    h.app.maintain().await.unwrap();
+    assert!(
+        !std::path::Path::new(&config).exists(),
+        "expired access leaves no file"
     );
 }

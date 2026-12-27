@@ -7,7 +7,8 @@ struct AgentChat: View {
     @EnvironmentObject var store: AppStore
     @EnvironmentObject var widgets: WidgetController
     @StateObject private var chosen = Box("")
-    @StateObject private var text = Box("")
+    /// A draft per agent, so switching never carries text to another session.
+    @StateObject private var drafts = Box<[String: String]>([:])
     /// shortcut: one conversation per agent for this app launch; older ones are in the Alena window.
     @StateObject private var conversations = Box<[String: String]>([:])
     @StateObject private var messages = Box<[Message]>([])
@@ -53,14 +54,14 @@ struct AgentChat: View {
                     }
                     .fixedSize()
                     Spacer()
-                    Text(verbatim: agentState(agent).0).font(.caption).foregroundStyle(Theme.muted)
+                    Text(verbatim: agentState(agent, awaiting: store.awaitingApproval(agent)).0).font(.caption).foregroundStyle(Theme.muted)
                 }
                 HStack(alignment: .bottom) {
-                    TextField(L("Message to the agent…", "Pesan ke agent…"), text: $text.v, axis: .vertical)
+                    TextField(L("Message to the agent…", "Pesan ke agent…"), text: Binding(get: { drafts.v[agent.id] ?? "" }, set: { drafts.v[agent.id] = $0 }), axis: .vertical)
                         .textFieldStyle(.roundedBorder).lineLimit(1...4)
                         .onSubmit { send(to: agent) }
                         .accessibilityIdentifier("chat-message")
-                    Button(L("Send", "Kirim")) { send(to: agent) }.disabled(text.v.isEmpty || !store.writable)
+                    Button(L("Send", "Kirim")) { send(to: agent) }.disabled((drafts.v[agent.id] ?? "").isEmpty || !store.writable)
                 }
                 Text(L("Typed into this agent's terminal when you press Send.", "Diketik ke terminal agent ini saat Anda menekan Kirim."))
                     .font(.caption).foregroundStyle(Theme.muted)
@@ -68,6 +69,8 @@ struct AgentChat: View {
                 Text(L("No agent is running in this project.", "Belum ada agent di project ini.")).font(.callout).foregroundStyle(Theme.muted)
                 Button(L("Start Claude here", "Mulai Claude di sini")) { Task { await store.startAgent(in: widgets.project) } }
                     .disabled(!store.writable)
+                Text(L("It gets Alena access to this project only, for \((store.settings["agent_grant_days"] as? Int) ?? 30) days. Change or revoke it in Settings.", "Ia mendapat akses Alena hanya ke project ini, selama \((store.settings["agent_grant_days"] as? Int) ?? 30) hari. Ubah atau cabut di Settings."))
+                    .font(.caption).foregroundStyle(Theme.muted)
             } else {
                 Text(L("No live agent. Run `herdr`, start `claude` inside it, then connect.", "Belum ada agent aktif. Jalankan `herdr`, buka `claude` di dalamnya, lalu hubungkan."))
                     .font(.callout).foregroundStyle(Theme.muted)
@@ -127,7 +130,7 @@ struct AgentChat: View {
     }
 
     private func send(to agent: Agent) {
-        let message = text.v
+        let message = drafts.v[agent.id] ?? ""
         guard !message.isEmpty, let workspace = agent.workspaceId ?? store.inbox?.id else { return }
         Task {
             problem.v = ""
@@ -142,7 +145,7 @@ struct AgentChat: View {
             ]
             if let conversation = conversations.v[agent.id] { params["conversation_id"] = conversation }
             guard let out = await store.raw("assistant.message", params) else { return problem.v = store.errorMessage ?? "" }
-            text.v = ""
+            drafts.v[agent.id] = ""
             conversations.v[agent.id] = out["conversation_id"] as? String ?? conversations.v[agent.id]
             await load()
         }

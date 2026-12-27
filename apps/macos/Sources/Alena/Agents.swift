@@ -121,6 +121,16 @@ struct RunInspector: View {
                         AttachmentList(reportID: report.id)
                     }
                 }
+                if let reviews = detail.v?.reviews, !reviews.isEmpty {
+                    Section(L("Review history", "Riwayat review")) {
+                        ForEach(Array(reviews.enumerated()), id: \.offset) { _, review in
+                            VStack(alignment: .leading) {
+                                Text(verbatim: "\(review.decision == "accept" ? L("Accepted", "Diterima") : L("Changes requested", "Diminta revisi")) · \(review.reviewedAt)").font(.caption.bold())
+                                ForEach([review.notes, review.overrideReason].compactMap { $0 }, id: \.self) { Text(verbatim: $0).font(.caption).textSelection(.enabled) }
+                            }
+                        }
+                    }
+                }
             }
             if !checklist.v.isEmpty {
                 Text(L("Review checklist", "Checklist review")).font(.headline)
