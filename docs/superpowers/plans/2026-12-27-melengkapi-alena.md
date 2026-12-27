@@ -40,5 +40,5 @@
 - [x] Panduan pasang lewat Xcode
 
 ### Tahap 6: Windows/Linux (dokumen saja)
-- [ ] `docs/15-windows-linux.md`: bagian yang portable, yang harus diganti (Unix socket, Keychain, jalur data), usulan UI Tauri
+- [x] `docs/15-windows-linux.md`: bagian yang portable, yang harus diganti (Unix socket, Keychain, jalur data), usulan UI Tauri
 

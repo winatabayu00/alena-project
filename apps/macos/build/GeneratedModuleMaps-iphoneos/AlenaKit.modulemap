@@ -1,4 +1,0 @@
-module AlenaKit {
-header "AlenaKit-Swift.h"
-export *
-}
