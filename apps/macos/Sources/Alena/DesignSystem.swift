@@ -14,7 +14,7 @@ func L(_ en: String, _ id: String) -> String {
     return language.hasPrefix("id") ? id : en
 }
 
-let accent = Theme.mint
+var accent: Color { Theme.mint }
 
 func statusText(_ status: String) -> String {
     switch status {

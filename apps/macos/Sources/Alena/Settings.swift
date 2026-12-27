@@ -1,7 +1,10 @@
 import AlenaKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct SettingsScreen: View {
+    @AppStorage("theme") private var theme = "dark"
+    @AppStorage("wallpaper") private var wallpaper = ""
     @EnvironmentObject var store: AppStore
     @EnvironmentObject var widgets: WidgetController
     @StateObject private var workspaceName = Box("")
@@ -63,6 +66,13 @@ struct SettingsScreen: View {
     private func set(_ key: String, _ value: Any) { write("settings.update", ["key": key, "value": value]) }
     private func write(_ method: String, _ params: [String: Any]) { Task { await store.send(method, params) } }
 
+    private func chooseWallpaper() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        NSApp.activate(ignoringOtherApps: true)
+        if panel.runModal() == .OK, let url = panel.url { wallpaper = url.path }
+    }
+
     private var general: some View {
         Section(L("General", "Umum")) {
             Picker(L("Language", "Bahasa"), selection: Binding(get: { store.string("locale") ?? "" }, set: { code in
@@ -72,6 +82,22 @@ struct SettingsScreen: View {
                 Text(L("System", "Sistem")).tag("")
                 Text("English").tag("en")
                 Text("Bahasa Indonesia").tag("id")
+            }
+            Picker(L("Profile", "Profil"), selection: Binding(get: { store.string("profile") ?? "developer" }, set: { set("profile", $0) })) {
+                ForEach(Profile.allCases) { Text(verbatim: $0.title).tag($0.rawValue) }
+            }
+            Picker(L("Theme", "Tema"), selection: Binding(get: { theme.isEmpty ? "dark" : theme }, set: { name in
+                theme = name
+                set("theme", name)
+            })) {
+                ForEach(ThemeName.allCases) { Text(verbatim: $0.title).tag($0.rawValue) }
+            }
+            HStack {
+                Text(L("Wallpaper", "Wallpaper"))
+                Spacer()
+                Text(verbatim: wallpaper.isEmpty ? L("None", "Tidak ada") : (wallpaper as NSString).lastPathComponent).foregroundStyle(.secondary)
+                Button(L("Choose picture…", "Pilih gambar…"), action: chooseWallpaper)
+                if !wallpaper.isEmpty { Button(L("Remove", "Hapus")) { wallpaper = "" } }
             }
             Picker(L("Timezone", "Zona waktu"), selection: Binding(get: { store.string("timezone") ?? TimeZone.current.identifier }, set: { set("timezone", $0) })) {
                 ForEach(TimeZone.knownTimeZoneIdentifiers, id: \.self) { Text($0).tag($0) }

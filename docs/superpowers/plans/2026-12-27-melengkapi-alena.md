@@ -19,10 +19,10 @@
 - [x] Data alat ikut ekspor, backup, dan hapus data (`data.rs`, `portable.rs`)
 
 ### Tahap 3: profil, tema, wallpaper
-- [ ] Setting `profile` (developer default, marketing, design): hanya mengatur yang tampil
-- [ ] Setting `theme` (gelap, terang, pastel, anime, comic): `Theme.swift` satu set token per tema, warna sendiri
-- [ ] Wallpaper dari gambar owner dengan lapisan agar teks terbaca
-- [ ] Tes: kontras teks tiap tema memenuhi 4,5:1
+- [x] Setting `profile` (developer default, marketing, design): hanya mengatur yang tampil
+- [x] Setting `theme` (gelap, terang, pastel, anime, comic): `Theme.swift` satu set token per tema, warna sendiri
+- [x] Wallpaper dari gambar owner dengan lapisan agar teks terbaca
+- [x] Tes: kontras teks tiap tema memenuhi 4,5:1
 
 ### Tahap 4: MCP hub
 - [ ] Baca daftar server Claude dan Codex **tanpa** menjalankan server; nilai env/token disembunyikan, tidak disimpan
