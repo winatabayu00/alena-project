@@ -100,3 +100,16 @@ Still open:
 - Blueprint 1.1 menus: two-row layout on a narrow screen, VoiceOver, Spaces and multi-display were not checked on a device; the Plan to Report views were compared by snapshot for Plan, Delegate and Report only.
 - Touch ID, display unplug, notification clicks and layout profiles were not exercised on a real device.
 - Reconcile and the Decision sheet's "Open terminal" have no UI test: they need a live agent.
+
+## Voice worker spike (27 December 2026)
+
+Apple M1, 16 GB, macOS 27.3. `alena-voice-worker` release build, sherpa-onnx 1.13.8, two threads, ArboTTS Nina v3 FP32 at `79ce45d`, both SHA-256 values matching the model card. Measured through the worker pipe, not through app playback.
+
+| Measure | Value |
+|---|---|
+| Cold start to first audio | 0.86 s |
+| Warm synthesis, 4.1 s sentence, 20 runs | p50 0.21 s, p95 0.22 s |
+| Real-time factor | 0.05 to 0.21 |
+| Worker resident memory | 298 MB |
+
+Not measured: naturalness and pronunciation (needs a listener).

@@ -1,6 +1,7 @@
 #!/bin/sh
-# Assemble Alena.app and a .dmg with SHA-256. Ad-hoc signed unless ALENA_SIGN_ID names a
-# Developer ID identity; notarization is not performed here.
+# Assemble Alena.app and a .dmg with SHA-256. Signed with ALENA_SIGN_ID, else the local
+# "Alena Local" certificate if the keychain has it, else ad-hoc. An ad-hoc signature changes
+# every build, so Keychain asks for permission again. Notarization is not performed here.
 set -eu
 cd "$(dirname "$0")/.."
 version=$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -1)
@@ -15,8 +16,14 @@ cp target/release/alenad "$app/Contents/MacOS/alenad"
 cp target/release/alena "$app/Contents/Resources/alena"
 cp -R prompts "$app/Contents/Resources/prompts"
 sed "s/__VERSION__/$version/g" apps/macos/Resources/Info.plist > "$app/Contents/Info.plist"
-identity=${ALENA_SIGN_ID:--}
-codesign --force --options runtime --sign "$identity" "$app/Contents/MacOS/alenad" "$app/Contents/Resources/alena"
+identity=${ALENA_SIGN_ID:-}
+if [ -z "$identity" ]; then
+  identity=-
+  if security find-identity -p codesigning | grep -q '"Alena Local"'; then identity="Alena Local"; fi
+fi
+# Fixed identifiers: the Keychain permission is bound to identifier + certificate.
+codesign --force --options runtime --identifier app.alena.alenad --sign "$identity" "$app/Contents/MacOS/alenad"
+codesign --force --options runtime --identifier app.alena.cli --sign "$identity" "$app/Contents/Resources/alena"
 codesign --force --options runtime --entitlements apps/macos/Resources/Alena.entitlements --sign "$identity" "$app"
 codesign --verify --deep --strict "$app"
 dmg=$out/Alena-$version.dmg
