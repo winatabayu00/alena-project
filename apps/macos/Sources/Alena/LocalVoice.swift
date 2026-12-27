@@ -223,6 +223,9 @@ struct VoiceSection: View {
                 ForEach(models.v.indices, id: \.self) { i in model(models.v[i], current) }
                 Toggle(L("Read the answer aloud as it arrives", "Bacakan jawaban saat tiba"), isOn: flag(current, ["interaction", "auto_read"]))
                 Toggle(L("Talking sends by itself after a pause", "Saat ngobrol, kirim sendiri setelah jeda"), isOn: handsfree(current))
+                if current.autoSubmit {
+                    Toggle(L("Talk over the voice to stop it", "Bicara untuk memotong suara"), isOn: flag(current, ["interaction", "barge_in"]))
+                }
                 Text(L("Off: what you say appears in the message box, and you send it.", "Mati: ucapanmu muncul di kotak pesan, kamu yang mengirim."))
                     .font(.caption).foregroundStyle(.secondary)
                 Text(L("Without a local voice, the built-in Apple voice reads. The assistant itself may still need the network.",

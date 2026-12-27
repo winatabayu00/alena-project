@@ -30,6 +30,18 @@ final class VoiceSession: ObservableObject {
     var onUtterance: (String) -> Void = { _ in }
     /// Send after a pause; off, the owner ends the turn and sends the text themselves.
     var autoSubmit = false
+    /// The owner allows talking over a reply. Used only when echo cancellation works.
+    var bargeIn = false
+    private var echoCancelled = false
+    /// Shut while the reply plays and cannot be talked over, so the Mac does not hear itself.
+    private let gate = Gate()
+    private final class Gate: @unchecked Sendable { var open = true }
+    /// A reply is playing that only the button can stop.
+    @Published private(set) var interruptible = false
+    private var idle: Task<Void, Never>?
+    private var longRun: Task<Void, Never>?
+    /// No words at all: a push-to-talk turn ends soon, a hands-free session much later.
+    private var silenceLimit: Duration { autoSubmit ? .seconds(300) : .seconds(8) }
     /// The longest one push-to-talk turn may run.
     private static let longest = Duration.seconds(30)
     private var limit: Task<Void, Never>?
@@ -78,6 +90,7 @@ final class VoiceSession: ObservableObject {
             }
             try await listen(module)
             state = .listening
+            waitForWords()
             if !autoSubmit {
                 limit = Task { [weak self] in
                     try? await Task.sleep(for: Self.longest)
@@ -108,6 +121,9 @@ final class VoiceSession: ObservableObject {
         hush()
         pause?.cancel()
         limit?.cancel()
+        idle?.cancel()
+        longRun?.cancel()
+        longRun = nil
         results?.cancel()
         engine?.inputNode.removeTap(onBus: 0)
         engine?.stop()
@@ -125,9 +141,12 @@ final class VoiceSession: ObservableObject {
         let engine = AVAudioEngine()
         let player = AVAudioPlayerNode()
         let input = engine.inputNode
-        // Echo cancellation, so the Mac does not hear its own voice as an interruption.
-        try input.setVoiceProcessingEnabled(true)
-        input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
+        // Echo cancellation, so the Mac does not hear its own voice as an interruption. Without it the
+        // microphone simply closes while a reply plays.
+        echoCancelled = (try? input.setVoiceProcessingEnabled(true)) != nil
+        if echoCancelled {
+            input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
+        }
         engine.attach(player)
         engine.connect(player, to: engine.mainMixerNode, format: Self.playback)
         (self.engine, self.player) = (engine, player)
@@ -136,7 +155,7 @@ final class VoiceSession: ObservableObject {
             throw CocoaError(.featureUnsupported)
         }
         let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()
-        try Self.tap(input, into: continuation, as: target)
+        try Self.tap(input, into: continuation, as: target, through: gate)
         let analyzer = SpeechAnalyzer(modules: [module])
         self.analyzer = analyzer
         results = Task { [weak self] in
@@ -166,14 +185,14 @@ final class VoiceSession: ObservableObject {
     }
 
     /// Runs on the audio thread: it touches nothing of the session.
-    nonisolated private static func tap(_ input: AVAudioInputNode, into feed: AsyncStream<AnalyzerInput>.Continuation, as target: AVAudioFormat) throws {
+    nonisolated private static func tap(_ input: AVAudioInputNode, into feed: AsyncStream<AnalyzerInput>.Continuation, as target: AVAudioFormat, through gate: Gate) throws {
         let natural = input.outputFormat(forBus: 0)
         // Voice processing can report several channels; only the first carries the cleaned voice.
         guard let mono = AVAudioFormat(standardFormatWithSampleRate: natural.sampleRate, channels: 1),
               let converter = AVAudioConverter(from: mono, to: target) else { throw CocoaError(.featureUnsupported) }
         converter.primeMethod = .none
         input.installTap(onBus: 0, bufferSize: 4096, format: natural) { buffer, _ in
-            guard let source = buffer.floatChannelData,
+            guard gate.open, let source = buffer.floatChannelData,
                   let first = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: buffer.frameLength) else { return }
             first.frameLength = buffer.frameLength
             first.floatChannelData![0].update(from: source[0], count: Int(buffer.frameLength))
@@ -199,7 +218,18 @@ final class VoiceSession: ObservableObject {
         return out
     }
 
+    /// Ends listening when nothing is said at all.
+    private func waitForWords() {
+        idle?.cancel()
+        idle = Task { [weak self, silenceLimit] in
+            try? await Task.sleep(for: silenceLimit)
+            guard !Task.isCancelled else { return }
+            self?.fail(L("No speech heard. The microphone is off.", "Tidak ada ucapan. Mikrofon dimatikan."))
+        }
+    }
+
     private func hear(_ text: String, final: Bool) {
+        if !text.trimmingCharacters(in: .whitespaces).isEmpty { waitForWords() }
         if final {
             finals += text
             partial = ""
@@ -210,6 +240,15 @@ final class VoiceSession: ObservableObject {
         }
         heard = (finals + partial).trimmingCharacters(in: .whitespacesAndNewlines)
         guard autoSubmit, !heard.isEmpty else { return }
+        // Talk that never pauses, or a television, is still sent in pieces.
+        if longRun == nil {
+            longRun = Task { [weak self] in
+                try? await Task.sleep(for: Self.longest)
+                guard !Task.isCancelled else { return }
+                self?.pause?.cancel()
+                await self?.flush()
+            }
+        }
         pause?.cancel()
         pause = Task { [weak self] in
             try? await Task.sleep(for: Self.silence)
@@ -231,6 +270,8 @@ final class VoiceSession: ObservableObject {
         try? await analyzer?.finalize(through: nil)
         try? await Task.sleep(for: .milliseconds(300))
         guard !Task.isCancelled else { return }
+        longRun?.cancel()
+        longRun = nil
         let sentence = heard
         (finals, partial, heard) = ("", "", "")
         if !sentence.isEmpty { onUtterance(sentence) }
@@ -246,6 +287,8 @@ final class VoiceSession: ObservableObject {
         self.speech = speech
         synthesizer = AVSpeechSynthesizer()
         queue = PlayQueue()
+        if !(bargeIn && echoCancelled) { (gate.open, interruptible) = (false, true) }
+        idle?.cancel()
         Task { await speak(segments, speech) }
     }
 
@@ -264,18 +307,25 @@ final class VoiceSession: ObservableObject {
                 rest = rest.dropFirst()
             }
         }
-        guard speech.live, let player, !rest.isEmpty else { return }
+        guard speech.live, let player else { return }
+        guard !rest.isEmpty else { return spoken(speech, on: player) }
         let utterance = AVSpeechUtterance(string: rest.joined(separator: " "))
         utterance.voice = appleVoice()
         player.play()
-        Self.render(utterance, with: synthesizer, into: player, while: speech)
+        Self.render(utterance, with: synthesizer, into: player, while: speech) { [weak self] in
+            Task { @MainActor in
+                if let player = self?.player { self?.spoken(speech, on: player) }
+            }
+        }
     }
 
-    nonisolated private static func render(_ utterance: AVSpeechUtterance, with synthesizer: AVSpeechSynthesizer, into player: AVAudioPlayerNode, while speech: Speaking) {
+    nonisolated private static func render(_ utterance: AVSpeechUtterance, with synthesizer: AVSpeechSynthesizer, into player: AVAudioPlayerNode, while speech: Speaking, then done: @escaping @Sendable () -> Void) {
         let target = playback
         var converter: AVAudioConverter?
         synthesizer.write(utterance) { buffer in
-            guard speech.live, let pcm = buffer as? AVAudioPCMBuffer, pcm.frameLength > 0 else { return }
+            guard speech.live, let pcm = buffer as? AVAudioPCMBuffer else { return }
+            // An empty buffer ends the utterance.
+            guard pcm.frameLength > 0 else { return done() }
             if converter == nil { converter = AVAudioConverter(from: pcm.format, to: target) }
             if let converter, let converted = convert(pcm, with: converter, to: target) {
                 player.scheduleBuffer(converted)
@@ -283,7 +333,23 @@ final class VoiceSession: ObservableObject {
         }
     }
 
+    /// Listens again once the last buffer has really been played.
+    private func spoken(_ speech: Speaking, on player: AVAudioPlayerNode) {
+        guard let end = Alena.silence(300, Self.playback) else { return reopen() }
+        player.scheduleBuffer(end, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+            Task { @MainActor in
+                if speech.live { self?.reopen() }
+            }
+        }
+    }
+
+    private func reopen() {
+        (gate.open, interruptible) = (true, false)
+        if state == .listening { waitForWords() }
+    }
+
     func hush() {
+        if !gate.open { reopen() }
         speech.live = false
         synthesizer.stopSpeaking(at: .immediate)
         player?.stop()
@@ -314,6 +380,10 @@ struct VoiceBar: View {
                 .keyboardShortcut("m", modifiers: [.command, .shift])
                 .tint(.red)
                 if !voice.autoSubmit { Button(L("Cancel", "Batal")) { voice.stop() } }
+                if voice.interruptible {
+                    Button(L("Interrupt", "Potong"), systemImage: "hand.raised") { voice.hush() }
+                        .keyboardShortcut(".", modifiers: .command)
+                }
                 Text(verbatim: voice.heard.isEmpty ? L("Listening…", "Mendengarkan…") : voice.heard)
                     .foregroundStyle(.secondary).lineLimit(2)
             }
@@ -363,6 +433,7 @@ struct VoicePanel: View {
                 let settings = await VoiceSettings.load(store)
                 let local = settings?.local == true
                 voice.autoSubmit = settings?.autoSubmit == true
+                voice.bargeIn = settings?.interaction["barge_in"] as? Bool == true
                 bind()
                 voice.render = local ? { [store] in await synthesize(store, $0) } : nil
             }

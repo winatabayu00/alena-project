@@ -15,8 +15,8 @@ Blueprint: [voice-engine/](voice-engine/). Decisions: [12-decisions-and-referenc
 | V09 | Submit through `assistant.message` | IN_PROGRESS | Both modes send through it; not tried on screen |
 | V10 | Context consent and conversation binding | IN_PROGRESS | Existing assistant rules apply |
 | V11 | Diagnostics, benchmark, model manager | IN_PROGRESS | `voice.capabilities`, model install and remove, 24-sentence benchmark; no diagnostics screen |
-| V12 | Hands-free, end of turn, barge-in | IN_PROGRESS | Existing Talk has barge-in and silence end; no explicit modes |
-| V13 | Native emotion and prosody | NOT_STARTED | |
+| V12 | Hands-free, end of turn, barge-in | IN_PROGRESS | Explicit start/end, separate opt-ins for auto-submit and barge-in, 30 s utterance and silence limits, half duplex without echo cancellation; needs microphone, speakers and Bluetooth tests |
+| V13 | Native emotion and prosody | UNSUPPORTED | No Indonesian expressive model found with an open licence and a local CPU ONNX build (one search, 28 December 2026); no emotion or pitch control is shown |
 | V14 | Custom voice profile | DEFERRED_P3 | Owner decision |
 | V15 | Bundled release, rollback, license list | NOT_STARTED | |
 
