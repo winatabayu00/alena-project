@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.0 (unreleased)
+- The assistant can audit a project you allow: read-only file, search and git tools, with each step shown and spoken.
 - Opening the app shows the widget again if it had been hidden.
 - Voice mode for the built-in assistant: speak, get the answer read aloud, talk over it to stop it (macOS 26). The widget header has a Talk button.
 - The built-in assistant can use a ChatGPT subscription (unofficial sign-in, like the Codex CLI), next to the Claude API.

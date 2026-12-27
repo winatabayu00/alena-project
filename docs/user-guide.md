@@ -32,6 +32,9 @@ Pick a project, then **Brainstorm** in the widget header. Talk the idea through,
 ## Assistant with ChatGPT
 Settings → Assistant → **Sign in with ChatGPT**, then finish in the browser. Signing in sets the mode to Internal and the model to ChatGPT. Messages and selected task titles go to OpenAI. The sign-in imitates the Codex CLI: it is unofficial, can stop working, and OpenAI may restrict the account. **Sign out** removes the tokens from the Keychain. Another app using port 1455 (a Codex sign-in) must be closed first.
 
+### Audit a project
+Pick the project in the widget, open the assistant (**Talk** or **Ask Alena…**) and switch on **Let the assistant read this project's files**. Then ask, for example "audit the login flow". Each step appears under your message and is announced in voice mode. The assistant can only read: files Git ignores and files that usually hold credentials (`.env`, keys) are refused, and token-like text is masked. What it reads goes to the model provider, so check that you may send that code. The project must be a Git repository.
+
 ### Voice mode
 On the Assistant screen (Mode *Internal*, macOS 26 or later), click **Talk** or press ⇧⌘M. In the widget, **Talk** in the header opens the assistant and starts listening. Speak Indonesian; a 1.5 second pause sends the sentence, and the answer is read aloud. Talk over it to stop it. The first time, allow the microphone and download Apple's dictation model. Speech is turned into text on this Mac; only the text goes to the model. The microphone is off outside voice mode. For a more natural voice, download the Enhanced Indonesian voice in System Settings → Accessibility → Spoken Content → System voice → Manage voices; Alena uses the best one installed.
 

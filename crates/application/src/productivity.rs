@@ -427,7 +427,7 @@ pub async fn handle(ctx: &mut Ctx<'_>, method: &str, p: Value) -> Result<Value> 
 }
 
 /// Run a read-only Git command. Repository config must not be able to execute programs.
-async fn git(dir: &str, args: &[&str]) -> Result<String> {
+pub(crate) async fn git(dir: &str, args: &[&str]) -> Result<String> {
     // Content filters run during `status`, so every configured one is blanked for this call.
     // Listing configuration executes nothing.
     let listed = tokio::process::Command::new("git")

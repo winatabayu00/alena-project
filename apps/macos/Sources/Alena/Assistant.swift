@@ -4,6 +4,8 @@ import SwiftUI
 struct AssistantScreen: View {
     @EnvironmentObject var store: AppStore
     var compact = false
+    /// The workspace to start in; the Inbox when empty.
+    var project = ""
     /// Start the microphone as soon as the screen opens.
     var listening = false
     @StateObject private var conversations = Box<[Conversation]>([])
@@ -46,6 +48,9 @@ struct AssistantScreen: View {
                         VStack(alignment: .leading) {
                             Text(verbatim: "\(m.senderKind) · \(m.status)").font(.caption).foregroundStyle(.secondary)
                             Text(verbatim: m.content).textSelection(.enabled)
+                            ForEach(Array((m.steps ?? []).enumerated()), id: \.offset) { n, step in
+                                Text(verbatim: "\(n + 1). \(describe(step))").font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                            }
                             if let error = m.error, m.senderKind == "owner" {
                                 Text(verbatim: error).font(.caption).foregroundStyle(.red).textSelection(.enabled)
                                 // Never resent by itself. After an unknown outcome it may have arrived already.
@@ -62,6 +67,17 @@ struct AssistantScreen: View {
                     }
                 }
                 Toggle(L("Include today's task summary", "Sertakan ringkasan tugas hari ini"), isOn: $include.v)
+                if mode == "internal", let chosen = store.workspaces.first(where: { $0.id == workspace.v }), let folder = chosen.localPath {
+                    Toggle(L("Let the assistant read this project's files (what it reads is sent to \(vendor))", "Izinkan asisten membaca file project ini (yang dibaca dikirim ke \(vendor))"),
+                           isOn: Binding(
+                            get: { (store.settings["assistant_repo"] as? [String: Any])?[chosen.id] as? String == folder },
+                            set: { on in
+                                var allowed = store.settings["assistant_repo"] as? [String: Any] ?? [:]
+                                allowed[chosen.id] = on ? folder : nil
+                                Task { await store.send("settings.update", ["key": "assistant_repo", "value": allowed]) }
+                            }))
+                        .disabled(!store.writable)
+                }
                 if #available(macOS 26, *), mode == "internal" {
                     VoicePanel(messages: messages.v, startNow: listening,
                                cancel: { await store.send("assistant.cancel", ["message_id": $0]) },
@@ -90,7 +106,7 @@ struct AssistantScreen: View {
     }
 
     private func load() async {
-        if workspace.v.isEmpty { workspace.v = store.inbox?.id ?? "" }
+        if workspace.v.isEmpty { workspace.v = project.isEmpty ? store.inbox?.id ?? "" : project }
         conversations.v = await store.fetch(Page<Conversation>.self, "conversations.list")?.items ?? []
         if conversation.v.isEmpty {
             messages.v = []

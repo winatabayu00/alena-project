@@ -258,6 +258,17 @@ struct VoiceBar: View {
     }
 }
 
+/// One step of the assistant in the owner's language, for the list and for the voice.
+func describe(_ step: AssistantStep) -> String {
+    switch step.tool {
+    case "repo_list": return L("Listing files \(step.target)", "Melihat daftar file \(step.target)")
+    case "repo_search": return L("Searching for \(step.target)", "Mencari \(step.target)")
+    case "repo_read": return L("Reading \(step.target)", "Membaca \(step.target)")
+    case "repo_git": return L("Checking git \(step.target)", "Mengecek git \(step.target)")
+    default: return L("Using \(step.tool)", "Memakai \(step.tool)")
+    }
+}
+
 /// Voice mode on the assistant screen: what is said becomes a message, the answer is read out.
 @available(macOS 26, *)
 struct VoicePanel: View {
@@ -270,10 +281,12 @@ struct VoicePanel: View {
     @StateObject private var voice = VoiceSession()
     /// Message ids that existed when the owner last spoke; nil when no answer is awaited.
     @StateObject private var before = Box<Set<String>?>(nil)
+    /// Steps are spoken no more often than this allows, so one sentence can finish.
+    @StateObject private var spokeStep = Box(Date.distantPast)
 
     var body: some View {
         VoiceBar(voice: voice)
-            .onChange(of: messages.map { $0.id + $0.status }) { answer() }
+            .onChange(of: messages.map { "\($0.id) \($0.status) \($0.steps?.count ?? 0)" }) { answer() }
             .onChange(of: voice.state) { bind() }
             .onDisappear { voice.stop() }
             .task { if startNow { await voice.start() } }
@@ -302,6 +315,10 @@ struct VoicePanel: View {
         } else if let error = last.error {
             before.v = nil
             voice.say(L("That failed. ", "Gagal. ") + error)
+        } else if let step = last.steps?.last, Date().timeIntervalSince(spokeStep.v) > 4 {
+            spokeStep.v = Date()
+            // Only the file name is said; the full path stays on screen.
+            voice.say(describe(AssistantStep(tool: step.tool, target: String(step.target.split(separator: "/").last ?? ""))))
         }
     }
 }

@@ -13,6 +13,7 @@ pub mod policy;
 pub mod portable;
 mod productivity;
 pub mod provider;
+mod repo;
 mod reports;
 mod runs;
 pub mod runtime;

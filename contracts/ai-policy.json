@@ -18,6 +18,7 @@
     "allow_raw_terminal_read_by_default": false,
     "expose_secrets_to_model": false,
     "max_tool_steps_per_turn": 8,
+    "max_repo_steps_per_turn": 30,
     "provider_first_byte_timeout_seconds": 20,
     "provider_stream_timeout_seconds": 120,
     "optional_active_run_heartbeat_seconds": 300

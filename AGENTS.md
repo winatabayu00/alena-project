@@ -42,6 +42,7 @@ Never allow tool approval, credential access, arbitrary command execution, arbit
 - Owner decision, 27 December 2026: those chats start Claude Code in `auto` permission mode, so most tools run without an Alena click; only what Claude Code asks about shows a card. Never `bypassPermissions` without a new, explicit owner decision.
 - Owner decision, 27 December 2026: a chat records and updates tasks by itself, and may complete a manual task whose required steps are all checked (policy 1.1). Delegated tasks still finish only through owner review; cancel and delete stay with the owner.
 - Owner decision, 27 December 2026: the internal assistant may use the owner's ChatGPT subscription by signing in the way the Codex CLI does (its client id and headers, `chatgpt.com/backend-api/codex`). It is unofficial: it can stop working or get the account restricted. Tokens stay in the Keychain; no retry and no fallback to another provider.
+- Owner decision, 27 December 2026: the internal assistant may read the files of a project, only after the owner allows that project on the Assistant screen. Read only (`repo_list`, `repo_search`, `repo_read`, `repo_git`): files Git ignores and files that usually hold credentials are refused, what it reads goes to the model provider, and every step is shown to the owner. These tools are not in the Tool Registry or MCP: no other actor gets them.
 - Separate attention alerts from actionable approvals. Redact secrets. Never route approval to active pane or fallback session.
 
 ## 6. Definition of done
