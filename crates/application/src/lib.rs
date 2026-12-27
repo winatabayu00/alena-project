@@ -75,7 +75,11 @@ pub struct App {
     brainstorming: std::sync::Mutex<std::collections::HashSet<String>>,
     chat_engine: std::sync::OnceLock<std::sync::Arc<dyn chat::ChatEngine>>,
     chats: Mutex<std::collections::HashMap<String, chat::Live>>,
-    chat_limits: std::sync::OnceLock<(std::time::Duration, std::time::Duration)>,
+    chat_limits: std::sync::OnceLock<(
+        std::time::Duration,
+        std::time::Duration,
+        std::time::Duration,
+    )>,
     /// Connection generations that already have a sync loop.
     pub(crate) looping: std::sync::Mutex<std::collections::HashSet<String>>,
     pub(crate) adapters:

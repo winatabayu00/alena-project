@@ -47,6 +47,7 @@ func chatNote(_ body: String) -> String? {
     case "denied": return L("Denied: \(rest)", "Ditolak: \(rest)")
     case "expired": return L("No answer in 10 minutes, refused: \(rest)", "Tidak dijawab 10 menit, ditolak: \(rest)")
     case "stopped": return L("Stopped.", "Dihentikan.")
+    case "lost": return L("Claude no longer has the earlier conversation. Send again to start a new one.", "Claude sudah tidak menyimpan percakapan sebelumnya. Kirim lagi untuk mulai yang baru.")
     case "interrupted": return L("Interrupted: Alena restarted.", "Terputus: Alena dimulai ulang.")
     case "failed": return L("Claude failed: \(rest)", "Claude gagal: \(rest)")
     default: return body
@@ -56,7 +57,11 @@ func chatNote(_ body: String) -> String? {
 /// Everything Claude is about to do, never shortened: the owner decides on what is shown.
 func exactInput(_ tool: String, _ input: [String: Any]) -> String {
     let text = { (key: String) in input[key] as? String }
-    if tool == "Bash", let command = text("command") { return command }
+    // Anything besides the command (running outside the sandbox, say) is shown above it.
+    if tool == "Bash", let command = text("command") {
+        let extra = input.keys.filter { !["command", "description"].contains($0) }.sorted().map { "[\($0): \(input[$0] ?? "")]" }
+        return (extra + [command]).joined(separator: "\n")
+    }
     if tool == "Edit", let path = text("file_path"), let old = text("old_string"), let new = text("new_string") {
         let mark = { (s: String, sign: String) in s.split(separator: "\n", omittingEmptySubsequences: false).map { "\(sign) \($0)" }.joined(separator: "\n") }
         let every = input["replace_all"] as? Bool == true ? L(" (every occurrence)", " (semua kemunculan)") : ""
@@ -66,6 +71,23 @@ func exactInput(_ tool: String, _ input: [String: Any]) -> String {
     if tool == "ExitPlanMode", let plan = text("plan") { return plan }
     let data = try? JSONSerialization.data(withJSONObject: input, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
     return data.flatMap { String(data: $0, encoding: .utf8) } ?? "\(input)"
+}
+
+/// Invisible and direction-changing characters are written out, so text cannot read as other
+/// than what runs.
+func visible(_ text: String) -> String {
+    var out = ""
+    for scalar in text.unicodeScalars {
+        let kind = scalar.properties.generalCategory
+        let hidden = kind == .format || kind == .lineSeparator || kind == .paragraphSeparator
+            || (kind == .control && scalar != "\n" && scalar != "\t")
+        if hidden {
+            out += "\\u{\(String(scalar.value, radix: 16, uppercase: true))}"
+        } else {
+            out.unicodeScalars.append(scalar)
+        }
+    }
+    return out
 }
 
 private struct Question: Identifiable {
@@ -80,6 +102,12 @@ struct AskCard: View {
     let answer: (Bool, [String: String]?) -> Void
     @StateObject private var picked = Box<[String: Set<String>]>([:])
     @StateObject private var typed = Box<[String: String]>([:])
+    @StateObject private var read = Box(false)
+
+    private var shown: String { visible(exactInput(ask.tool, ask.input)) }
+    private var lineCount: Int { shown.split(separator: "\n", omittingEmptySubsequences: false).count }
+    /// Too much to fit the card: the owner confirms having scrolled through it.
+    private var long: Bool { lineCount > 10 || shown.count > 700 }
 
     private var questions: [Question] {
         guard ask.tool == "AskUserQuestion" else { return [] }
@@ -111,12 +139,16 @@ struct AskCard: View {
                           systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.attentionText)
                 }
                 ScrollView {
-                    Text(verbatim: exactInput(ask.tool, ask.input)).font(.body.monospaced()).textSelection(.enabled)
+                    Text(verbatim: shown).font(.body.monospaced()).textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxHeight: 220)
+                .frame(minHeight: long ? 160 : nil, maxHeight: 220)
+                .scrollIndicators(.visible)
+                if long {
+                    Toggle(L("I read all \(lineCount) lines", "Saya sudah membaca semua \(lineCount) baris"), isOn: $read.v)
+                }
                 HStack {
-                    Button(L("Allow once", "Izinkan sekali")) { answer(true, nil) }.accessibilityIdentifier("chat-allow")
+                    Button(L("Allow once", "Izinkan sekali")) { answer(true, nil) }.accessibilityIdentifier("chat-allow").disabled(long && !read.v)
                     Button(L("Deny", "Tolak"), role: .destructive) { answer(false, nil) }.accessibilityIdentifier("chat-deny")
                 }
             } else {
@@ -144,6 +176,14 @@ struct AskCard: View {
     }
 }
 
+/// Unsent words and attached tasks, kept while the app runs even when the screen is not shown.
+@MainActor
+final class ChatDrafts: ObservableObject {
+    static let shared = ChatDrafts()
+    @Published var text: [String: String] = [:]
+    @Published var task: [String: TaskItem] = [:]
+}
+
 struct ChatScreen: View {
     @EnvironmentObject var store: AppStore
     @AppStorage("chatProject") private var project = ""
@@ -152,18 +192,16 @@ struct ChatScreen: View {
     @StateObject private var folder = Box("")
     @StateObject private var selected = Box("")
     @StateObject private var state = Box(ChatState())
-    @StateObject private var drafts = Box<[String: String]>([:])
+    @ObservedObject private var drafts = ChatDrafts.shared
     @StateObject private var problem = Box("")
     @StateObject private var changes = Box<[String: Any]?>(nil)
     @StateObject private var deleting = Box("")
     @StateObject private var nudge = Box(0)
     @StateObject private var tasks = Box<[TaskItem]>([])
-    /// The delegated task the next message of a chat starts, by chat.
-    @StateObject private var attached = Box<[String: TaskItem]>([:])
 
     private var projects: [Workspace] { store.workspaces.filter { $0.localPath?.isEmpty == false } }
     private var draft: Binding<String> {
-        Binding(get: { drafts.v[selected.v] ?? "" }, set: { drafts.v[selected.v] = $0 })
+        Binding(get: { drafts.text[selected.v] ?? "" }, set: { drafts.text[selected.v] = $0 })
     }
 
     var body: some View {
@@ -179,7 +217,10 @@ struct ChatScreen: View {
             state.v = ChatState()
             changes.v = nil
             problem.v = ""
+            // Nothing of the last project may be shown, or trusted, under this one.
+            (chats.v, tasks.v, trusted.v, folder.v) = ([], [], false, "")
         }
+        .onChange(of: selected.v) { _, _ in problem.v = "" }
         .sheet(isPresented: Binding(get: { changes.v != nil }, set: { if !$0 { changes.v = nil } })) { ChangesSheet(changes: changes.v ?? [:]) { changes.v = nil } }
         .confirmationDialog(L("Delete this chat?", "Hapus obrolan ini?"), isPresented: Binding(get: { !deleting.v.isEmpty }, set: { if !$0 { deleting.v = "" } })) {
             Button(L("Delete", "Hapus"), role: .destructive) { delete(deleting.v) }
@@ -220,6 +261,8 @@ struct ChatScreen: View {
     @ViewBuilder private var conversation: some View {
         if project.isEmpty {
             EmptyHint(text: L("Pick a project to talk to Claude about it.", "Pilih project untuk ngobrol dengan Claude."))
+        } else if folder.v.isEmpty {
+            EmptyHint(text: L("Reading the project…", "Membaca project…"))
         } else if !trusted.v {
             VStack(alignment: .leading, spacing: 10) {
                 Text(L("Trust this folder?", "Percayai folder ini?")).font(.title3.bold())
@@ -240,15 +283,17 @@ struct ChatScreen: View {
         } else {
             VStack(spacing: 8) {
                 transcript
-                ForEach(state.v.asks) { ask in
+                // One at a time, so each card has room to be read.
+                if let ask = state.v.asks.first {
+                    if state.v.asks.count > 1 { Text(L("1 of \(state.v.asks.count) requests", "1 dari \(state.v.asks.count) permintaan")).font(.caption) }
                     AskCard(ask: ask) { allow, answers in respond(ask.id, allow, answers) }.id(ask.id)
                 }
                 if !problem.v.isEmpty { Text(verbatim: problem.v).foregroundStyle(Theme.errorText) }
-                if let task = attached.v[selected.v] {
+                if let task = drafts.task[selected.v] {
                     HStack {
                         Label { Text(verbatim: task.title) } icon: { Image(systemName: "checklist") }
                         Text(L("Claude will report on this task and you review it.", "Claude melapor untuk task ini dan Anda mereviewnya.")).foregroundStyle(Theme.muted)
-                        Button(L("Remove", "Lepas")) { attached.v[selected.v] = nil }
+                        Button(L("Remove", "Lepas")) { drafts.task[selected.v] = nil }
                         Spacer()
                     }
                     .font(.caption)
@@ -306,7 +351,7 @@ struct ChatScreen: View {
             ForEach(tasks.v.filter { !["completed", "cancelled"].contains($0.status) }) { task in
                 Button(task.title) {
                     draft.wrappedValue = [task.title, task.description].filter { !$0.isEmpty }.joined(separator: "\n\n")
-                    attached.v[selected.v] = task.isManual ? nil : task
+                    drafts.task[selected.v] = task.isManual ? nil : task
                 }
             }
         }
@@ -319,7 +364,8 @@ struct ChatScreen: View {
             chats.v = []
             return
         }
-        guard let out = await store.peek("chat.list", ["workspace_id": project]) else { return }
+        let asked = project
+        guard let out = await store.peek("chat.list", ["workspace_id": asked]), !Task.isCancelled, asked == project else { return }
         chats.v = out["items"] as? [[String: Any]] ?? []
         trusted.v = out["trusted"] as? Bool ?? false
         folder.v = out["folder"] as? String ?? ""
@@ -330,11 +376,19 @@ struct ChatScreen: View {
     private func follow() async {
         let id = selected.v
         guard !id.isEmpty else { return }
+        var misses = 0
         repeat {
-            guard let out = await store.peek("chat.get", ["chat_id": id]), !Task.isCancelled, id == selected.v else { return }
-            state.v = ChatState(out)
-            if !state.v.running { return }
-            try? await Task.sleep(for: .milliseconds(300))
+            let out = await store.peek("chat.get", ["chat_id": id])
+            guard !Task.isCancelled, id == selected.v else { return }
+            if let out {
+                misses = 0
+                state.v = ChatState(out)
+                if !state.v.running { return }
+            } else {
+                misses += 1
+                if misses == 20 { return }
+            }
+            try? await Task.sleep(for: .milliseconds(out == nil ? 1000 : 300))
         } while !Task.isCancelled
     }
 
@@ -350,11 +404,11 @@ struct ChatScreen: View {
     private func send() {
         let chat = selected.v, message = draft.wrappedValue
         guard !state.v.running, !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        drafts.v[chat] = ""
+        drafts.text[chat] = ""
         state.v.running = true
         problem.v = ""
         var params: [String: Any] = ["chat_id": chat, "message": message]
-        let task = attached.v[chat]
+        let task = drafts.task[chat]
         if let task {
             params["task_id"] = task.id
             params["expected_version"] = task.version
@@ -364,9 +418,9 @@ struct ChatScreen: View {
             if await store.raw("chat.send", params) == nil {
                 problem.v = store.errorMessage ?? L("Not sent.", "Belum terkirim.")
                 store.errorMessage = nil
-                if (drafts.v[chat] ?? "").isEmpty { drafts.v[chat] = message }
+                if (drafts.text[chat] ?? "").isEmpty { drafts.text[chat] = message }
             } else {
-                attached.v[chat] = nil
+                drafts.task[chat] = nil
             }
             nudge.v += 1
         }

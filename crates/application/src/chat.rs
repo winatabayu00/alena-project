@@ -19,6 +19,8 @@ const MAX_DIFF: usize = 200_000;
 const ASK_LIMIT: Duration = Duration::from_secs(600);
 /// A quiet process is stopped after this; the next message resumes the conversation.
 const IDLE_LIMIT: Duration = Duration::from_secs(900);
+/// A process that ignores Stop this long is ended.
+const STOP_LIMIT: Duration = Duration::from_secs(10);
 
 pub struct ChatStart {
     pub folder: PathBuf,
@@ -80,7 +82,14 @@ pub(crate) struct Live {
     workspace: String,
     partial: String,
     running: bool,
-    stopping: bool,
+    /// When Stop was pressed.
+    stopping: Option<Instant>,
+    /// The folder the process was started in.
+    folder: String,
+    /// A task run was just started and Claude has not answered yet.
+    unheard_run: bool,
+    /// Entries a failed database write has still to keep.
+    unsaved: Vec<(&'static str, String)>,
     asks: Vec<Ask>,
     used: Instant,
     grant: String,
@@ -253,6 +262,9 @@ impl App {
         )
         .await?;
         items.reverse();
+        // Released first: whoever holds `chats` may be waiting for the database.
+        drop(c);
+        drop(db);
         let data = self.data_dir.to_string_lossy().into_owned();
         let chats = self.chats.lock().await;
         let live = chats.get(&p.chat_id);
@@ -294,6 +306,12 @@ impl App {
             AppError::new(Code::UnsupportedCapability, "Claude chat is not available")
         })?;
         let mut chats = self.chats.lock().await;
+        // A moved project: the old process still works in the old folder.
+        if chats.get(&p.chat_id).is_some_and(|l| l.folder != folder) {
+            if let Some(old) = chats.remove(&p.chat_id) {
+                self.revoke_chat_grant(&old.grant).await;
+            }
+        }
         if chats.get(&p.chat_id).is_some_and(|l| l.running) {
             return Err(AppError::new(
                 Code::RateLimit,
@@ -323,7 +341,10 @@ impl App {
                     workspace: workspace.clone(),
                     partial: String::new(),
                     running: false,
-                    stopping: false,
+                    stopping: None,
+                    folder: folder.clone(),
+                    unheard_run: false,
+                    unsaved: Vec::new(),
                     asks: Vec::new(),
                     used: Instant::now(),
                     grant,
@@ -356,7 +377,8 @@ impl App {
         )
         .await?;
         if let Some(live) = chats.get_mut(&p.chat_id) {
-            (live.running, live.stopping, live.used) = (true, false, Instant::now());
+            (live.running, live.stopping, live.used) = (true, None, Instant::now());
+            live.unheard_run = p.task_id.is_some();
             live.partial.clear();
             // A closed channel is noticed by the next drain, which records the failure.
             let _ = live.process.input.send(ChatInput::User(text));
@@ -438,7 +460,7 @@ impl App {
     async fn chat_stop(&self, p: ChatRef) -> Result<Value> {
         let mut chats = self.chats.lock().await;
         if let Some(live) = chats.get_mut(&p.chat_id).filter(|l| l.running) {
-            live.stopping = true;
+            live.stopping.get_or_insert_with(Instant::now);
             live.asks.clear();
             let _ = live.process.input.send(ChatInput::Interrupt);
         }
@@ -451,6 +473,8 @@ impl App {
         if let Some(live) = live {
             self.revoke_chat_grant(&live.grant).await;
         }
+        self.cancel_chat_runs(&p.chat_id, "the chat was deleted")
+            .await?;
         let owner = owner();
         let mut tx = self.begin(&owner).await?;
         let mut ctx = tx.ctx();
@@ -515,24 +539,69 @@ impl App {
         tx.commit().await
     }
 
+    /// A run that can no longer report goes back to the owner.
+    async fn cancel_chat_runs(&self, chat: &str, reason: &str) -> Result<()> {
+        let runs = self
+            .query(
+                "SELECT id,version FROM task_runs WHERE agent_session_id=? AND state IN ('assigned','running','blocked')",
+                &[json!(chat)],
+            )
+            .await?;
+        for run in runs {
+            Box::pin(self.execute(
+                &owner(),
+                "runs.cancel_local",
+                json!({
+                    "run_id": run["id"], "expected_version": run["version"], "reason": reason,
+                    "idempotency_key": format!("chat-run-{}", new_id()),
+                }),
+            ))
+            .await?;
+        }
+        Ok(())
+    }
+
+    async fn keep_session(&self, chat: &str, session: Option<&str>) -> Result<()> {
+        let db = self.db.read().await;
+        let mut c = db.pool.acquire().await.map_err(alena_storage::db_err)?;
+        exec(
+            &mut c,
+            "UPDATE chat_sessions SET claude_session_id=? WHERE id=?",
+            &[json!(session), json!(chat)],
+        )
+        .await?;
+        Ok(())
+    }
+
     /// Takes what the processes have said, expires unanswered requests and stops idle ones.
     pub(crate) async fn drain_chats(&self) -> Result<()> {
         let mut chats = self.chats.lock().await;
-        let (ask_limit, idle_limit) = self
+        let (ask_limit, idle_limit, stop_limit) = self
             .chat_limits
             .get()
             .copied()
-            .unwrap_or((ASK_LIMIT, IDLE_LIMIT));
+            .unwrap_or((ASK_LIMIT, IDLE_LIMIT, STOP_LIMIT));
         let mut finished = Vec::new();
         for (id, live) in chats.iter_mut() {
-            let mut items: Vec<(&str, String)> = Vec::new();
+            let mut items = std::mem::take(&mut live.unsaved);
             let mut session = None;
+            let mut lost = false;
+            let mut unanswered_run = false;
             let gone = loop {
                 let event = match live.process.events.try_recv() {
                     Ok(event) => event,
                     Err(e) => break e == mpsc::error::TryRecvError::Disconnected,
                 };
                 live.used = Instant::now();
+                if matches!(
+                    event,
+                    ChatEvent::Delta(_)
+                        | ChatEvent::Text(_)
+                        | ChatEvent::Tool(_)
+                        | ChatEvent::Ask { .. }
+                ) {
+                    live.unheard_run = false;
+                }
                 match event {
                     ChatEvent::Session(s) => session = Some(s),
                     ChatEvent::Delta(text) => live.partial.push_str(&text),
@@ -565,11 +634,22 @@ impl App {
                         live.asks.clear();
                         live.running = false;
                         match error {
-                            _ if live.stopping => items.push(("note", "stopped".into())),
-                            Some(why) => items.push(("note", format!("failed:{why}"))),
+                            _ if live.stopping.is_some() => items.push(("note", "stopped".into())),
+                            Some(why) => {
+                                unanswered_run |= live.unheard_run;
+                                // Claude no longer has the conversation: the next message
+                                // starts a new one instead of failing forever.
+                                if why.contains("No conversation found") {
+                                    lost = true;
+                                    items.push(("note", "lost".into()));
+                                } else {
+                                    items.push(("note", format!("failed:{why}")));
+                                }
+                            }
                             None => {}
                         }
-                        live.stopping = false;
+                        live.stopping = None;
+                        live.unheard_run = false;
                     }
                 }
             };
@@ -591,22 +671,41 @@ impl App {
             }
             if gone && live.running {
                 live.running = false;
+                unanswered_run |= live.unheard_run;
                 items.push(("note", "failed:Claude stopped unexpectedly".into()));
             }
-            if let Some(session) = session {
-                let db = self.db.read().await;
-                let mut c = db.pool.acquire().await.map_err(alena_storage::db_err)?;
-                exec(
-                    &mut c,
-                    "UPDATE chat_sessions SET claude_session_id=? WHERE id=?",
-                    &[json!(session), json!(id)],
-                )
-                .await?;
+            let ignored_stop =
+                live.running && live.stopping.is_some_and(|at| at.elapsed() >= stop_limit);
+            if ignored_stop {
+                live.running = false;
+                items.push(("note", "stopped".into()));
+            }
+            if lost {
+                if let Err(e) = self.keep_session(id, None).await {
+                    tracing::warn!(error = %e, "could not forget a lost conversation");
+                }
+            } else if let Some(session) = session {
+                if let Err(e) = self.keep_session(id, Some(&session)).await {
+                    tracing::warn!(error = %e, "could not keep a conversation id");
+                }
+            }
+            if unanswered_run {
+                if let Err(e) = self
+                    .cancel_chat_runs(id, "Claude did not receive the task")
+                    .await
+                {
+                    tracing::warn!(error = %e, "could not give a task back");
+                }
             }
             if !items.is_empty() {
-                self.chat_write(id, &live.workspace, &items, None).await?;
+                // One chat's failed write must not cost it, or the others, their replies.
+                if let Err(e) = self.chat_write(id, &live.workspace, &items, None).await {
+                    tracing::warn!(error = %e, "could not keep chat entries yet");
+                    live.unsaved = items;
+                }
             }
-            if gone || (!live.running && live.used.elapsed() >= idle_limit) {
+            if gone || lost || ignored_stop || (!live.running && live.used.elapsed() >= idle_limit)
+            {
                 finished.push(id.clone());
             }
         }
@@ -619,15 +718,15 @@ impl App {
     }
 
     /// Shorter waits, for tests.
-    pub fn set_chat_limits(&self, ask: Duration, idle: Duration) {
-        let _ = self.chat_limits.set((ask, idle));
+    pub fn set_chat_limits(&self, ask: Duration, idle: Duration, stop: Duration) {
+        let _ = self.chat_limits.set((ask, idle, stop));
     }
 
     /// Uncommitted changes in the project folder. Repository settings that would run a program
     /// while showing a diff are switched off.
     async fn chat_changes(&self, actor: &Actor, p: WorkspaceRef) -> Result<Value> {
         let (folder, _) = self.chat_folder(actor, &p.workspace_id).await?;
-        let git = |args: Vec<&'static str>| {
+        let git = |args: Vec<String>| {
             let mut command = tokio::process::Command::new("/usr/bin/git");
             command
                 .args(["-c", "core.fsmonitor=false", "-C", &folder])
@@ -641,12 +740,28 @@ impl App {
                     .map_err(|e| AppError::new(Code::AdapterUnavailable, format!("git: {e}")))
             }
         };
-        let status = git(vec!["status", "--porcelain"]).await?;
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let status = git(args(&["status", "--porcelain"])).await?;
         if !status.status.success() {
             return Ok(json!({ "repository": false, "files": "", "diff": "", "truncated": false }));
         }
-        let diff = git(vec!["diff", "--no-ext-diff", "--no-textconv", "HEAD"]).await?;
-        let diff = String::from_utf8_lossy(&diff.stdout);
+        let plain = ["diff", "--no-ext-diff", "--no-textconv"];
+        let tracked = git(args(&[&plain[..], &["HEAD"]].concat())).await?;
+        let mut diff = String::from_utf8_lossy(&tracked.stdout).into_owned();
+        // New files are not in `diff HEAD`, and they are what Claude most often makes.
+        let new = git(args(&["ls-files", "--others", "--exclude-standard", "-z"])).await?;
+        let new = String::from_utf8_lossy(&new.stdout).into_owned();
+        // shortcut: the first 50 new files; the file list above names them all.
+        for file in new.split('\0').filter(|f| !f.is_empty()).take(50) {
+            if diff.len() > MAX_DIFF {
+                break;
+            }
+            let one = git(args(
+                &[&plain[..], &["--no-index", "--", "/dev/null", file]].concat(),
+            ))
+            .await?;
+            diff.push_str(&String::from_utf8_lossy(&one.stdout));
+        }
         let shown: String = diff.chars().take(MAX_DIFF).collect();
         Ok(json!({
             "repository": true,
@@ -664,7 +779,8 @@ impl App {
         exec(
             &mut c,
             "INSERT INTO chat_items(chat_id,kind,body,created_at) \
-             SELECT chat_id,'note','interrupted',? FROM chat_items i WHERE kind IN ('user','tool') \
+             SELECT chat_id,'note','interrupted',? FROM chat_items i WHERE (kind IN ('user','tool') \
+             OR body='waiting' OR body LIKE 'allowed:%' OR body LIKE 'denied:%') \
              AND id=(SELECT MAX(id) FROM chat_items WHERE chat_id=i.chat_id)",
             std::slice::from_ref(&now),
         )

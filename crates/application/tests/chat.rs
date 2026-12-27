@@ -48,12 +48,14 @@ impl ChatEngine for Engine {
     }
 }
 
-async fn setup(limits: Option<(Duration, Duration)>) -> (Harness, Arc<Engine>, String, String) {
+async fn setup(
+    limits: Option<(Duration, Duration, Duration)>,
+) -> (Harness, Arc<Engine>, String, String) {
     let h = Harness::new().await;
     let engine = Arc::new(Engine::default());
     h.app.set_chat_engine(engine.clone());
-    if let Some((ask, idle)) = limits {
-        h.app.set_chat_limits(ask, idle);
+    if let Some((ask, idle, stop)) = limits {
+        h.app.set_chat_limits(ask, idle, stop);
     }
     let dir = h.dir.path().to_string_lossy().into_owned();
     let w = h
@@ -72,7 +74,9 @@ async fn setup(limits: Option<(Duration, Duration)>) -> (Harness, Arc<Engine>, S
     (h, engine, w, chat)
 }
 
-async fn trusted(limits: Option<(Duration, Duration)>) -> (Harness, Arc<Engine>, String, String) {
+async fn trusted(
+    limits: Option<(Duration, Duration, Duration)>,
+) -> (Harness, Arc<Engine>, String, String) {
     let (h, engine, w, chat) = setup(limits).await;
     h.ok("chat.trust", json!({ "workspace_id": w })).await;
     (h, engine, w, chat)
@@ -200,7 +204,8 @@ async fn answers_to_questions_are_added_to_the_input_and_alena_files_are_flagged
 
 #[tokio::test]
 async fn an_unanswered_request_is_refused_and_an_idle_process_resumes_later() {
-    let (h, engine, _, chat) = trusted(Some((Duration::ZERO, Duration::ZERO))).await;
+    let (h, engine, _, chat) =
+        trusted(Some((Duration::ZERO, Duration::ZERO, Duration::ZERO))).await;
     send(&h, &chat, "one").await;
     {
         let far = engine.0.lock().unwrap();
@@ -345,4 +350,63 @@ async fn a_task_sent_to_a_chat_reports_like_any_run() {
         h.err(&h.ui, "chat.send", message).await,
         Code::VersionConflict
     );
+}
+
+async fn give_task(h: &Harness, w: &str, chat: &str) {
+    let task = h
+        .ok(
+            "tasks.create",
+            json!({ "workspace_id": w, "title": "Login", "kind": "delegated" }),
+        )
+        .await;
+    h.ok(
+        "chat.send",
+        json!({ "chat_id": chat, "message": "do it", "task_id": task["id"], "expected_version": task["version"] }),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_task_claude_never_got_or_whose_chat_is_deleted_comes_back() {
+    let (h, engine, w, chat) = trusted(None).await;
+    give_task(&h, &w, &chat).await;
+    engine.0.lock().unwrap()[0].say(ChatEvent::Done {
+        error: Some("No conversation found with session ID: abc".into()),
+    });
+    let after = get(&h, &chat).await;
+    assert_eq!(lines(&after).last().unwrap().1, "lost");
+    let runs = h.ok("runs.list", json!({})).await;
+    assert_eq!(runs["items"][0]["state"], "cancelled");
+    assert_eq!(live_grants(&h).await, 0);
+    // The next message starts a new conversation.
+    give_task(&h, &w, &chat).await;
+    assert!(engine.0.lock().unwrap()[1].resume.is_none());
+    h.ok("chat.delete", json!({ "chat_id": chat })).await;
+    for run in h.ok("runs.list", json!({})).await["items"]
+        .as_array()
+        .unwrap()
+    {
+        assert_eq!(run["state"], "cancelled");
+    }
+}
+
+#[tokio::test]
+async fn a_stop_that_is_ignored_ends_the_process() {
+    let limits = (
+        Duration::from_secs(60),
+        Duration::from_secs(60),
+        Duration::ZERO,
+    );
+    let (h, engine, _, chat) = trusted(Some(limits)).await;
+    send(&h, &chat, "one").await;
+    h.ok("chat.stop", json!({ "chat_id": chat })).await;
+    let after = get(&h, &chat).await;
+    assert_eq!(after["running"], false);
+    assert_eq!(lines(&after).last().unwrap().1, "stopped");
+    assert_eq!(live_grants(&h).await, 0);
+    assert!(engine.0.lock().unwrap()[0]
+        .events
+        .as_ref()
+        .unwrap()
+        .is_closed());
 }
