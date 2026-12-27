@@ -52,6 +52,11 @@ Never allow tool approval, credential access, arbitrary command execution, arbit
 - This covers Alena's own build files and processes only. Never delete user data (the data folder, database, backups, attachments), and never stop other programs such as Herdr or agent sessions.
 - Build the new one first; if the build or its checks fail, leave the old one in place and say so.
 
+## 6b. Branches after a merge
+- After a branch is merged into `main`, delete it locally and on `origin`, together with any other branch already fully merged into `main`.
+- Check with `git branch -a --merged origin/main` first. A branch holding commits that are not in `main` is kept and reported to the owner; never force-delete (`git branch -D`, force push).
+- This does not authorise pushing or merging: those still need the owner's request.
+
 ## 7. AI governance overlay (merged from Alena_AI_Governance v1.0)
 
 This is an AI-specific repository instruction file. If a repository already has AGENTS.md, merge these requirements into it; do not overwrite unrelated approved instructions. Read the actual repository, the master product blueprint, AI_RULES.md, docs/13-ai-policy-implementation.md and contracts/ before coding.
