@@ -32,6 +32,14 @@
       ]
     },
     {
+      "reason": "Owner links, targets and palettes behind the Tools menu; opening a link runs what it points at.",
+      "methods": [
+        "tools_data.list",
+        "tools_data.save",
+        "tools_data.delete"
+      ]
+    },
+    {
       "reason": "Changes which external runtime is reachable.",
       "methods": [
         "runtimes.connect",

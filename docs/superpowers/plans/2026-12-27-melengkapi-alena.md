@@ -5,12 +5,12 @@
 - [x] PR, merge, hapus `feat/send-to-claude`
 
 ### Tahap 1: menu Alat, kalender, tautan cepat
-- [ ] `migrations/0011_tool_items.sql`: `tool_items(id, kind, workspace_id, data_json, version, created_at, updated_at)`
-- [ ] RPC `tools_data.list/save/delete`, validasi per `kind`, cek versi, event
-- [ ] `tasks.list`: filter `due_from`/`due_to` (`crates/application/src/tasks.rs`)
-- [ ] `Navigation.swift`: menu **Alat**; `Tools.swift` baru
-- [ ] Kalender bulanan dari task dan `schedule.list`
-- [ ] Tautan cepat: hanya `http`, `https`, dan file/app yang dipilih lewat dialog; dibuka saat diklik
+- [x] `migrations/0011_tool_items.sql`: `tool_items(id, kind, workspace_id, data_json, version, created_at, updated_at)`
+- [x] RPC `tools_data.list/save/delete`, validasi per `kind`, cek versi, event
+- [x] `tasks.list`: filter `due_from`/`due_to` (`crates/application/src/tasks.rs`)
+- [x] `Navigation.swift`: menu **Alat**; `Tools.swift` baru
+- [x] Kalender bulanan dari task dan `schedule.list`
+- [x] Tautan cepat: hanya `http`, `https`, dan file/app yang dipilih lewat dialog; dibuka saat diklik
 
 ### Tahap 2: KPI, palet, moodboard
 - [ ] KPI: target, capaian, satuan, bar progres

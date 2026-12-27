@@ -352,3 +352,21 @@ public struct AutomationRule: Decodable, Identifiable, Sendable {
     public let lastError: String?
     public let version: Int?
 }
+
+/// Fields of every kind behind the Tools menu; each kind fills its own.
+public struct ToolData: Decodable, Sendable {
+    public let title: String?
+    public let target: String?
+    public let name: String?
+    public let goal: Double?
+    public let actual: Double?
+    public let unit: String?
+    public let colors: [String]?
+}
+
+public struct ToolItem: Decodable, Identifiable, Sendable {
+    public let id: String
+    public let workspaceId: String?
+    public let data: ToolData
+    public let version: Int
+}

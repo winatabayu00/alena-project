@@ -92,6 +92,10 @@ final class ContractTests: XCTestCase {
         _ = try await rpc.call("widgets.upsert", ["widget_type": "today", "visible": true, "locked": false, "mode": "desktop", "frame": ["x": 1, "y": 2, "w": 300, "h": 200], "config": [:] as [String: Any]])
         _ = try await rpc.call("automation.save", ["name": "r", "workspace_id": workspace, "trigger_event": "task.created", "action": ["type": "create_note", "title": "x", "body": ""], "enabled": false])
 
+        _ = try await rpc.call("tools_data.save", ["kind": "link", "data": ["title": "Docs", "target": "https://example.com"]])
+        let links = try await get(Page<ToolItem>.self, "tools_data.list", ["kind": "link"])
+        XCTAssertEqual(links.items.first?.data.target, "https://example.com")
+
         let spaces = try await get(Page<Workspace>.self, "workspaces.list")
         XCTAssertEqual(spaces.items.count, 2)
         let today = try await get(TaskList.self, "tasks.list", ["view": "today"])
@@ -156,6 +160,17 @@ final class ContractTests: XCTestCase {
         XCTAssertTrue(isQuiet(night, now: clock("06:59")))
         XCTAssertFalse(isQuiet(night, now: clock("12:00")))
         XCTAssertFalse(isQuiet(nil, now: clock("23:30")))
+    }
+
+    func testAMonthStartsOnMondayAndFillsWholeWeeks() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Jakarta")!
+        calendar.firstWeekday = 2
+        // March 2026 starts on a Sunday.
+        let grid = monthGrid(calendar.date(from: DateComponents(year: 2026, month: 3, day: 15))!, calendar: calendar)
+        XCTAssertEqual(grid.count, 42)
+        XCTAssertEqual(grid.prefix { $0 == nil }.count, 6)
+        XCTAssertEqual(grid.compactMap { $0 }.count, 31)
     }
 
     func testOnlyAPlanBlockBecomesAPlan() {

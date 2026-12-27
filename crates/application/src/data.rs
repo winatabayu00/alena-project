@@ -30,6 +30,7 @@ const EXPORTED: &[&str] = &[
     "chat_sessions",
     "chat_items",
     "attachments",
+    "tool_items",
 ];
 
 impl App {

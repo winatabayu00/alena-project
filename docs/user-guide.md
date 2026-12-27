@@ -35,6 +35,9 @@ Settings → Assistant → **Sign in with ChatGPT**, then finish in the browser.
 ### Audit a project
 Pick the project in the widget, open the assistant (**Talk** or **Ask Alena…**) and switch on **Let the assistant read this project's files**. Then ask, for example "audit the login flow". Each step appears under your message and is announced in voice mode. The assistant can only read: files Git ignores and files that usually hold credentials (`.env`, keys) are refused, and token-like text is masked. What it reads goes to the model provider, so check that you may send that code. The project must be a Git repository.
 
+### Tools menu
+**Tools** in the widget holds a month calendar (tasks on their due or planned day, and time blocks) and **Quick links**: web addresses, or files and apps picked with **File or app…**. With a project selected both show that project's items and the ones for all projects.
+
 ### Send a plan to Claude
 When you have settled what to do, say so ("fix, kerjakan"). The assistant writes a plan card you can edit; **Send to Claude** starts a Claude chat in that project with it. Nothing is sent without the click, and the project folder must already be trusted in **Chat**. While the card is open, Alena says when Claude needs your permission and when it has finished.
 

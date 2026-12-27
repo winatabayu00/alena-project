@@ -60,6 +60,9 @@ pub struct List {
     pub plan_date: Option<String>,
     /// "today" | "inbox" | "overdue"
     pub view: Option<String>,
+    /// Tasks due or planned on these days, both ends included (the calendar).
+    pub due_from: Option<String>,
+    pub due_to: Option<String>,
     pub tag: Option<String>,
     pub q: Option<String>,
     pub timezone: Option<String>,
@@ -242,6 +245,23 @@ pub async fn list(ctx: &mut Ctx<'_>, p: List) -> Result<Value> {
     if let Some(d) = &p.plan_date {
         wher.push("t.plan_date=?".into());
         args.push(json!(domain::date("plan_date", d)?));
+    }
+    if let (Some(from), Some(to)) = (&p.due_from, &p.due_to) {
+        let day = |value: &str| {
+            value
+                .parse::<chrono::NaiveDate>()
+                .map_err(|_| AppError::bad("due_from and due_to are YYYY-MM-DD"))
+        };
+        let (from, to) = (day(from)?, day(to)?);
+        let (first, _) = domain::day_bounds(from, tz);
+        let (_, last) = domain::day_bounds(to, tz);
+        wher.push("(t.due_date BETWEEN ? AND ? OR t.plan_date BETWEEN ? AND ? OR (t.due_at>=? AND t.due_at<?))".into());
+        let (from, to) = (from.to_string(), to.to_string());
+        args.extend([&from, &to, &from, &to].map(|v| json!(v)));
+        args.extend([
+            json!(domain::fmt_instant(first)),
+            json!(domain::fmt_instant(last)),
+        ]);
     }
     if let Some(tag) = &p.tag {
         wher.push("EXISTS(SELECT 1 FROM task_tags tt JOIN tags g ON g.id=tt.tag_id WHERE tt.task_id=t.id AND g.normalized_label=?)".into());
