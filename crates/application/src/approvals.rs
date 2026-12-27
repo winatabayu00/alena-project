@@ -83,7 +83,7 @@ pub fn confirmation_message(
     )
 }
 
-fn verify(public_key_hex: &str, message: &str, signature_hex: &str) -> bool {
+pub(crate) fn verify(public_key_hex: &str, message: &str, signature_hex: &str) -> bool {
     let (Ok(key), Ok(sig)) = (hex::decode(public_key_hex), hex::decode(signature_hex)) else {
         return false;
     };

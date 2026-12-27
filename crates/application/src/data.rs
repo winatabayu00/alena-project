@@ -153,7 +153,7 @@ impl App {
                     std::fs::remove_file(entry.path()).map_err(io_err)?;
                 }
             }
-            for folder in ["backups", "grants", "attachments"] {
+            for folder in ["backups", "grants", "attachments", "mcp-backups"] {
                 let path = self.data_dir.join(folder);
                 if path.exists() {
                     std::fs::remove_dir_all(path).map_err(io_err)?;

@@ -42,6 +42,17 @@ Status: A01–A09 conceptual baseline agreed or derived from agreed plan; A10–
 - `approvals.decide` takes `confirmation_id` and `signature` (a P-256 signature over the request id, fingerprint, version, decision, option and confirmation id) instead of an opaque `owner_confirmation_token`, so the daemon verifies the owner itself.
 - `runs.propose_dispatch` now declares `idempotency_key`. Its schema rejected the key the service requires, so no AI actor could propose.
 
+## ADR A20 — iPhone access over Tailscale (27 Dec 2026)
+Owner decision: a paired iPhone may reach the daemon over the owner's Tailscale network. This is the only exception to "no Internet listener".
+
+- **Off by default.** The setting `phone` turns it on; only the owner window can change it.
+- **Bound only to this Mac's Tailscale addresses** (100.64.0.0/10 on `utun*`), port 47821; never `0.0.0.0` or a LAN address, and peers outside that range are dropped. No TLS of our own: WireGuard (Tailscale) encrypts and authenticates the network.
+- **Pairing** by a QR code holding a one-time code (5 minutes, 5 tries). The phone's P-256 key stays in its Secure Enclave; the Mac keeps the public half and can revoke it.
+- **Every request is signed** over device, time, nonce, method and parameters; old, repeated and altered requests are refused.
+- **Actor `phone_remote`** gets a fixed list of methods and parameters: tasks (list, read, add manual, complete manual, tick steps of manual tasks), calendar, daily report, and messages to the built-in assistant. No approvals, Claude chats, settings, secrets, MCP, export or deletion. A message from the phone never gets the repository tools, and the phone reads only conversations it started.
+- Restoring a backup revokes every paired phone and keeps this Mac's setting.
+- Limits: anyone holding the unlocked phone can use these methods (no extra Face ID step); responses are protected by Tailscale but not separately signed.
+
 ## 12.3 Technical references (accessed 26 Dec 2026 unless noted)
 | Source | What it supports |
 |---|---|

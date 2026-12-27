@@ -8,7 +8,9 @@ mod automation;
 pub mod brainstorm;
 pub mod chat;
 mod data;
+pub mod mcp;
 mod orchestrator;
+pub mod phone;
 pub mod policy;
 pub mod portable;
 mod productivity;
@@ -21,8 +23,8 @@ pub mod spoken;
 pub mod sql;
 mod system;
 mod tasks;
-pub mod toolbox;
-mod tools;
+mod toolbox;
+pub mod tools;
 pub mod voice;
 mod workspaces;
 
@@ -79,6 +81,8 @@ pub struct App {
     brainstorming: std::sync::Mutex<std::collections::HashSet<String>>,
     voice_engine: std::sync::OnceLock<std::sync::Arc<dyn voice::VoiceEngine>>,
     chat_engine: std::sync::OnceLock<std::sync::Arc<dyn chat::ChatEngine>>,
+    mcp_host: std::sync::OnceLock<mcp::McpHost>,
+    phone: std::sync::Mutex<phone::Phone>,
     chats: Mutex<std::collections::HashMap<String, chat::Live>>,
     chat_limits: std::sync::OnceLock<(
         std::time::Duration,
@@ -238,6 +242,8 @@ impl App {
             brainstorming: Default::default(),
             voice_engine: Default::default(),
             chat_engine: Default::default(),
+            mcp_host: Default::default(),
+            phone: Default::default(),
             chats: Default::default(),
             chat_limits: Default::default(),
             looping: Default::default(),
@@ -364,7 +370,7 @@ impl App {
             return self.call_tool(actor, params).await;
         }
         policy::authorize(actor, method)?;
-        if !actor.kind.is_owner() && tools::by_method(method).is_some() {
+        if actor.kind.is_ai() && tools::by_method(method).is_some() {
             tools::validate(method, &params)?;
         }
         match method {
@@ -419,6 +425,21 @@ impl App {
             }
             return self.chat(actor, method, params).await;
         }
+        // Runs another program, so it stays outside the database transaction.
+        if method.starts_with("mcp.") {
+            if let Some(o) = params.as_object_mut() {
+                o.remove("idempotency_key");
+            }
+            policy::authorize(actor, method)?;
+            return self.mcp(actor, method, params).await;
+        }
+        if method.starts_with("phone.") {
+            if let Some(o) = params.as_object_mut() {
+                o.remove("idempotency_key");
+            }
+            policy::authorize(actor, method)?;
+            return self.phone_admin(actor, method, params).await;
+        }
         if method == "agents.screen" {
             if let Some(o) = params.as_object_mut() {
                 o.remove("idempotency_key");
@@ -440,7 +461,7 @@ impl App {
         if method == "system.health" {
             return self.health(actor).await;
         }
-        let shaped = !actor.kind.is_owner();
+        let shaped = actor.kind.is_ai();
         let out = if is_mutation(method) {
             let key = params
                 .as_object_mut()

@@ -18,7 +18,8 @@ final class ContractTests: XCTestCase {
         home = URL(fileURLWithPath: "/tmp/al-swift-\(UUID().uuidString.prefix(8))", isDirectory: true)
         daemon = Process()
         daemon.executableURL = binary
-        daemon.environment = ["ALENA_HOME": home.path, "HOME": NSHomeDirectory()]
+        // The MCP hub must not read the owner's Claude or Codex configuration from a test.
+        daemon.environment = ["ALENA_HOME": home.path, "HOME": NSHomeDirectory(), "CLAUDE_CONFIG_DIR": home.path, "CODEX_HOME": home.path]
         daemon.standardError = FileHandle.nullDevice
         try daemon.run()
         for _ in 0..<100 where !FileManager.default.fileExists(atPath: home.appendingPathComponent("alenad.sock").path) {
@@ -104,6 +105,11 @@ final class ContractTests: XCTestCase {
         XCTAssertEqual(palettes.items.first?.data.colors, ["#A0B1C2"])
         _ = try await rpc.call("settings.update", ["key": "moodboard", "value": ["all": "/tmp"]])
 
+        _ = try await get(McpList.self, "mcp.list")
+
+        let phone = try await get(PhoneStatus.self, "phone.status")
+        XCTAssertFalse(phone.enabled, "phone access is off until the owner turns it on")
+
         let spaces = try await get(Page<Workspace>.self, "workspaces.list")
         XCTAssertEqual(spaces.items.count, 2)
         let today = try await get(TaskList.self, "tasks.list", ["view": "today"])
@@ -179,6 +185,60 @@ final class ContractTests: XCTestCase {
         XCTAssertEqual(grid.count, 42)
         XCTAssertEqual(grid.prefix { $0 == nil }.count, 6)
         XCTAssertEqual(grid.compactMap { $0 }.count, 31)
+    }
+
+    func testOnlyATailscaleAddressCanBePairedWith() throws {
+        let offer = PairingOffer(host: "100.101.2.3", port: 47821, code: "c0de")
+        XCTAssertEqual(PairingOffer.read(String(decoding: try JSONEncoder().encode(offer), as: UTF8.self)), offer)
+        for bad in ["192.168.1.2", "100.128.0.1", "example.com", "100.64.1"] {
+            let text = String(decoding: try JSONEncoder().encode(PairingOffer(host: bad, port: 47821, code: "c")), as: UTF8.self)
+            XCTAssertNil(PairingOffer.read(text), bad)
+        }
+        // The same text the daemon checks the signature against.
+        XCTAssertEqual(PhoneClient.message(device: "d", ts: 7, nonce: "n", method: "m", params: "{}"), "alena-phone-v1\nd\n7\nn\nm\n{}")
+        XCTAssertNotNil(qrImage("alena"))
+    }
+
+    func testMcpInputIsSplitIntoParts() {
+        XCTAssertEqual(mcpLines(" -y \n\n pkg name \n"), ["-y", "pkg name"])
+        XCTAssertEqual(mcpEnv("A=1\nB=x=y\nbroken"), ["A": "1", "B": "x=y"])
+    }
+
+    func testEveryThemeKeepsTextReadable() {
+        func channels(_ v: UInt32) -> [Double] { [v >> 16, v >> 8, v].map { Double($0 & 0xFF) / 255 } }
+        func luminance(_ c: [Double]) -> Double {
+            let l = c.map { $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
+            return 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2]
+        }
+        func ratio(_ a: [Double], _ b: [Double]) -> Double {
+            let (x, y) = (luminance(a), luminance(b))
+            return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+        }
+        for name in ThemeName.allCases {
+            let p = name.palette
+            let pairs: [(UInt32, UInt32)] = [
+                (p.text, p.panel), (p.text, p.elevated), (p.muted, p.panel), (p.muted, p.elevated), (p.mint, p.panel), (p.mint, p.elevated),
+                (p.mintText, p.mint), (p.mint, p.successBackground), (p.idleText, p.idleBackground),
+                (p.attentionText, p.attentionBackground), (p.errorText, p.errorBackground), (p.text, p.statusPill),
+            ]
+            for (n, pair) in pairs.enumerated() {
+                XCTAssertGreaterThanOrEqual(ratio(channels(pair.0), channels(pair.1)), 4.5, "\(name) pair \(n)")
+            }
+            // Over the darkest and the brightest picture a wallpaper can be.
+            for picture in [0.0, 1.0] {
+                let under = channels(p.panel).map { $0 * Theme.wallpaperCover + picture * (1 - Theme.wallpaperCover) }
+                for text in [p.text, p.muted] {
+                    XCTAssertGreaterThanOrEqual(ratio(channels(text), under), 4.5, "\(name) over \(picture)")
+                }
+            }
+        }
+    }
+
+    func testEveryProfileKeepsDecisionsInSight() {
+        for profile in Profile.allCases {
+            XCTAssertTrue(profile.routes.contains(.approve))
+            XCTAssertFalse(profile.tools.isEmpty)
+        }
     }
 
     func testToolInputsAreRead() throws {

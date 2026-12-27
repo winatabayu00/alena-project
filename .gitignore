@@ -7,3 +7,6 @@ dist/
 *.db
 *.db-*
 .env*
+
+# Xcode output: it records the builder's environment variables, so it must never be committed.
+build/

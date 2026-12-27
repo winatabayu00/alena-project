@@ -370,3 +370,52 @@ public struct ToolItem: Decodable, Identifiable, Sendable {
     public let data: ToolData
     public let version: Int
 }
+
+public struct McpServer: Decodable, Identifiable, Sendable {
+    public let client: String
+    public let name: String
+    public let transport: String
+    public let command: String?
+    public let args: [String]
+    public let url: String?
+    public let envKeys: [String]
+    public let headerKeys: [String]
+    public var id: String { "\(client)/\(name)" }
+}
+
+public struct McpList: Decodable, Sendable {
+    public let items: [McpServer]
+    public let problems: [String]
+}
+
+public struct McpPreview: Decodable, Sendable {
+    public let command: String
+    public let file: String
+}
+
+/// What the daemon said about a message sent from the phone.
+public struct PhoneReply: Decodable, Sendable {
+    public let status: String
+    public let conversationId: String
+    public let reply: String?
+}
+
+public struct PhoneStatus: Decodable, Sendable {
+    public struct Device: Decodable, Identifiable, Sendable {
+        public let id: String
+        public let name: String
+        public let createdAt: String
+        public let lastSeenAt: String?
+    }
+    public let enabled: Bool
+    public let port: Int
+    public let addresses: [String]
+    public let devices: [Device]
+}
+
+public struct PhonePairing: Decodable, Sendable {
+    public let code: String
+    public let host: String
+    public let port: Int
+    public let seconds: Int
+}

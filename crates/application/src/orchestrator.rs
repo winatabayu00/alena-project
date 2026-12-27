@@ -80,6 +80,17 @@ impl App {
             .first()
             .and_then(|r| r.so("local_path").map(str::to_string))
             .filter(|f| setting("assistant_repo")[&workspace] == json!(f));
+        // Asked from the phone: no repository files leave the Mac (ADR-016).
+        let from_phone = self
+            .query(
+                "SELECT phone_device FROM messages WHERE id=?",
+                &[json!(message_id)],
+            )
+            .await
+            .map_err(fail)?
+            .first()
+            .is_some_and(|r| r.so("phone_device").is_some());
+        let folder = folder.filter(|_| !from_phone);
 
         let mut specs: Vec<ToolSpec> = tools::list_for(&actor)
             .into_iter()

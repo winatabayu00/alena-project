@@ -1,6 +1,7 @@
 //! Framing, private Unix-socket server and client.
 
 mod client;
+pub mod phone;
 mod server;
 
 pub use client::{Client, ClientError};

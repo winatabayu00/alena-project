@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 import SwiftUI
 
@@ -183,3 +184,4 @@ public final class AppStore: ObservableObject {
         if let note = today.items.first(where: { $0.title == "Review catatan kemarin" }) { await toggle(note) }
     }
 }
+#endif

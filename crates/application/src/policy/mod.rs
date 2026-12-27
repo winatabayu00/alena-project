@@ -18,6 +18,8 @@ pub enum ActorKind {
     ExternalPm,
     AgentBridge,
     ExternalPmBridge,
+    /// A paired phone. Made only by the phone gateway.
+    PhoneRemote,
 }
 
 impl ActorKind {
@@ -29,10 +31,15 @@ impl ActorKind {
             Self::ExternalPm => "external_pm",
             Self::AgentBridge => "agent_bridge",
             Self::ExternalPmBridge => "external_pm_bridge",
+            Self::PhoneRemote => "phone_remote",
         }
     }
     pub fn is_owner(self) -> bool {
         matches!(self, Self::OwnerUi | Self::OwnerCli)
+    }
+    /// A model or an agent, which works through registered tools.
+    pub fn is_ai(self) -> bool {
+        !self.is_owner() && self != Self::PhoneRemote
     }
 }
 
@@ -117,6 +124,9 @@ const CLI_DENIED: &[&str] = &[
     "grants.remove_inactive",
     "automation.enable",
     "sync.configure",
+    "mcp.apply",
+    "phone.pair_start",
+    "phone.revoke",
     "tools_data.save",
     "tools_data.delete",
     "secrets.set",
@@ -159,6 +169,7 @@ pub fn authorize(actor: &Actor, method: &str) -> Result<()> {
                     "runs.report" | "approvals.request" | "approvals.consume" | "assistant.reply"
                 )
         }
+        ActorKind::PhoneRemote => method != "phone.reply" && crate::phone::allows(method),
         kind => {
             AI_ALLOWED.contains(&(kind, method.to_string()))
                 || (kind == ActorKind::AgentBridge && BRIDGE_EXTRA.contains(&method))

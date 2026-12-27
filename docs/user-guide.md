@@ -35,8 +35,23 @@ Settings → Assistant → **Sign in with ChatGPT**, then finish in the browser.
 ### Audit a project
 Pick the project in the widget, open the assistant (**Talk** or **Ask Alena…**) and switch on **Let the assistant read this project's files**. Then ask, for example "audit the login flow". Each step appears under your message and is announced in voice mode. The assistant can only read: files Git ignores and files that usually hold credentials (`.env`, keys) are refused, and token-like text is masked. What it reads goes to the model provider, so check that you may send that code. The project must be a Git repository.
 
+### iPhone
+The iPhone app (`apps/ios`) shows today's tasks, a calendar, the daily report and lets you talk to the built-in assistant. You build and install it yourself:
+
+1. `brew install xcodegen` (once), then `cd apps/ios && xcodegen generate && open AlenaPhone.xcodeproj`.
+2. In Xcode, select the target **AlenaPhone**, then **Signing & Capabilities** and choose your team (your Apple ID). Connect the iPhone, pick it as the destination and press Run. With a free Apple ID the app must be installed again every 7 days.
+3. Install Tailscale on the Mac and the iPhone, signed in to the same network, and turn it on.
+4. On the Mac: **Settings → iPhone → Allow**, then **Pair a phone**. On the iPhone: **Scan the QR code**.
+
+The phone can add and finish your own tasks and tick their steps. It cannot approve anything, open Claude chats, change settings, or make the assistant read project files. **Remove** next to a device on the Mac cuts it off at once.
+
+### Look and profile
+In Settings, **Profile** changes what is shown first: marketing and design hide the Delegate and Monitor menus and order the tools for that work; nothing is turned off. **Theme** is dark, light, pastel, anime or comic. **Wallpaper** puts your own picture behind the windows, dimmed so text stays readable; the file stays on this Mac.
+
 ### Tools menu
 **Tools** in the widget holds a month calendar (tasks on their due or planned day, and time blocks) and **Quick links**: web addresses, or files and apps picked with **File or app…**. **Targets** show achieved against target; type the new figure and press Return. **Palettes** hold colours: pick one, **Add colour**, click a swatch to copy its code, right-click to remove it. **Moodboard** shows the pictures of a folder you choose; they are not copied or sent anywhere. With a project selected the tools show that project's items and the ones for all projects.
+
+**MCP** (developer profile) lists the user-wide MCP servers of Claude Code and Codex without starting them; secret values are never shown. To add or remove one, press **Preview**, check the command and the file it changes, then **Apply**. The file is copied to the `mcp-backups` folder in Alena's data folder first.
 
 ### Send a plan to Claude
 When you have settled what to do, say so ("fix, kerjakan"). The assistant writes a plan card you can edit; **Send to Claude** starts a Claude chat in that project with it. Nothing is sent without the click, and the project folder must already be trusted in **Chat**. While the card is open, Alena says when Claude needs your permission and when it has finished.

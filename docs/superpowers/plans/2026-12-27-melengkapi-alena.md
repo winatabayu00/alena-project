@@ -19,26 +19,26 @@
 - [x] Data alat ikut ekspor, backup, dan hapus data (`data.rs`, `portable.rs`)
 
 ### Tahap 3: profil, tema, wallpaper
-- [ ] Setting `profile` (developer default, marketing, design): hanya mengatur yang tampil
-- [ ] Setting `theme` (gelap, terang, pastel, anime, comic): `Theme.swift` satu set token per tema, warna sendiri
-- [ ] Wallpaper dari gambar owner dengan lapisan agar teks terbaca
-- [ ] Tes: kontras teks tiap tema memenuhi 4,5:1
+- [x] Setting `profile` (developer default, marketing, design): hanya mengatur yang tampil
+- [x] Setting `theme` (gelap, terang, pastel, anime, comic): `Theme.swift` satu set token per tema, warna sendiri
+- [x] Wallpaper dari gambar owner dengan lapisan agar teks terbaca
+- [x] Tes: kontras teks tiap tema memenuhi 4,5:1
 
 ### Tahap 4: MCP hub
-- [ ] Baca daftar server Claude dan Codex **tanpa** menjalankan server; nilai env/token disembunyikan, tidak disimpan
-- [ ] Tambah/hapus lewat CLI resmi (`claude mcp add-json|remove`, `codex mcp add|remove`)
-- [ ] Pratinjau perintah, backup file config, baru **Terapkan** (klik owner)
-- [ ] Tes dengan `HOME` sementara; config asli tidak disentuh
+- [x] Baca daftar server Claude dan Codex **tanpa** menjalankan server; nilai env/token disembunyikan, tidak disimpan
+- [x] Tambah/hapus lewat CLI resmi (`claude mcp add-json|remove`, `codex mcp add|remove`)
+- [x] Pratinjau perintah, backup file config, baru **Terapkan** (klik owner)
+- [x] Tes dengan `HOME` sementara; config asli tidak disentuh
 
 ### Tahap 5: iPhone lewat Tailscale
-- [ ] ADR, `AGENTS.md`, `docs/09-security-reliability.md`: pengecualian listener jaringan
-- [ ] Listener di `alenad`: mati default, hanya alamat 100.64.0.0/10 pada `utun*`, tidak pernah `0.0.0.0`
-- [ ] Pairing QR sekali pakai (5 menit), kunci per perangkat (pola `security.enroll_owner_key`), bisa dicabut, tiap permintaan ditandatangani
-- [ ] Actor `PhoneRemote`: task (lihat, tambah, centang manual), laporan, kalender, pesan asisten. Ditolak: approval, chat Claude, pengaturan, rahasia, hapus data, audit repo
-- [ ] `AlenaKit` bisa dikompilasi untuk iOS; app `apps/ios` dengan suara
-- [ ] Tes: belum dipairing, dicabut, di luar allowlist, replay, dan interface lain semuanya ditolak
-- [ ] Panduan pasang lewat Xcode
+- [x] ADR, `AGENTS.md`, `docs/09-security-reliability.md`: pengecualian listener jaringan
+- [x] Listener di `alenad`: mati default, hanya alamat 100.64.0.0/10 pada `utun*`, tidak pernah `0.0.0.0`
+- [x] Pairing QR sekali pakai (5 menit), kunci per perangkat (pola `security.enroll_owner_key`), bisa dicabut, tiap permintaan ditandatangani
+- [x] Actor `PhoneRemote`: task (lihat, tambah, centang manual), laporan, kalender, pesan asisten. Ditolak: approval, chat Claude, pengaturan, rahasia, hapus data, audit repo
+- [x] `AlenaKit` bisa dikompilasi untuk iOS; app `apps/ios` dengan suara
+- [x] Tes: belum dipairing, dicabut, di luar allowlist, replay, dan interface lain semuanya ditolak
+- [x] Panduan pasang lewat Xcode
 
 ### Tahap 6: Windows/Linux (dokumen saja)
-- [ ] `docs/15-windows-linux.md`: bagian yang portable, yang harus diganti (Unix socket, Keychain, jalur data), usulan UI Tauri
+- [x] `docs/15-windows-linux.md`: bagian yang portable, yang harus diganti (Unix socket, Keychain, jalur data), usulan UI Tauri
 
