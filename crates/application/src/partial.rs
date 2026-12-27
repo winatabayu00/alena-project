@@ -6,36 +6,33 @@ use std::sync::{Arc, Mutex};
 
 const MAX_BYTES: usize = 16_000;
 
-/// Owner message id to (model step, raw text so far).
+/// Owner message id to the raw text so far.
 #[derive(Default, Clone)]
-pub(crate) struct Partials(Arc<Mutex<HashMap<String, (u32, String)>>>);
+pub(crate) struct Partials(Arc<Mutex<HashMap<String, String>>>);
 
 impl Partials {
     /// A new model step starts: what the last one said was a preamble, not the reply.
     pub fn restart(&self, id: &str) {
         let mut all = self.0.lock().unwrap();
-        let entry = all.entry(id.into()).or_default();
-        entry.0 += 1;
-        entry.1.clear();
+        all.entry(id.into()).or_default().clear();
     }
 
     pub fn sink(&self, id: &str) -> Sink {
         let (all, id) = (self.0.clone(), id.to_string());
         Arc::new(move |delta| {
-            if let Some(entry) = all.lock().unwrap().get_mut(&id) {
-                if entry.1.len() + delta.len() <= MAX_BYTES {
-                    entry.1.push_str(delta);
+            if let Some(text) = all.lock().unwrap().get_mut(&id) {
+                if text.len() + delta.len() <= MAX_BYTES {
+                    text.push_str(delta);
                 }
             }
         })
     }
 
     /// Only whole sentences, redacted: half a secret would not be recognised.
-    pub fn get(&self, id: &str) -> Option<(u32, String)> {
+    pub fn get(&self, id: &str) -> Option<String> {
         let all = self.0.lock().unwrap();
-        let (step, raw) = all.get(id)?;
-        let text = sentences(raw);
-        (!text.is_empty()).then(|| (*step, alena_domain::redact(text)))
+        let text = sentences(all.get(id)?);
+        (!text.is_empty()).then(|| alena_domain::redact(text))
     }
 
     pub fn remove(&self, id: &str) {

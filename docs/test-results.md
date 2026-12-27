@@ -113,3 +113,14 @@ Apple M1, 16 GB, macOS 27.3. `alena-voice-worker` release build, sherpa-onnx 1.1
 | Worker resident memory | 298 MB |
 
 Not measured: naturalness and pronunciation (needs a listener).
+
+## Voice, 24-sentence benchmark (28 December 2026)
+
+Same Mac and model, release worker, through `Engine` (`crates/voice/tests/real.rs`), one warm worker. One run.
+
+| Measure | Value |
+|---|---|
+| Time to a whole segment | p50 0.143 s, p95 0.185 s, max 0.212 s |
+| Real-time factor | 0.064 |
+
+Target p95 ≤ 0.5 s met for synthesis. Not measured: delay until the speaker actually plays, and stop latency (needs the app and a listener).

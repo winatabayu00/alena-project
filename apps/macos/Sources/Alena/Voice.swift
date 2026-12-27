@@ -28,6 +28,12 @@ final class VoiceSession: ObservableObject {
 
     /// A finished sentence from the owner.
     var onUtterance: (String) -> Void = { _ in }
+    /// Send after a pause; off, the owner ends the turn and sends the text themselves.
+    var autoSubmit = false
+    /// The longest one push-to-talk turn may run.
+    private static let longest = Duration.seconds(30)
+    private var limit: Task<Void, Never>?
+    private var watching = false
     /// The local voice, when the owner turned it on; nil leaves the Apple voice.
     var render: ((String) async -> AVAudioPCMBuffer?)?
     private var queue = PlayQueue()
@@ -55,6 +61,12 @@ final class VoiceSession: ObservableObject {
         guard state == .off || state == .needsModel else { return }
         state = .preparing
         problem = ""
+        // The speaker goes quiet before the microphone opens.
+        ReadAloud.shared.stop()
+        if !watching {
+            watching = true
+            onAudioInterruption { [weak self] in self?.stop() }
+        }
         guard await AVCaptureDevice.requestAccess(for: .audio) else {
             return fail(L("Allow the microphone for Alena in System Settings → Privacy & Security.", "Izinkan mikrofon untuk Alena di System Settings → Privacy & Security."))
         }
@@ -66,6 +78,15 @@ final class VoiceSession: ObservableObject {
             }
             try await listen(module)
             state = .listening
+            if !autoSubmit {
+                limit = Task { [weak self] in
+                    try? await Task.sleep(for: Self.longest)
+                    guard !Task.isCancelled else { return }
+                    // `finish` cancels the limit, which here would be the task running it.
+                    self?.limit = nil
+                    await self?.finish()
+                }
+            }
         } catch {
             fail(error.localizedDescription)
         }
@@ -86,6 +107,7 @@ final class VoiceSession: ObservableObject {
     func stop() {
         hush()
         pause?.cancel()
+        limit?.cancel()
         results?.cancel()
         engine?.inputNode.removeTap(onBus: 0)
         engine?.stop()
@@ -129,6 +151,14 @@ final class VoiceSession: ObservableObject {
         try await analyzer.start(inputSequence: stream)
         engine.prepare()
         try engine.start()
+        // A device that appears or vanishes stops the engine: end the turn instead of going deaf.
+        NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self, weak engine] _ in
+            MainActor.assumeIsolated {
+                if let engine, !engine.isRunning, self?.engine === engine {
+                    self?.fail(L("The audio device changed. Start talking again.", "Perangkat audio berubah. Mulai ngobrol lagi."))
+                }
+            }
+        }
     }
 
     nonisolated private static var playback: AVAudioFormat {
@@ -179,13 +209,21 @@ final class VoiceSession: ObservableObject {
             if text.trimmingCharacters(in: .whitespaces).count >= 3 { hush() }
         }
         heard = (finals + partial).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !heard.isEmpty else { return }
+        guard autoSubmit, !heard.isEmpty else { return }
         pause?.cancel()
         pause = Task { [weak self] in
             try? await Task.sleep(for: Self.silence)
             guard !Task.isCancelled else { return }
             await self?.flush()
         }
+    }
+
+    /// Ends a push-to-talk turn: hand over what was heard and close the microphone.
+    func finish() async {
+        guard state == .listening else { return }
+        limit?.cancel()
+        await flush()
+        stop()
     }
 
     private func flush() async {
@@ -270,9 +308,12 @@ struct VoiceBar: View {
                 Button(L("Download Indonesian dictation from Apple", "Unduh dikte Indonesia dari Apple")) { Task { await voice.download() } }
                 Button(L("Cancel", "Batal")) { voice.stop() }
             case .listening:
-                Button(L("Stop talking", "Selesai ngobrol"), systemImage: "mic.fill") { voice.stop() }
-                    .keyboardShortcut("m", modifiers: [.command, .shift])
-                    .tint(.red)
+                Button(voice.autoSubmit ? L("Stop talking", "Selesai ngobrol") : L("Done", "Selesai"), systemImage: "mic.fill") {
+                    if voice.autoSubmit { voice.stop() } else { Task { await voice.finish() } }
+                }
+                .keyboardShortcut("m", modifiers: [.command, .shift])
+                .tint(.red)
+                if !voice.autoSubmit { Button(L("Cancel", "Batal")) { voice.stop() } }
                 Text(verbatim: voice.heard.isEmpty ? L("Listening…", "Mendengarkan…") : voice.heard)
                     .foregroundStyle(.secondary).lineLimit(2)
             }
@@ -305,6 +346,8 @@ struct VoicePanel: View {
     /// Cancels a message that has not been answered yet.
     let cancel: (String) async -> Void
     let send: (String) -> Void
+    /// Push-to-talk text, for the owner to check and send.
+    let draft: (String) -> Void
 
     @StateObject private var voice = VoiceSession()
     /// Message ids that existed when the owner last spoke; nil when no answer is awaited.
@@ -317,7 +360,10 @@ struct VoicePanel: View {
             .onChange(of: messages.map { "\($0.id) \($0.status) \($0.steps?.count ?? 0)" }) { answer() }
             .onChange(of: voice.state) { bind() }
             .task(id: "\(store.revision) \(voice.state == .listening)") {
-                let local = await VoiceSettings.load(store)?.local == true
+                let settings = await VoiceSettings.load(store)
+                let local = settings?.local == true
+                voice.autoSubmit = settings?.autoSubmit == true
+                bind()
                 voice.render = local ? { [store] in await synthesize(store, $0) } : nil
             }
             .onChange(of: report) { voice.say(report) }
@@ -327,6 +373,7 @@ struct VoicePanel: View {
 
     private func bind() {
         voice.onUtterance = { sentence in
+            guard voice.autoSubmit else { return draft(sentence) }
             Task {
                 var said = sentence
                 // Talking again before the answer: both sentences go as one question.

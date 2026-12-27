@@ -207,11 +207,11 @@ impl App {
                 };
                 let locale = config["locale"].as_str().unwrap_or("id-ID");
                 let done = partial.is_none();
-                let (step, text) = partial.unwrap_or_else(|| (0, content.s("content").to_string()));
+                let text = partial.unwrap_or_else(|| content.s("content").to_string());
                 Ok(json!({
                     "segments": crate::spoken::speech(&text, locale),
                     "pause_ms": config["profile"]["pause_ms"],
-                    "final": done, "step": step,
+                    "final": done,
                 }))
             }
             "voice.synthesize" => {

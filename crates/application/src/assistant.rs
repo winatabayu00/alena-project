@@ -399,7 +399,7 @@ pub async fn handle(app: &App, ctx: &mut Ctx<'_>, method: &str, p: Value) -> Res
                  AND j.state IN ('failed','unknown') ORDER BY j.updated_at DESC LIMIT 1) AS error \
                  FROM messages m WHERE m.conversation_id=? ORDER BY m.created_at, m.rowid LIMIT 500", &[json!(p.conversation_id)]).await?;
             for m in &mut messages {
-                if let Some((_, text)) = app.partials.get(m.s("id")) {
+                if let Some(text) = app.partials.get(m.s("id")) {
                     m["partial"] = json!(text);
                 }
             }

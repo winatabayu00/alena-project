@@ -17,6 +17,7 @@ struct AssistantScreen: View {
     @StateObject private var preview = Box<String?>(nil)
     /// What the voice should say about a plan that went to Claude.
     @StateObject private var report = Box("")
+    @ObservedObject private var reader = ReadAloud.shared
 
     var body: some View {
         let mode = store.string("assistant_mode") ?? "off"
@@ -50,11 +51,14 @@ struct AssistantScreen: View {
                         VStack(alignment: .leading) {
                             HStack {
                                 Text(verbatim: "\(m.senderKind) · \(m.status)").font(.caption).foregroundStyle(.secondary)
-                                if m.senderKind != "owner" {
+                                if m.senderKind != "owner" || reader.playing == m.id {
                                     SpeakButton(conversation: conversation.v, message: m.id)
                                 }
                             }
                             Text(verbatim: m.content).textSelection(.enabled)
+                            if let partial = m.partial {
+                                Text(verbatim: partial).foregroundStyle(.secondary).textSelection(.enabled)
+                            }
                             ForEach(Array((m.steps ?? []).enumerated()), id: \.offset) { n, step in
                                 Text(verbatim: "\(n + 1). \(describe(step))").font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                             }
@@ -91,7 +95,8 @@ struct AssistantScreen: View {
                 if #available(macOS 26, *), mode == "internal" {
                     VoicePanel(messages: messages.v, conversation: conversation.v, report: report.v, startNow: listening,
                                cancel: { await store.send("assistant.cancel", ["message_id": $0]) },
-                               send: { send($0) })
+                               send: { send($0) },
+                               draft: { text.v = text.v.isEmpty ? $0 : text.v + " " + $0 })
                 }
                 HStack {
                     TextField(L("Ask Alena…", "Tanya Alena…"), text: $text.v, axis: .vertical).lineLimit(1...5).onSubmit { send() }
@@ -113,6 +118,19 @@ struct AssistantScreen: View {
             }.padding().frame(width: 480, height: 360)
         }
         .task(id: "\(store.revision)-\(conversation.v)-\(workspace.v)") { await load() }
+        // Text arriving raises no event, so look while an answer is being written.
+        .task(id: answering) {
+            while answering, !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(600))
+                await load()
+            }
+        }
+        .onDisappear { reader.stop() }
+    }
+
+    private var answering: Bool {
+        store.string("assistant_mode") == "internal"
+            && messages.v.last.map { $0.senderKind == "owner" && ["queued", "claimed"].contains($0.status) } == true
     }
 
     private func load() async {
@@ -142,6 +160,10 @@ struct AssistantScreen: View {
                 if spoken == nil { text.v = "" }
                 conversation.v = out["conversation_id"] as? String ?? conversation.v
                 await store.refresh()
+                // Voice mode reads its own answers; this is for typed or checked text.
+                if spoken == nil, let question = out["id"] as? String, await VoiceSettings.load(store)?.autoRead == true {
+                    reader.follow(store, conversation: conversation.v, question: question)
+                }
             }
         }
     }

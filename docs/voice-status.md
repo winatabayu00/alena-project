@@ -8,13 +8,13 @@ Blueprint: [voice-engine/](voice-engine/). Decisions: [12-decisions-and-referenc
 | V02 | Local engine, verified model, offline | IMPLEMENTED_VERIFIED | `crates/voice` tests; real download and synthesis (`tests/real.rs`) |
 | V03 | Indonesian and mixed-language normalization | IMPLEMENTED_VERIFIED | `spoken.rs` golden tests; pronunciation needs a listener |
 | V04 | Personality presets | IN_PROGRESS | Presets set speed and pause only; wording is not changed |
-| V05 | Voice settings, auto-read, test voice, text fallback | IN_PROGRESS | Settings > Voice; auto-read in M2 |
+| V05 | Voice settings, auto-read, test voice, text fallback | IN_PROGRESS | Settings > Voice, auto-read opt-in; not tried by the owner yet |
 | V06 | Helper isolation, restart, bounded buffers | IMPLEMENTED_VERIFIED | `crates/voice/tests/engine.rs` |
-| V07 | Streaming text to audio | NOT_STARTED | |
-| V08 | Push-to-talk, local STT, editable transcript | IN_PROGRESS | Apple STT exists (`Voice.swift`); no editable preview |
-| V09 | Submit through `assistant.message` | IN_PROGRESS | Existing Talk sends; not reworked |
+| V07 | Streaming text to audio | IN_PROGRESS | Partial reply from both providers (`tests/voice.rs`, fake model); real provider streams and audible playback not checked |
+| V08 | Push-to-talk, local STT, editable transcript | IN_PROGRESS | Transcript lands in the message box, 30 s cap; microphone not exercised |
+| V09 | Submit through `assistant.message` | IN_PROGRESS | Both modes send through it; not tried on screen |
 | V10 | Context consent and conversation binding | IN_PROGRESS | Existing assistant rules apply |
-| V11 | Diagnostics, benchmark, model manager | NOT_STARTED | |
+| V11 | Diagnostics, benchmark, model manager | IN_PROGRESS | `voice.capabilities`, model install and remove, 24-sentence benchmark; no diagnostics screen |
 | V12 | Hands-free, end of turn, barge-in | IN_PROGRESS | Existing Talk has barge-in and silence end; no explicit modes |
 | V13 | Native emotion and prosody | NOT_STARTED | |
 | V14 | Custom voice profile | DEFERRED_P3 | Owner decision |
