@@ -30,8 +30,8 @@ fn check_setting(key: &str, v: &Value) -> Result<()> {
         | "brainstorm_consent" => v.is_boolean(),
         "widgets_all_spaces" => v.is_boolean(),
         // Workspace id to the folder whose files the assistant may read.
-        "assistant_repo" | "quiet_hours" | "herdr" | "assistant_provider" | "pm_target" | "git"
-        | "update" => v.is_object() || v.is_null(),
+        "moodboard" | "assistant_repo" | "quiet_hours" | "herdr" | "assistant_provider"
+        | "pm_target" | "git" | "update" => v.is_object() || v.is_null(),
         "agent_grant_days" => matches!(v.as_i64(), Some(1 | 7 | 30)),
         "retention_days" => v.as_i64().is_some_and(|d| (7..=3650).contains(&d)),
         "backup_keep" => v.as_i64().is_some_and(|d| (1..=60).contains(&d)),

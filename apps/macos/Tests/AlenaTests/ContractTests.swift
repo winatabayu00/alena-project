@@ -96,6 +96,14 @@ final class ContractTests: XCTestCase {
         let links = try await get(Page<ToolItem>.self, "tools_data.list", ["kind": "link"])
         XCTAssertEqual(links.items.first?.data.target, "https://example.com")
 
+        _ = try await rpc.call("tools_data.save", ["kind": "kpi", "data": ["name": "Sales", "goal": 10, "actual": 2.5, "unit": "pcs"]])
+        let targets = try await get(Page<ToolItem>.self, "tools_data.list", ["kind": "kpi"])
+        XCTAssertEqual(targets.items.first?.data.actual, 2.5)
+        _ = try await rpc.call("tools_data.save", ["kind": "palette", "data": ["name": "P", "colors": ["#A0B1C2"]]])
+        let palettes = try await get(Page<ToolItem>.self, "tools_data.list", ["kind": "palette"])
+        XCTAssertEqual(palettes.items.first?.data.colors, ["#A0B1C2"])
+        _ = try await rpc.call("settings.update", ["key": "moodboard", "value": ["all": "/tmp"]])
+
         let spaces = try await get(Page<Workspace>.self, "workspaces.list")
         XCTAssertEqual(spaces.items.count, 2)
         let today = try await get(TaskList.self, "tasks.list", ["view": "today"])
@@ -171,6 +179,20 @@ final class ContractTests: XCTestCase {
         XCTAssertEqual(grid.count, 42)
         XCTAssertEqual(grid.prefix { $0 == nil }.count, 6)
         XCTAssertEqual(grid.compactMap { $0 }.count, 31)
+    }
+
+    func testToolInputsAreRead() throws {
+        XCTAssertEqual(decimal(" 12,5 "), 12.5)
+        XCTAssertNil(decimal("dua"))
+        XCTAssertNil(paletteColor("merah"))
+        XCTAssertEqual(hexText(try XCTUnwrap(paletteColor("#A0B1C2"))), "#A0B1C2")
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for name in ["b.PNG", "a.jpg", "notes.txt", ".hidden.png"] {
+            FileManager.default.createFile(atPath: folder.appendingPathComponent(name).path, contents: Data())
+        }
+        XCTAssertEqual(imageFiles(in: folder.path).map(\.lastPathComponent), ["a.jpg", "b.PNG"])
     }
 
     func testOnlyAPlanBlockBecomesAPlan() {

@@ -13,10 +13,10 @@
 - [x] Tautan cepat: hanya `http`, `https`, dan file/app yang dipilih lewat dialog; dibuka saat diklik
 
 ### Tahap 2: KPI, palet, moodboard
-- [ ] KPI: target, capaian, satuan, bar progres
-- [ ] Palet: hex, klik menyalin, tambah lewat `ColorPicker`
-- [ ] Moodboard: folder pilihan per workspace, thumbnail dibaca lokal, tidak dikirim ke mana pun
-- [ ] Data alat ikut ekspor, backup, dan hapus data (`data.rs`, `portable.rs`)
+- [x] KPI: target, capaian, satuan, bar progres
+- [x] Palet: hex, klik menyalin, tambah lewat `ColorPicker`
+- [x] Moodboard: folder pilihan per workspace, thumbnail dibaca lokal, tidak dikirim ke mana pun
+- [x] Data alat ikut ekspor, backup, dan hapus data (`data.rs`, `portable.rs`)
 
 ### Tahap 3: profil, tema, wallpaper
 - [ ] Setting `profile` (developer default, marketing, design): hanya mengatur yang tampil
