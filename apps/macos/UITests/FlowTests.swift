@@ -218,6 +218,45 @@ final class FlowTests: XCTestCase {
         app.terminate()
     }
 
+    func testChatAsksBeforeATool() throws {
+        let app = try app()
+        let tests = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        app.launchEnvironment["ALENA_FLOAT_WIDGETS"] = "1"
+        app.launchEnvironment["ALENA_CLAUDE_PATH"] = tests.appendingPathComponent("fake-claude.sh").path
+        app.launchEnvironment["HOME"] = home
+        onboard(app)
+        app.descendants(matching: .any).matching(identifier: "project-menu").firstMatch.click()
+        app.menuItems["Add project…"].click()
+        let choose = app.buttons["Add project"].firstMatch
+        XCTAssertTrue(choose.waitForExistence(timeout: 10))
+        app.typeKey("g", modifierFlags: [.command, .shift])
+        sleep(1)
+        app.typeText(tests.path + "\n")
+        sleep(1)
+        choose.click()
+
+        let open = app.buttons["chat-open"]
+        XCTAssertTrue(open.waitForExistence(timeout: 10), "offered once a project is picked")
+        open.click()
+        let trust = app.buttons["chat-trust"]
+        XCTAssertTrue(trust.waitForExistence(timeout: 10), "nothing runs before the folder is trusted")
+        trust.click()
+        let new = app.buttons["chat-new"]
+        XCTAssertTrue(new.waitForExistence(timeout: 10))
+        new.click()
+        let message = app.textFields["chat-message"]
+        XCTAssertTrue(message.waitForExistence(timeout: 10))
+        message.click()
+        message.typeText("Make a file\n")
+        let allow = app.buttons["chat-allow"]
+        XCTAssertTrue(allow.waitForExistence(timeout: 20), "the permission card")
+        XCTAssertTrue(app.staticTexts["touch hello.txt"].exists, "the exact command is shown")
+        app.buttons["chat-deny"].click()
+        XCTAssertTrue(app.staticTexts["Denied."].waitForExistence(timeout: 20), "Claude got the answer")
+        XCTAssertTrue(app.staticTexts["Denied: Bash"].exists)
+        app.terminate()
+    }
+
     private func scroll(_ window: XCUIElement, to element: XCUIElement) {
         let form = window.scrollViews.element(boundBy: window.scrollViews.count - 1)
         // Well inside the visible part: a field at the very edge does not take focus.

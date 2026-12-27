@@ -57,6 +57,8 @@ struct WidgetHost: View {
                 if !controller.project.isEmpty {
                     Button(L("Brainstorm", "Brainstorm")) { controller.brainstorming = true }
                         .accessibilityIdentifier("brainstorm-open")
+                    Button(L("Chat", "Chat")) { AppModel.shared.showChat(project: controller.project) }
+                        .accessibilityIdentifier("chat-open")
                 }
                 trailing
                 if hovering.v {

@@ -193,10 +193,23 @@ struct RunInspector: View {
 
 struct AgentsScreen: View {
     @EnvironmentObject var store: AppStore
+    @AppStorage("agentsTab") private var tab = "agents"
     @StateObject private var runtimes = Box<[Runtime]>([])
     @StateObject private var found = Box<[Endpoint]>([])
 
     var body: some View {
+        VStack(spacing: 0) {
+            Picker("", selection: $tab) {
+                Text(L("Agents and runs", "Agent dan run")).tag("agents")
+                Text(L("Claude chat", "Chat Claude")).tag("chat")
+            }
+            .pickerStyle(.segmented).labelsHidden().fixedSize().padding(8)
+            .accessibilityIdentifier("agents-tab")
+            if tab == "chat" { ChatScreen() } else { overview }
+        }
+    }
+
+    private var overview: some View {
         List {
             Section(L("Agents", "Agent")) {
                 if store.agents.isEmpty { EmptyHint(text: L("No agents. Connect Herdr below, then link a workspace.", "Belum ada agent. Hubungkan Herdr di bawah, lalu tautkan workspace.")) }

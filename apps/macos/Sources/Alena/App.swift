@@ -46,8 +46,17 @@ struct MainView: View {
         .frame(minWidth: 820, minHeight: 520)
         .tint(accent)
         .preferredColorScheme(.dark)
-        .onAppear { AppModel.shared.openMainWindow = { openWindow(id: "main") } }
-        .onReceive(NotificationCenter.default.publisher(for: .alenaShowScreen)) { selection.v = $0.object as? SidebarItem }
+        .onAppear {
+            AppModel.shared.openMainWindow = { openWindow(id: "main") }
+            if let screen = AppModel.shared.requested {
+                selection.v = screen
+                AppModel.shared.requested = nil
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .alenaShowScreen)) {
+            selection.v = $0.object as? SidebarItem
+            AppModel.shared.requested = nil
+        }
     }
 
     @ViewBuilder private var detail: some View {
@@ -182,6 +191,15 @@ final class AppModel {
 
     /// Captured from the main window at launch; it still works after that window is closed.
     var openMainWindow: (() -> Void)?
+    /// A screen asked for while the main window was closed.
+    var requested: SidebarItem?
+    func showChat(project: String) {
+        UserDefaults.standard.set(project, forKey: "chatProject")
+        UserDefaults.standard.set("chat", forKey: "agentsTab")
+        requested = .agents
+        showMain()
+        NotificationCenter.default.post(name: .alenaShowScreen, object: SidebarItem.agents)
+    }
     func showMain() {
         openMainWindow?()
         NSApp.activate(ignoringOtherApps: true)

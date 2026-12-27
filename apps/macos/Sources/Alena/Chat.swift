@@ -1,0 +1,409 @@
+import AlenaKit
+import SwiftUI
+
+/// Claude Code as a conversation in Alena, one project at a time. The daemon runs it; this shows
+/// what it says and collects the owner's answers.
+struct ChatEntry: Identifiable {
+    let id: Int
+    let kind: String
+    let body: String
+}
+
+struct ChatAsk: Identifiable {
+    let id: String
+    let tool: String
+    let input: [String: Any]
+    let touchesAlena: Bool
+}
+
+struct ChatState {
+    var items: [ChatEntry] = []
+    var asks: [ChatAsk] = []
+    var partial = ""
+    var running = false
+
+    init() {}
+
+    init(_ raw: [String: Any]) {
+        items = (raw["items"] as? [[String: Any]] ?? []).map {
+            ChatEntry(id: $0["id"] as? Int ?? 0, kind: $0["kind"] as? String ?? "note", body: $0["body"] as? String ?? "")
+        }
+        asks = (raw["asks"] as? [[String: Any]] ?? []).map {
+            ChatAsk(id: $0["request_id"] as? String ?? "", tool: $0["tool"] as? String ?? "",
+                    input: $0["input"] as? [String: Any] ?? [:], touchesAlena: $0["touches_alena"] as? Bool ?? false)
+        }
+        partial = raw["partial"] as? String ?? ""
+        running = raw["running"] as? Bool ?? false
+    }
+}
+
+/// The daemon stores short codes so the words can follow the app's language.
+func chatNote(_ body: String) -> String? {
+    let parts = body.split(separator: ":", maxSplits: 1).map(String.init)
+    let rest = parts.count > 1 ? parts[1] : ""
+    switch parts.first ?? "" {
+    case "waiting": return nil
+    case "allowed": return L("Allowed: \(rest)", "Diizinkan: \(rest)")
+    case "denied": return L("Denied: \(rest)", "Ditolak: \(rest)")
+    case "expired": return L("No answer in 10 minutes, refused: \(rest)", "Tidak dijawab 10 menit, ditolak: \(rest)")
+    case "stopped": return L("Stopped.", "Dihentikan.")
+    case "interrupted": return L("Interrupted: Alena restarted.", "Terputus: Alena dimulai ulang.")
+    case "failed": return L("Claude failed: \(rest)", "Claude gagal: \(rest)")
+    default: return body
+    }
+}
+
+/// Everything Claude is about to do, never shortened: the owner decides on what is shown.
+func exactInput(_ tool: String, _ input: [String: Any]) -> String {
+    let text = { (key: String) in input[key] as? String }
+    if tool == "Bash", let command = text("command") { return command }
+    if tool == "Edit", let path = text("file_path"), let old = text("old_string"), let new = text("new_string") {
+        let mark = { (s: String, sign: String) in s.split(separator: "\n", omittingEmptySubsequences: false).map { "\(sign) \($0)" }.joined(separator: "\n") }
+        let every = input["replace_all"] as? Bool == true ? L(" (every occurrence)", " (semua kemunculan)") : ""
+        return "\(path)\(every)\n\(mark(old, "-"))\n\(mark(new, "+"))"
+    }
+    if tool == "Write", let path = text("file_path"), let content = text("content") { return "\(path)\n\(content)" }
+    if tool == "ExitPlanMode", let plan = text("plan") { return plan }
+    let data = try? JSONSerialization.data(withJSONObject: input, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+    return data.flatMap { String(data: $0, encoding: .utf8) } ?? "\(input)"
+}
+
+private struct Question: Identifiable {
+    var id: String { text }
+    let text: String
+    let options: [String]
+    let multiple: Bool
+}
+
+struct AskCard: View {
+    let ask: ChatAsk
+    let answer: (Bool, [String: String]?) -> Void
+    @StateObject private var picked = Box<[String: Set<String>]>([:])
+    @StateObject private var typed = Box<[String: String]>([:])
+
+    private var questions: [Question] {
+        guard ask.tool == "AskUserQuestion" else { return [] }
+        return (ask.input["questions"] as? [[String: Any]] ?? []).map {
+            Question(text: $0["question"] as? String ?? "",
+                     options: ($0["options"] as? [[String: Any]] ?? []).compactMap { $0["label"] as? String },
+                     multiple: $0["multiSelect"] as? Bool ?? false)
+        }
+    }
+
+    /// The owner's own words win over the ticked options.
+    private var answers: [String: String] {
+        var out: [String: String] = [:]
+        for q in questions {
+            let own = (typed.v[q.text] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let chosen = q.options.filter { picked.v[q.text]?.contains($0) == true }.joined(separator: ", ")
+            if !own.isEmpty { out[q.text] = own } else if !chosen.isEmpty { out[q.text] = chosen }
+        }
+        return out
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if questions.isEmpty {
+                Text(L("Claude wants to use \(ask.tool)", "Claude ingin memakai \(ask.tool)")).font(.headline)
+                if ask.touchesAlena {
+                    Label(L("This touches Alena's own data. Allowing it could let Claude approve its own requests.",
+                            "Ini menyentuh data Alena sendiri. Mengizinkannya bisa membuat Claude menyetujui permintaannya sendiri."),
+                          systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.attentionText)
+                }
+                ScrollView {
+                    Text(verbatim: exactInput(ask.tool, ask.input)).font(.body.monospaced()).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 220)
+                HStack {
+                    Button(L("Allow once", "Izinkan sekali")) { answer(true, nil) }.accessibilityIdentifier("chat-allow")
+                    Button(L("Deny", "Tolak"), role: .destructive) { answer(false, nil) }.accessibilityIdentifier("chat-deny")
+                }
+            } else {
+                ForEach(questions) { q in
+                    Text(verbatim: q.text).font(.headline)
+                    ForEach(q.options, id: \.self) { option in
+                        Toggle(option, isOn: Binding(get: { picked.v[q.text]?.contains(option) == true }, set: { on in
+                            var set = q.multiple ? picked.v[q.text] ?? [] : []
+                            if on { set.insert(option) } else { set.remove(option) }
+                            picked.v[q.text] = set
+                        }))
+                    }
+                    TextField(L("Or type your answer…", "Atau tulis jawaban Anda…"), text: Binding(get: { typed.v[q.text] ?? "" }, set: { typed.v[q.text] = $0 }))
+                        .textFieldStyle(.roundedBorder)
+                }
+                HStack {
+                    Button(L("Answer", "Jawab")) { answer(true, answers) }.disabled(answers.count < questions.count)
+                    Button(L("Don't answer", "Tidak dijawab"), role: .destructive) { answer(false, nil) }
+                }
+            }
+        }
+        .inset()
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("chat-ask")
+    }
+}
+
+struct ChatScreen: View {
+    @EnvironmentObject var store: AppStore
+    @AppStorage("chatProject") private var project = ""
+    @StateObject private var chats = Box<[[String: Any]]>([])
+    @StateObject private var trusted = Box(true)
+    @StateObject private var folder = Box("")
+    @StateObject private var selected = Box("")
+    @StateObject private var state = Box(ChatState())
+    @StateObject private var drafts = Box<[String: String]>([:])
+    @StateObject private var problem = Box("")
+    @StateObject private var changes = Box<[String: Any]?>(nil)
+    @StateObject private var deleting = Box("")
+    @StateObject private var nudge = Box(0)
+    @StateObject private var tasks = Box<[TaskItem]>([])
+
+    private var projects: [Workspace] { store.workspaces.filter { $0.localPath?.isEmpty == false } }
+    private var draft: Binding<String> {
+        Binding(get: { drafts.v[selected.v] ?? "" }, set: { drafts.v[selected.v] = $0 })
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            sidebar.frame(width: 240)
+            Divider()
+            conversation.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .task(id: "\(project) \(store.revision) \(nudge.v)") { await loadList() }
+        .task(id: "\(selected.v) \(store.revision) \(nudge.v)") { await follow() }
+        .onChange(of: project) { _, _ in
+            selected.v = ""
+            state.v = ChatState()
+            changes.v = nil
+            problem.v = ""
+        }
+        .sheet(isPresented: Binding(get: { changes.v != nil }, set: { if !$0 { changes.v = nil } })) { ChangesSheet(changes: changes.v ?? [:]) { changes.v = nil } }
+        .confirmationDialog(L("Delete this chat?", "Hapus obrolan ini?"), isPresented: Binding(get: { !deleting.v.isEmpty }, set: { if !$0 { deleting.v = "" } })) {
+            Button(L("Delete", "Hapus"), role: .destructive) { delete(deleting.v) }
+        }
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading) {
+            Picker(L("Project", "Project"), selection: $project) {
+                Text(L("Choose…", "Pilih…")).tag("")
+                ForEach(projects) { Text(verbatim: $0.name).tag($0.id) }
+            }
+            .accessibilityIdentifier("chat-project")
+            Button(L("New chat", "Obrolan baru")) { newChat() }
+                .disabled(project.isEmpty || !store.writable)
+                .accessibilityIdentifier("chat-new")
+            List(selection: Binding(get: { selected.v.isEmpty ? nil : selected.v }, set: { selected.v = $0 ?? ""; state.v = ChatState() })) {
+                ForEach(chats.v.compactMap { $0["id"] as? String }, id: \.self) { id in
+                    let chat = chats.v.first { $0["id"] as? String == id } ?? [:]
+                    let title = chat["title"] as? String ?? ""
+                    HStack {
+                        Text(verbatim: title.isEmpty ? L("New chat", "Obrolan baru") : title).lineLimit(1)
+                        Spacer()
+                        if chat["waiting"] as? Bool == true {
+                            Image(systemName: "hand.raised.fill").accessibilityLabel(L("Waiting for you", "Menunggu Anda"))
+                        } else if chat["running"] as? Bool == true {
+                            ProgressView().controlSize(.mini)
+                        }
+                    }
+                    .tag(id)
+                    .contextMenu { Button(L("Delete chat", "Hapus obrolan"), role: .destructive) { deleting.v = id } }
+                }
+            }
+        }
+        .padding(8)
+    }
+
+    @ViewBuilder private var conversation: some View {
+        if project.isEmpty {
+            EmptyHint(text: L("Pick a project to talk to Claude about it.", "Pilih project untuk ngobrol dengan Claude."))
+        } else if !trusted.v {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(L("Trust this folder?", "Percayai folder ini?")).font(.title3.bold())
+                Text(verbatim: folder.v).font(.body.monospaced()).textSelection(.enabled)
+                Text(L("Claude will work in this folder. Settings and hooks inside it can run programs without asking. Your messages, and whatever Claude reads here, go to Anthropic.",
+                       "Claude akan bekerja di folder ini. Pengaturan dan hook di dalamnya bisa menjalankan program tanpa bertanya. Pesan Anda, dan apa pun yang dibaca Claude di sini, dikirim ke Anthropic."))
+                Button(L("Trust this folder", "Percayai folder ini")) {
+                    Task {
+                        await store.send("chat.trust", ["workspace_id": project])
+                        nudge.v += 1
+                    }
+                }
+                .accessibilityIdentifier("chat-trust")
+            }
+            .padding(24).frame(maxWidth: 560)
+        } else if selected.v.isEmpty {
+            EmptyHint(text: L("Start a new chat.", "Mulai obrolan baru."))
+        } else {
+            VStack(spacing: 8) {
+                transcript
+                ForEach(state.v.asks) { ask in
+                    AskCard(ask: ask) { allow, answers in respond(ask.id, allow, answers) }.id(ask.id)
+                }
+                if !problem.v.isEmpty { Text(verbatim: problem.v).foregroundStyle(Theme.errorText) }
+                HStack(alignment: .bottom) {
+                    TextField(L("Message Claude…", "Tulis ke Claude…"), text: draft, axis: .vertical)
+                        .textFieldStyle(.roundedBorder).lineLimit(1...8)
+                        .onSubmit(send)
+                        .accessibilityIdentifier("chat-message")
+                    taskMenu
+                    Button(L("Changes", "Perubahan")) { showChanges() }
+                    if state.v.running {
+                        Button(L("Stop", "Stop")) { Task { await store.send("chat.stop", ["chat_id": selected.v]); nudge.v += 1 } }
+                            .keyboardShortcut(".", modifiers: .command)
+                    } else {
+                        Button(L("Send", "Kirim"), action: send).disabled(draft.wrappedValue.isEmpty || !store.writable)
+                    }
+                }
+            }
+            .padding(12)
+        }
+    }
+
+    private var transcript: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 8) {
+                ForEach(state.v.items) { item in
+                    switch item.kind {
+                    case "user": bubble(item.body, mine: true)
+                    case "assistant": bubble(item.body, mine: false)
+                    case "tool":
+                        Label { Text(verbatim: item.body).font(.caption.monospaced()).lineLimit(2) } icon: { Image(systemName: "wrench.and.screwdriver") }
+                            .foregroundStyle(Theme.muted)
+                    default:
+                        if let note = chatNote(item.body) { Text(verbatim: note).font(.caption).foregroundStyle(Theme.muted) }
+                    }
+                }
+                if !state.v.partial.isEmpty { bubble(state.v.partial, mine: false) }
+                if state.v.running && state.v.asks.isEmpty { ProgressView().controlSize(.small) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .defaultScrollAnchor(.bottom)
+    }
+
+    private func bubble(_ text: String, mine: Bool) -> some View {
+        Text(verbatim: text).textSelection(.enabled)
+            .padding(10)
+            .background(mine ? Color.accentColor.opacity(0.25) : Theme.elevated, in: RoundedRectangle(cornerRadius: 10))
+            .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
+    }
+
+    private var taskMenu: some View {
+        Menu(L("Task", "Task")) {
+            ForEach(tasks.v.filter { !["completed", "cancelled"].contains($0.status) }) { task in
+                Button(task.title) {
+                    draft.wrappedValue = [task.title, task.description].filter { !$0.isEmpty }.joined(separator: "\n\n")
+                }
+            }
+        }
+        .fixedSize()
+        .help(L("Put a task into the message; nothing is sent until you send it.", "Masukkan task ke pesan; belum terkirim sampai Anda kirim."))
+    }
+
+    private func loadList() async {
+        guard !project.isEmpty else {
+            chats.v = []
+            return
+        }
+        guard let out = await store.peek("chat.list", ["workspace_id": project]) else { return }
+        chats.v = out["items"] as? [[String: Any]] ?? []
+        trusted.v = out["trusted"] as? Bool ?? false
+        folder.v = out["folder"] as? String ?? ""
+        tasks.v = await store.fetch(TaskList.self, "tasks.list", ["workspace_id": project, "limit": 100])?.items ?? []
+    }
+
+    /// Polls only while a turn runs; otherwise an event restarts this.
+    private func follow() async {
+        let id = selected.v
+        guard !id.isEmpty else { return }
+        repeat {
+            guard let out = await store.peek("chat.get", ["chat_id": id]), !Task.isCancelled, id == selected.v else { return }
+            state.v = ChatState(out)
+            if !state.v.running { return }
+            try? await Task.sleep(for: .milliseconds(300))
+        } while !Task.isCancelled
+    }
+
+    private func newChat() {
+        Task {
+            guard let out = await store.raw("chat.start", ["workspace_id": project]), let id = out["id"] as? String else { return }
+            state.v = ChatState()
+            selected.v = id
+            nudge.v += 1
+        }
+    }
+
+    private func send() {
+        let chat = selected.v, message = draft.wrappedValue
+        guard !state.v.running, !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        drafts.v[chat] = ""
+        state.v.running = true
+        problem.v = ""
+        Task {
+            store.errorMessage = nil
+            if await store.raw("chat.send", ["chat_id": chat, "message": message]) == nil {
+                problem.v = store.errorMessage ?? L("Not sent.", "Belum terkirim.")
+                store.errorMessage = nil
+                if (drafts.v[chat] ?? "").isEmpty { drafts.v[chat] = message }
+            }
+            nudge.v += 1
+        }
+    }
+
+    private func respond(_ request: String, _ allow: Bool, _ answers: [String: String]?) {
+        var params: [String: Any] = ["chat_id": selected.v, "request_id": request, "allow": allow]
+        if let answers { params["answers"] = answers }
+        Task {
+            await store.send("chat.answer", params)
+            nudge.v += 1
+        }
+    }
+
+    private func delete(_ chat: String) {
+        Task {
+            await store.send("chat.delete", ["chat_id": chat])
+            if selected.v == chat {
+                selected.v = ""
+                state.v = ChatState()
+            }
+            nudge.v += 1
+        }
+    }
+
+    private func showChanges() {
+        Task { changes.v = await store.raw("chat.changes", ["workspace_id": project]) }
+    }
+}
+
+struct ChangesSheet: View {
+    let changes: [String: Any]
+    let close: () -> Void
+
+    var body: some View {
+        let files = changes["files"] as? String ?? ""
+        VStack(alignment: .leading, spacing: 8) {
+            Text(L("Uncommitted changes", "Perubahan belum di-commit")).font(.headline)
+            if changes["repository"] as? Bool != true {
+                EmptyHint(text: L("This folder is not a Git repository.", "Folder ini bukan repository Git."))
+            } else if files.isEmpty {
+                EmptyHint(text: L("Nothing has changed.", "Belum ada yang berubah."))
+            } else {
+                Text(verbatim: files).font(.caption.monospaced()).textSelection(.enabled)
+                Divider()
+                ScrollView {
+                    Text(verbatim: changes["diff"] as? String ?? "").font(.caption.monospaced()).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if changes["truncated"] as? Bool == true { Text(L("The diff is cut off here.", "Diff dipotong di sini.")).font(.caption) }
+            }
+            HStack {
+                Spacer()
+                Button(L("Close", "Tutup"), action: close).keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding()
+        .frame(minWidth: 640, minHeight: 460)
+    }
+}
