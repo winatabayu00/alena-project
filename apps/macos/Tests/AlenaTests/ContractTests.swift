@@ -173,11 +173,15 @@ final class ContractTests: XCTestCase {
         let source = "## Title\n- one\n  2. two\nplain **bold**\n\n```sh\n- not a list\n```\n| a | b |\n```\nunclosed"
         XCTAssertEqual(markdownBlocks(source), [
             .heading("Title"), .item(marker: "•", depth: 0, text: "one"), .item(marker: "2.", depth: 1, text: "two"),
-            .text("plain **bold**"), .code("- not a list"), .code("| a | b |"), .code("unclosed"),
+            .text("plain **bold**"), .code("- not a list"), .table(header: false, rows: [["a", "b"]]), .code("unclosed"),
         ])
         let link = markdownInline("[safe](https://evil.example)")
         XCTAssertEqual(String(link.characters), "safe (https://evil.example)")
         XCTAssertTrue(link.runs.allSatisfy { $0.link == nil })
+        XCTAssertEqual(markdownBlocks("| h | i |\n|---|:-:|\n| a \\| b |"), [.table(header: true, rows: [["h", "i"], ["a | b", ""]])])
+        let entry = { (id: Int, kind: String, body: String) in ChatEntry(id: id, kind: kind, body: body) }
+        XCTAssertEqual(chatGroups([entry(1, "tool", "a"), entry(2, "note", "allowed:Bash"), entry(3, "tool", "b"),
+                                   entry(4, "note", "denied:Bash"), entry(5, "tool", "c")]).map(\.entries.count), [3, 1, 1])
     }
 }
 
