@@ -370,3 +370,25 @@ public struct ToolItem: Decodable, Identifiable, Sendable {
     public let data: ToolData
     public let version: Int
 }
+
+public struct McpServer: Decodable, Identifiable, Sendable {
+    public let client: String
+    public let name: String
+    public let transport: String
+    public let command: String?
+    public let args: [String]
+    public let url: String?
+    public let envKeys: [String]
+    public let headerKeys: [String]
+    public var id: String { "\(client)/\(name)" }
+}
+
+public struct McpList: Decodable, Sendable {
+    public let items: [McpServer]
+    public let problems: [String]
+}
+
+public struct McpPreview: Decodable, Sendable {
+    public let command: String
+    public let file: String
+}

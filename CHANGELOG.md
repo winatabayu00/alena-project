@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.0 (unreleased)
+- MCP hub in Tools: the servers of Claude Code and Codex, added or removed after a preview and a backup.
 - Profiles (developer, marketing, design), five themes and a wallpaper from your own picture, in Settings.
 - A Tools menu in the widget: monthly calendar of tasks and time blocks, quick links, targets, colour palettes and a moodboard.
 - A plan the assistant writes can be edited and sent to Claude with one click.

@@ -25,10 +25,10 @@
 - [x] Tes: kontras teks tiap tema memenuhi 4,5:1
 
 ### Tahap 4: MCP hub
-- [ ] Baca daftar server Claude dan Codex **tanpa** menjalankan server; nilai env/token disembunyikan, tidak disimpan
-- [ ] Tambah/hapus lewat CLI resmi (`claude mcp add-json|remove`, `codex mcp add|remove`)
-- [ ] Pratinjau perintah, backup file config, baru **Terapkan** (klik owner)
-- [ ] Tes dengan `HOME` sementara; config asli tidak disentuh
+- [x] Baca daftar server Claude dan Codex **tanpa** menjalankan server; nilai env/token disembunyikan, tidak disimpan
+- [x] Tambah/hapus lewat CLI resmi (`claude mcp add-json|remove`, `codex mcp add|remove`)
+- [x] Pratinjau perintah, backup file config, baru **Terapkan** (klik owner)
+- [x] Tes dengan `HOME` sementara; config asli tidak disentuh
 
 ### Tahap 5: iPhone lewat Tailscale
 - [ ] ADR, `AGENTS.md`, `docs/09-security-reliability.md`: pengecualian listener jaringan

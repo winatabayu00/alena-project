@@ -4,7 +4,7 @@ import SwiftUI
 
 /// The small tools of the widget, one at a time.
 enum Tool: String, CaseIterable, Identifiable {
-    case calendar, links, targets, palettes, moodboard
+    case calendar, links, targets, palettes, moodboard, mcp
 
     var id: String { rawValue }
     var title: String {
@@ -14,6 +14,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .targets: L("Targets", "Target")
         case .palettes: L("Palettes", "Palet")
         case .moodboard: "Moodboard"
+        case .mcp: "MCP"
         }
     }
 }
@@ -36,6 +37,7 @@ struct ToolsView: View {
             case .targets: TargetsTool()
             case .palettes: PalettesTool()
             case .moodboard: MoodboardTool()
+            case .mcp: McpTool()
             }
             Spacer(minLength: 0)
         }

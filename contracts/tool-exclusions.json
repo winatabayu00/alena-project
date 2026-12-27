@@ -40,6 +40,14 @@
       ]
     },
     {
+      "reason": "Edits which programs Claude Code and Codex may start; preview and apply belong to the owner window.",
+      "methods": [
+        "mcp.list",
+        "mcp.preview",
+        "mcp.apply"
+      ]
+    },
+    {
       "reason": "Changes which external runtime is reachable.",
       "methods": [
         "runtimes.connect",
