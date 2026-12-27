@@ -62,3 +62,16 @@ Status: A01–A09 conceptual baseline agreed or derived from agreed plan; A10–
 Supplementary implementation references to verify at build time: Rust Cargo workspace docs (https://doc.rust-lang.org/cargo/reference/workspaces.html), Tokio (https://tokio.rs/), SQLx (https://docs.rs/sqlx/), SQLite backup (https://sqlite.org/backup.html), JSON-RPC spec (https://www.jsonrpc.org/specification), Swift concurrency (https://docs.swift.org/swift-book/documentation/the-swift-programming-language/concurrency/).
 
 Web/source docs describe provider capabilities, not proof of installed user Mac release. Record actual versions during Phase 0 and pin dependencies. No specific credentials, device OS revision, provider support, performance metrics or signed installer assumed. Design examples in contracts are authored for Alena and do not copy upstream code.
+
+## Voice engine ADRs (owner approved the plan on 27 December 2026)
+
+The blueprint is in [voice-engine/](voice-engine/). Where it differs from what follows, this wins.
+
+| ADR | Decision | Reason |
+|---|---|---|
+| AV-ADR02a | Speech-to-text stays Apple on-device `DictationTranscriber` (`id-ID`). Whisper is added only if the owner's Indonesian sentences fail | Local, already working, no download |
+| AV-ADR02b | Microphone audio never reaches the daemon; the voice session state lives in Swift. Rust owns settings, models, the spoken formatter, segmentation and synthesis. No `voice.capture.*`, `voice.session.*` or binary audio channel | Swift owns the audio devices; a second state machine would drift |
+| AV-ADR02c | Synthesized PCM returns base64, one segment per `voice.*` read call; never journalled or stored | The existing socket is enough for one segment |
+| AV-ADR02d | `alena-voice-worker` links sherpa-onnx 1.13.8 with espeak-ng (GPL-3.0). Owner: Alena is for own use; public distribution is BLOCKED until the licenses are reviewed | 2.x dropped espeak-ng, which the model's phonemes need |
+| AV-ADR10 | Model: ArboTTS Nina v3 at revision `79ce45d25753e0ab3795199d9b7a9a392e6041ef` (Apache-2.0 per publisher) | CPU real-time factor about 0.05 on the owner's M1 |
+| AV-ADR11 | Custom voice (V14) is deferred | Needs consented recordings |
