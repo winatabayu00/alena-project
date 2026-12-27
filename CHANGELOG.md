@@ -1,7 +1,7 @@
 # Changelog
 
 ## 0.1.0 (unreleased)
-- A Tools menu in the widget: monthly calendar of tasks and time blocks, and quick links.
+- A Tools menu in the widget: monthly calendar of tasks and time blocks, quick links, targets, colour palettes and a moodboard.
 - A plan the assistant writes can be edited and sent to Claude with one click.
 - A Show/Hide widget button in the main window.
 - The assistant can audit a project you allow: read-only file, search and git tools, with each step shown and spoken.
