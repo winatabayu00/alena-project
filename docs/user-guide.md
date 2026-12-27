@@ -70,7 +70,7 @@ Everything is in `~/Library/Application Support/Alena`. Settings offers backup, 
 | Symptom | Check |
 |---|---|
 | "Disconnected" | `alena status`. Quit and reopen the app; it starts `alenad`. Only one daemon runs per data folder. |
-| Widgets missing | Menu bar → Show widgets, or Restore a widget. |
+| Widgets missing | **Show widget** in the main window toolbar, or menu bar → Show widgets. |
 | Dispatch refused | The agent or its pane changed. Refresh and confirm again. |
 | Delivery "unknown" | Alena will not resend. Look at the terminal, then reconcile the run. |
 | Approve button absent | Direct approval is off, or this request only supports answering in the terminal. |
