@@ -174,6 +174,15 @@ final class AppModel {
     lazy var widgets = WidgetController(store: store)
     let island = IslandController()
     private var observer: AnyCancellable?
+    /// Set when the owner opens the app: a widget they hid earlier comes back.
+    private var bringWidgetBack = true
+
+    /// The app icon was clicked while Alena is already running.
+    func reopen() {
+        bringWidgetBack = true
+        widgets.hidden = false
+        apply()
+    }
 
     func start() {
         observer = store.$revision.receive(on: RunLoop.main).sink { [weak self] _ in self?.apply() }
@@ -192,6 +201,13 @@ final class AppModel {
     }
 
     private func apply() {
+        // Waits for the daemon's first answer; a widget never chosen is not created.
+        if bringWidgetBack, !store.widgets.isEmpty {
+            bringWidgetBack = false
+            if widgets.instances.contains(where: { $0.widgetType == WidgetKind.assistant.rawValue }), !widgets.isShown(.assistant) {
+                widgets.setShown(.assistant, true)
+            }
+        }
         widgets.sync()
         island.sync(store: store) { [weak self] in self?.showMain() }
         Notifier.shared.attention(attentionNotices(approvals: store.pendingApprovals, runs: store.runs, agents: store.agents), enabled: store.flag("notifications"), quiet: isQuiet(store.settings["quiet_hours"]))
@@ -218,6 +234,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         #endif
+    }
+
+    func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows _: Bool) -> Bool {
+        MainActor.assumeIsolated { AppModel.shared.reopen() }
+        return true
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_: NSApplication) -> Bool { false }
