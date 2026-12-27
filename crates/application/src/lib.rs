@@ -20,7 +20,8 @@ pub mod runtime;
 pub mod sql;
 mod system;
 mod tasks;
-pub mod tools;
+pub mod toolbox;
+mod tools;
 mod workspaces;
 
 pub use approvals::confirmation_message;
@@ -551,6 +552,7 @@ impl App {
                 assistant::handle(self, ctx, method, p).await
             }
             "reports" => reports::handle(ctx, method, p).await,
+            "tools_data" => toolbox::handle(ctx, method, p).await,
             "tasks" | "subtasks" | "snapshot" | "events" => tasks::handle(ctx, method, p).await,
             "settings" | "widgets" => system::handle(ctx, method, p).await,
             "grants" => auth::handle(ctx, &self.data_dir, method, p).await,

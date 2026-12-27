@@ -3,11 +3,11 @@ import SwiftUI
 
 /// The permanent menu of blueprint 1.1. Independent views, not the steps of a wizard.
 enum Route: String, CaseIterable, Identifiable {
-    case plan, delegate, monitor, approve, review, report
+    case plan, delegate, monitor, approve, review, report, tools
 
     var id: String { rawValue }
 
-    var title: String { rawValue.capitalized }
+    var title: String { self == .tools ? L("Tools", "Alat") : rawValue.capitalized }
 
     var hint: String {
         switch self {
@@ -17,6 +17,7 @@ enum Route: String, CaseIterable, Identifiable {
         case .approve: L("Choose an action", "Pilih tindakan")
         case .review: L("Verify results", "Verifikasi hasil")
         case .report: L("Daily summary", "Ringkasan harian")
+        case .tools: L("Calendar and links", "Kalender dan tautan")
         }
     }
 
@@ -28,11 +29,12 @@ enum Route: String, CaseIterable, Identifiable {
         case .approve: "checkmark.shield"
         case .review: "doc.text.magnifyingglass"
         case .report: "chart.bar"
+        case .tools: "square.grid.2x2"
         }
     }
 }
 
-/// Six cards in one row at the top of the widget.
+/// The cards in one row at the top of the widget.
 struct NavigationBar: View {
     @EnvironmentObject var store: AppStore
     @EnvironmentObject var widgets: WidgetController

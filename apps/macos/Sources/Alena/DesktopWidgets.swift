@@ -98,6 +98,7 @@ struct AssistantWidget: View {
         case .approve: DecisionsScreen().scrollContentBackground(.hidden)
         case .review: RunList(runs: store.runsToReview, empty: L("No report is waiting for review.", "Tidak ada laporan yang menunggu review."))
         case .report: ReportsScreen()
+        case .tools: ToolsView()
         }
     }
 }
