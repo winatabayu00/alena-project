@@ -107,6 +107,9 @@ final class ContractTests: XCTestCase {
 
         _ = try await get(McpList.self, "mcp.list")
 
+        let phone = try await get(PhoneStatus.self, "phone.status")
+        XCTAssertFalse(phone.enabled, "phone access is off until the owner turns it on")
+
         let spaces = try await get(Page<Workspace>.self, "workspaces.list")
         XCTAssertEqual(spaces.items.count, 2)
         let today = try await get(TaskList.self, "tasks.list", ["view": "today"])
@@ -182,6 +185,18 @@ final class ContractTests: XCTestCase {
         XCTAssertEqual(grid.count, 42)
         XCTAssertEqual(grid.prefix { $0 == nil }.count, 6)
         XCTAssertEqual(grid.compactMap { $0 }.count, 31)
+    }
+
+    func testOnlyATailscaleAddressCanBePairedWith() throws {
+        let offer = PairingOffer(host: "100.101.2.3", port: 47821, code: "c0de")
+        XCTAssertEqual(PairingOffer.read(String(decoding: try JSONEncoder().encode(offer), as: UTF8.self)), offer)
+        for bad in ["192.168.1.2", "100.128.0.1", "example.com", "100.64.1"] {
+            let text = String(decoding: try JSONEncoder().encode(PairingOffer(host: bad, port: 47821, code: "c")), as: UTF8.self)
+            XCTAssertNil(PairingOffer.read(text), bad)
+        }
+        // The same text the daemon checks the signature against.
+        XCTAssertEqual(PhoneClient.message(device: "d", ts: 7, nonce: "n", method: "m", params: "{}"), "alena-phone-v1\nd\n7\nn\nm\n{}")
+        XCTAssertNotNil(qrImage("alena"))
     }
 
     func testMcpInputIsSplitIntoParts() {

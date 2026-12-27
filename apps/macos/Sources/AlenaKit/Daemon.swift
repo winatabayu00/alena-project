@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 
 public enum DaemonControl {
@@ -40,3 +41,4 @@ public enum DaemonControl {
         try process.run()
     }
 }
+#endif

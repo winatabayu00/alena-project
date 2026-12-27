@@ -37,6 +37,7 @@ struct SettingsScreen: View {
             general
             workspaces
             desktop
+            PhoneSettings()
             runtime
             assistant
             safety

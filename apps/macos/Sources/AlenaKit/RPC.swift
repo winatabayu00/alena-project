@@ -10,6 +10,7 @@ public struct RPCError: Error, LocalizedError, Sendable {
     }
 }
 
+#if os(macOS)
 /// One authenticated connection to the daemon's private socket. Calls are serialized
 /// on a private queue so blocking I/O never touches the main thread.
 public final class RPCConnection: @unchecked Sendable {
@@ -172,6 +173,8 @@ public final class RPCConnection: @unchecked Sendable {
         }
     }
 }
+
+#endif
 
 public func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
     let decoder = JSONDecoder()

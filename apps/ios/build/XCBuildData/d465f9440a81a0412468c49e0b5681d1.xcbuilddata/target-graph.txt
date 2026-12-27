@@ -1,0 +1,6 @@
+Target dependency graph (3 targets)
+Target 'AlenaPhone' in project 'AlenaPhone'
+➜ Explicit dependency on target 'AlenaKit-product' in project 'Alena'
+Target 'AlenaKit-product' in project 'Alena'
+➜ Explicit dependency on target 'AlenaKit' in project 'Alena'
+Target 'AlenaKit' in project 'Alena' (no dependencies)
