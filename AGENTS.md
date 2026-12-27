@@ -47,6 +47,11 @@ Never allow tool approval, credential access, arbitrary command execution, arbit
 - Docs/contracts/ADR and sample configuration updated. No credentials, tokens, raw terminal secrets, or personal files committed.
 - Keep PR scope small. Deliver changelog, evidence, remaining gaps. Do not suppress unrelated failures or mark tests passed when unavailable.
 
+## 6a. Replacing an old build
+- When a newer Alena build is made for the owner's Mac, the old one is removed, not kept beside it: quit the old app, stop the old `alenad`, replace the old `.app` and `.dmg`, then start the new app. Only one version is installed and running.
+- This covers Alena's own build files and processes only. Never delete user data (the data folder, database, backups, attachments), and never stop other programs such as Herdr or agent sessions.
+- Build the new one first; if the build or its checks fail, leave the old one in place and say so.
+
 ## 7. AI governance overlay (merged from Alena_AI_Governance v1.0)
 
 This is an AI-specific repository instruction file. If a repository already has AGENTS.md, merge these requirements into it; do not overwrite unrelated approved instructions. Read the actual repository, the master product blueprint, AI_RULES.md, docs/13-ai-policy-implementation.md and contracts/ before coding.
