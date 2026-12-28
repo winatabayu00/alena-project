@@ -27,11 +27,13 @@ Branch: `feat/voice-v2` dari `feat/voice-m4` (v1 belum di-push atau di-merge). C
 
 ## M2: percakapan
 
-- [ ] 9. Smart Turn v3.2: pin revisi dan hash, cek lisensi kode dan model, jalankan native di Swift lewat ONNX Runtime. Kalau tidak bisa dipakai, sisakan antarmuka dan fallback jeda hening, tandai BLOCKED (G06).
+- [x] 9. Smart Turn v3.2: pin revisi dan hash, cek lisensi kode dan model, jalankan native di Swift lewat ONNX Runtime. Kalau tidak bisa dipakai, sisakan antarmuka dan fallback jeda hening, tandai BLOCKED (G06).
 - [x] 10. `TurnAnalyzer` + VAD + mode "review dulu"; kirim tepat sekali (G05, G06).
 - [ ] 11. Penyusun segmen bertahap 60–180 karakter di `crates/application/src/spoken.rs` (G07).
 - [x] 12. Barge-in bergantung rute audio dan ucapan berkelanjutan 150–300 ms (G12).
 - [ ] 13. Gaya bicara natural di `prompts/assistant-system.md`; versi prompt dinaikkan (G10).
+
+Catatan tugas 9: paket Swift resmi ONNX Runtime sudah tidak ada di GitHub (404). Dipakai `libonnxruntime.a` 1.28.2 yang sudah diunduh sherpa-onnx, dengan header C resmi (MIT) dan shim `apps/macos/Sources/COnnx`. `swift build` butuh `cargo build` lebih dulu.
 
 ## M3: suara ekspresif
 

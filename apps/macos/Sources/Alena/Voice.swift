@@ -448,6 +448,8 @@ struct VoicePanel: View {
     @StateObject private var before = Box<Set<String>?>(nil)
     /// Steps are spoken no more often than this allows, so one sentence can finish.
     @StateObject private var spokeStep = Box(Date.distantPast)
+    /// The loaded turn model, kept between sessions.
+    @StateObject private var smartTurn = Box<SmartTurn?>(nil)
 
     var body: some View {
         VoiceBar(voice: voice)
@@ -461,6 +463,16 @@ struct VoicePanel: View {
                     voice.longest = (settings?.config["resources"] as? [String: Any])?["max_utterance_seconds"] as? Int ?? 30
                 }
                 voice.bargeIn = settings?.bargeIn == true
+                if settings?.smartTurn == true {
+                    let models = await store.peek("voice.models.list", [:])?["items"] as? [[String: Any]] ?? []
+                    let path = models.first { $0["kind"] as? String == "turn" }?["path"] as? String
+                    if let path, smartTurn.v?.path != path { smartTurn.v = SmartTurn(path: path) }
+                    if path == nil { smartTurn.v = nil }
+                } else {
+                    smartTurn.v = nil
+                }
+                // Without the model the pause alone ends a turn.
+                voice.turns = smartTurn.v
                 bind()
             }
             .onChange(of: report) { say([report]) }
