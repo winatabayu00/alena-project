@@ -86,6 +86,8 @@ pub struct App {
     mcp_host: std::sync::OnceLock<mcp::McpHost>,
     phone: std::sync::Mutex<phone::Phone>,
     chats: Mutex<std::collections::HashMap<String, chat::Live>>,
+    /// Held by the one background task that sends to runtimes.
+    sending: std::sync::Arc<Mutex<()>>,
     chat_limits: std::sync::OnceLock<(
         std::time::Duration,
         std::time::Duration,
@@ -248,6 +250,7 @@ impl App {
             mcp_host: Default::default(),
             phone: Default::default(),
             chats: Default::default(),
+            sending: Default::default(),
             chat_limits: Default::default(),
             looping: Default::default(),
             adapters: Default::default(),
@@ -500,7 +503,16 @@ impl App {
         }
         self.supervise_runtimes().await?;
         self.drain_chats().await?;
-        self.run_jobs().await?;
+        // In the background: a runtime that is slow to answer holds up only the sends.
+        if let Ok(turn) = self.sending.clone().try_lock_owned() {
+            let app = self.clone();
+            tokio::spawn(async move {
+                if let Err(e) = app.run_jobs().await {
+                    tracing::warn!(error = %e, "could not send queued work");
+                }
+                drop(turn);
+            });
+        }
         self.run_automation().await
     }
 

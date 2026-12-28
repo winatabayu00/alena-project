@@ -67,8 +67,17 @@ async fn preview_changes_nothing_and_only_the_owner_window_applies() {
         h.err(&h.cli, "mcp.apply", add.clone()).await,
         Code::Forbidden
     );
+    // Copying keeps the date of a settings file that was last changed long ago.
+    let month = std::time::Duration::from_secs(30 * 24 * 3600);
+    std::fs::File::options()
+        .write(true)
+        .open(home.path().join(".claude.json"))
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - month)
+        .unwrap();
     let done = h.ok("mcp.apply", add).await;
     let backup = std::path::PathBuf::from(done["backup"].as_str().unwrap());
+    h.app.maintain().await.unwrap();
     assert!(std::fs::read_to_string(&backup).unwrap().contains("files"));
     assert_eq!(
         backup.metadata().unwrap().permissions().mode() & 0o777,

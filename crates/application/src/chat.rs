@@ -221,6 +221,16 @@ impl App {
             .is_empty())
     }
 
+    async fn must_trust(&self, workspace: &str, folder: &str) -> Result<()> {
+        if self.trusted(workspace, folder).await? {
+            return Ok(());
+        }
+        Err(AppError::new(
+            Code::RequiresUserAction,
+            "Trust this project's folder first",
+        ))
+    }
+
     async fn chat_list(&self, actor: &Actor, p: WorkspaceRef) -> Result<Value> {
         self.drain_chats().await?;
         let (folder, _) = self.chat_folder(actor, &p.workspace_id).await?;
@@ -338,12 +348,7 @@ impl App {
         let row = self.chat_row(&p.chat_id).await?;
         let workspace = row.s("workspace_id").to_string();
         let (folder, name) = self.chat_folder(actor, &workspace).await?;
-        if !self.trusted(&workspace, &folder).await? {
-            return Err(AppError::new(
-                Code::RequiresUserAction,
-                "Trust this project's folder first",
-            ));
-        }
+        self.must_trust(&workspace, &folder).await?;
         let engine = self.chat_engine.get().ok_or_else(|| {
             AppError::new(Code::UnsupportedCapability, "Claude chat is not available")
         })?;
@@ -619,6 +624,7 @@ impl App {
     }
 
     async fn keep_session(&self, chat: &str, session: Option<&str>) -> Result<()> {
+        let _guard = self.write.lock().await;
         let db = self.db.read().await;
         let mut c = db.pool.acquire().await.map_err(alena_storage::db_err)?;
         exec(
@@ -779,44 +785,36 @@ impl App {
         let _ = self.chat_limits.set((ask, idle, stop));
     }
 
-    /// Uncommitted changes in the project folder. Repository settings that would run a program
-    /// while showing a diff are switched off.
+    /// Uncommitted changes in the project folder.
     async fn chat_changes(&self, actor: &Actor, p: WorkspaceRef) -> Result<Value> {
         let (folder, _) = self.chat_folder(actor, &p.workspace_id).await?;
-        let git = |args: Vec<String>| {
-            let mut command = tokio::process::Command::new("/usr/bin/git");
-            command
-                .args(["-c", "core.fsmonitor=false", "-C", &folder])
-                .args(args)
-                .env("GIT_OPTIONAL_LOCKS", "0")
-                .kill_on_drop(true);
-            async move {
-                tokio::time::timeout(Duration::from_secs(20), command.output())
-                    .await
-                    .map_err(|_| AppError::new(Code::AdapterUnavailable, "git took too long"))?
-                    .map_err(|e| AppError::new(Code::AdapterUnavailable, format!("git: {e}")))
-            }
-        };
-        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        let status = git(args(&["status", "--porcelain"])).await?;
+        self.must_trust(&p.workspace_id, &folder).await?;
+        let git = crate::productivity::Git::open(&folder).await?;
+        // A submodule that moved is listed; what is inside it is not read.
+        let status = git
+            .output(&["status", "--porcelain", "--ignore-submodules=dirty"])
+            .await?;
         if !status.status.success() {
             return Ok(json!({ "repository": false, "files": "", "diff": "", "truncated": false }));
         }
         let plain = ["diff", "--no-ext-diff", "--no-textconv"];
-        let tracked = git(args(&[&plain[..], &["HEAD"]].concat())).await?;
+        let head = ["--ignore-submodules=dirty", "--submodule=short", "HEAD"];
+        // Fails in a repository without commits, which has nothing to compare with.
+        let tracked = git.output(&[&plain[..], &head].concat()).await?;
         let mut diff = String::from_utf8_lossy(&tracked.stdout).into_owned();
         // New files are not in `diff HEAD`, and they are what Claude most often makes.
-        let new = git(args(&["ls-files", "--others", "--exclude-standard", "-z"])).await?;
+        let new = git
+            .output(&["ls-files", "--others", "--exclude-standard", "-z"])
+            .await?;
         let new = String::from_utf8_lossy(&new.stdout).into_owned();
         // shortcut: the first 50 new files; the file list above names them all.
         for file in new.split('\0').filter(|f| !f.is_empty()).take(50) {
             if diff.len() > MAX_DIFF {
                 break;
             }
-            let one = git(args(
-                &[&plain[..], &["--no-index", "--", "/dev/null", file]].concat(),
-            ))
-            .await?;
+            let one = git
+                .output(&[&plain[..], &["--no-index", "--", "/dev/null", file]].concat())
+                .await?;
             diff.push_str(&String::from_utf8_lossy(&one.stdout));
         }
         let shown: String = diff.chars().take(MAX_DIFF).collect();
@@ -849,5 +847,24 @@ impl App {
         )
         .await?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn keeping_a_conversation_id_waits_for_other_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::open(dir.path().into()).await.unwrap();
+        let owner = owner();
+        let other = app.begin(&owner).await.unwrap();
+        let early = app.keep_session("chat", None);
+        assert!(tokio::time::timeout(Duration::from_millis(200), early)
+            .await
+            .is_err());
+        drop(other);
+        app.keep_session("chat", None).await.unwrap();
     }
 }

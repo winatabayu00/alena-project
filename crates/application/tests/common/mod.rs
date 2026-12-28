@@ -199,6 +199,14 @@ pub async fn open(dir: &std::path::Path, runtime: &Shared, model: &Arc<Mutex<Mod
     app
 }
 
+/// Heartbeats, with time for the sends that each one starts in the background.
+pub async fn beat(app: &Arc<App>, times: usize) {
+    for _ in 0..times {
+        app.tick().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 impl Harness {
     pub async fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();

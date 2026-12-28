@@ -398,7 +398,9 @@ impl App {
             std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
                 .map_err(io_err)?;
             let copy = dir.join(format!("{}-{}", change.client.name(), new_id()));
-            std::fs::copy(&config, &copy).map_err(io_err)?;
+            // Not `fs::copy`, which keeps the old date: copies are removed a week after they are made.
+            let settings = std::fs::read(&config).map_err(io_err)?;
+            std::fs::write(&copy, settings).map_err(io_err)?;
             std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o600))
                 .map_err(io_err)?;
             backup = json!(copy);

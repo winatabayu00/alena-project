@@ -232,6 +232,10 @@ impl App {
             }
             .await;
             if let Err(e) = outcome {
+                // Nothing was saved and the rule is not to blame: the next tick tries again.
+                if e.code == Code::DbUnavailable {
+                    continue;
+                }
                 // A broken rule is switched off and shown, not retried every tick.
                 let mut tx = self.begin(&actor).await?;
                 let ctx = tx.ctx();

@@ -308,6 +308,8 @@ impl App {
                 };
                 let files = self.data_dir.join("attachments");
                 let prepared = prepare_restore(&source, &candidate, &trust, &files).await;
+                // Opening an older backup keeps a copy of it, which is the backup itself.
+                remove_database(&candidate.with_extension("pre-migration.db"));
                 if let Err(e) = prepared {
                     remove_database(&candidate);
                     return Err(e);
@@ -358,6 +360,8 @@ impl App {
         if !has_today {
             autos.push(PathBuf::from(self.create_backup("auto").await?));
         }
+        // A command writes its credential or attachment file before it commits the row.
+        let _guard = self.write.lock().await;
         let db = self.db.read().await;
         let mut c = db.pool.acquire().await.map_err(db_err)?;
         crate::auth::sweep_grant_files(&mut c, &self.data_dir).await?;
@@ -384,23 +388,21 @@ impl App {
         for old in autos.into_iter().take(excess) {
             let _ = std::fs::remove_file(old);
         }
-        // Decrypted imports do not stay around once there has been time to restore them.
+        // Decrypted imports and copies of MCP settings may hold secrets. They do not stay around
+        // once there has been time to use them.
         let week = std::time::Duration::from_secs(7 * 24 * 3600);
-        for entry in std::fs::read_dir(self.backup_dir())
-            .into_iter()
-            .flatten()
-            .flatten()
-        {
-            let imported = entry
-                .file_name()
-                .to_string_lossy()
-                .starts_with("alena-imported-");
-            let stale = entry
-                .metadata()
-                .and_then(|m| m.modified())
-                .is_ok_and(|t| t.elapsed().is_ok_and(|age| age > week));
-            if imported && stale {
-                let _ = std::fs::remove_file(entry.path());
+        for (dir, prefix) in [
+            (self.backup_dir(), "alena-imported-"),
+            (self.data_dir.join("mcp-backups"), ""),
+        ] {
+            for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                let stale = entry
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .is_ok_and(|t| t.elapsed().is_ok_and(|age| age > week));
+                if stale && entry.file_name().to_string_lossy().starts_with(prefix) {
+                    let _ = std::fs::remove_file(entry.path());
+                }
             }
         }
         // Files whose row is gone (a deleted conversation) are removed.

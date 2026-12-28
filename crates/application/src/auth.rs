@@ -82,12 +82,15 @@ pub(crate) fn write_grant_file(dir: &Path, name: &str, secret: &str) -> Result<S
     Ok(path.display().to_string())
 }
 
-/// Delete credential files whose grant is gone, revoked or expired.
-/// Only client-grant files (`<uuid>.token`, `<uuid>.mcp.json`); run and PM files have other names.
+/// Delete credential files whose grant is gone, revoked or expired. A file is named after its client
+/// grant, its run, or its conversation (`pm-`), and ends in `.token` or `.mcp.json`.
+/// The caller holds the write lock: a file is written before its grant is committed.
 pub(crate) async fn sweep_grant_files(c: &mut sqlx::SqliteConnection, dir: &Path) -> Result<()> {
     let live: std::collections::HashSet<String> = all(
         c,
-        "SELECT id FROM client_grants WHERE revoked_at IS NULL AND expires_at>?",
+        "SELECT id FROM client_grants WHERE revoked_at IS NULL AND expires_at>?1 \
+         UNION SELECT conversation_id FROM client_grants WHERE conversation_id IS NOT NULL AND revoked_at IS NULL AND expires_at>?1 \
+         UNION SELECT run_id FROM agent_grants WHERE revoked_at IS NULL AND expires_at>?1",
         &[json!(fmt_instant(Utc::now()))],
     )
     .await?
@@ -102,7 +105,8 @@ pub(crate) async fn sweep_grant_files(c: &mut sqlx::SqliteConnection, dir: &Path
         let name = entry.file_name().to_string_lossy().into_owned();
         let id = name
             .strip_suffix(".token")
-            .or_else(|| name.strip_suffix(".mcp.json"));
+            .or_else(|| name.strip_suffix(".mcp.json"))
+            .map(|id| id.strip_prefix("pm-").unwrap_or(id));
         if id.is_some_and(|id| uuid::Uuid::parse_str(id).is_ok() && !live.contains(id)) {
             let _ = std::fs::remove_file(entry.path());
         }
@@ -345,5 +349,32 @@ mod tests {
         assert!(found.ends_with("/Resources/alena"), "{found}");
         assert_eq!(cli_in(&app.path().join("Nowhere")), None);
         assert_eq!(shell_quote("a b's"), r"'a b'\''s'");
+    }
+
+    /// The file is written before its row is committed.
+    #[tokio::test]
+    async fn maintenance_does_not_sweep_a_credential_being_issued() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = std::sync::Arc::new(App::open(dir.path().into()).await.unwrap());
+        let owner = Actor::owner(ActorKind::OwnerUi);
+        app.maintain().await.unwrap();
+        let id = new_id();
+        let mut tx = app.begin(&owner).await.unwrap();
+        exec(
+            tx.ctx().tx,
+            "INSERT INTO client_grants VALUES(?,'external_pm','x','h','[]',NULL,'2999-01-01T00:00:00.000Z',NULL,'2026-01-01T00:00:00.000Z')",
+            &[json!(id)],
+        )
+        .await
+        .unwrap();
+        let file = write_grant_file(dir.path(), &format!("{id}.token"), "secret").unwrap();
+        let sweeping = tokio::spawn({
+            let app = app.clone();
+            async move { app.maintain().await }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        tx.commit().await.unwrap();
+        sweeping.await.unwrap().unwrap();
+        assert!(Path::new(&file).exists());
     }
 }

@@ -9,6 +9,7 @@ use chrono::Utc;
 use serde_json::{json, Map, Value};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
 
 /// Owner content only. Credentials, grant hashes and job payloads are never exported.
 const EXPORTED: &[&str] = &[
@@ -125,7 +126,7 @@ impl App {
                 chat["id"].as_str().unwrap_or("none"),
             ));
         }
-        {
+        let erased = {
             let mut db = self.db.write().await;
             let live = db.path.clone();
             // Kept so that erasing data does not let someone else become the approver.
@@ -139,41 +140,48 @@ impl App {
                 .await?
             };
             db.close().await;
-            let name = live
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("alena")
-                .to_string();
-            let dir = live
-                .parent()
-                .ok_or_else(|| AppError::new(Code::DbUnavailable, "no data directory"))?;
-            for entry in std::fs::read_dir(dir).map_err(io_err)?.flatten() {
-                let file = entry.file_name().to_string_lossy().into_owned();
-                if file.starts_with(&name) && file.contains(".db") {
-                    std::fs::remove_file(entry.path()).map_err(io_err)?;
-                }
-            }
-            for folder in ["backups", "grants", "attachments", "mcp-backups"] {
-                let path = self.data_dir.join(folder);
-                if path.exists() {
-                    std::fs::remove_dir_all(path).map_err(io_err)?;
-                }
-            }
+            let erased = erase_files(&live, &self.data_dir);
             *db = Db::open(&live).await?;
             if let Some(row) = owner_key {
                 let mut c = db.pool.acquire().await.map_err(db_err)?;
                 exec(
                     &mut c,
-                    "INSERT INTO settings(key,value_json,version,updated_at) VALUES('owner_key',?,1,?)",
+                    "INSERT OR IGNORE INTO settings(key,value_json,version,updated_at) VALUES('owner_key',?,1,?)",
                     &[json!(row["value"].to_string()), json!(fmt_instant(Utc::now()))],
                 )
                 .await?;
             }
-        }
+            erased
+        };
         self.adapters.write().await.clear();
         self.chats.lock().await.clear();
         self.ensure_inbox().await?;
         *self.epoch.write().await = new_id();
+        erased.map_err(|e| {
+            tracing::error!(error = %e, "could not erase everything");
+            AppError::new(
+                Code::DbUnavailable,
+                "Some files in Alena's data folder could not be removed; the rest is erased",
+            )
+        })?;
         Ok(json!({ "deleted": true }))
     }
+}
+
+/// Everything that holds the owner's data. One that is stuck does not keep the others.
+fn erase_files(database: &Path, data_dir: &Path) -> std::io::Result<()> {
+    let name = database.file_stem().unwrap_or_default().to_string_lossy();
+    let mut outcome = Ok(());
+    for entry in std::fs::read_dir(data_dir)?.flatten() {
+        let file = entry.file_name().to_string_lossy().into_owned();
+        let removed = if file.starts_with(&*name) && file.contains(".db") {
+            std::fs::remove_file(entry.path())
+        } else if ["backups", "grants", "attachments", "mcp-backups"].contains(&file.as_str()) {
+            std::fs::remove_dir_all(entry.path())
+        } else {
+            continue;
+        };
+        outcome = outcome.and(removed);
+    }
+    outcome
 }

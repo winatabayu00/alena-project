@@ -84,3 +84,67 @@ fn common_credential_shapes_are_redacted() {
         "ordinary sentence about tasks"
     );
 }
+
+#[test]
+fn secrets_in_code_json_and_urls_are_redacted() {
+    for (text, secret) in [
+        (
+            r#"{"user": "a", "db_password": "hunter2 hunter3"}"#,
+            "hunter",
+        ),
+        (r#"{"user":"a","password":"hunter2"}"#, "hunter2"),
+        (r#""{\"password\": \"hunter2 hunter3\"}""#, "hunter"),
+        (r#"const token = "abc123abc123abc""#, "abc123"),
+        (r#"let password: &'static str = "hunter2";"#, "hunter2"),
+        (r#"password: hunter2 url="x""#, "hunter2"),
+        (r#"const apiKey string = "hunter2""#, "hunter2"),
+        ("'password' => 'hunter2',", "hunter2"),
+        (r#"if password == "hunter2" {"#, "hunter2"),
+        ("db.password.prod=hunter2", "hunter2"),
+        (r#"password[0]="hunter2 hunter3""#, "hunter"),
+        ("aws_secret_access_key = wJalrXUtnFEMI", "wJalr"),
+        ("SECRET_KEY = 'django-insecure-abc'", "django"),
+        (r#"PASSWORD = b"hunter2 hunter3""#, "hunter"),
+        ("password =p@ss(hunter2)", "hunter2"),
+        ("X-API-Key: hunter2", "hunter2"),
+        ("kata sandi: hunter2", "hunter2"),
+        ("Authorization: Basic dXNlcjpwYXNz", "dXNl"),
+        ("postgres://app:hunter2@db.test/shop", "hunter2"),
+        ("postgres://app:hun@ter2@db.test/shop", "ter2"),
+        ("GET https://x.test/cb?a=1&token=hunter2", "hunter2"),
+    ] {
+        let out = redact(text);
+        assert!(!out.contains(secret), "{text} -> {out}");
+        assert_eq!(redact(&out), out, "a second pass changes nothing");
+    }
+}
+
+#[test]
+fn names_and_code_without_a_secret_stay_readable() {
+    for text in [
+        "apps/web/src/task-list-widget.tsx",
+        "disk-usage-report-weekly and risk-assessment-form",
+        "src/token.rs:12: fn refresh() {",
+        "docs/secret-rotation.md:3: steps",
+        "crate::token::refresh(&session)",
+        "password reset flow",
+        "if token == expected {",
+        "const token = Math.random().toString(36);",
+        "let token = new_secret(&mut rng, 32)?;",
+        "password: \"\"",
+        "http://localhost:3000/@fs/app.js",
+        "ssh://git@github.com/a/b.git",
+    ] {
+        assert_eq!(redact(text), text);
+    }
+    // Only the value goes: the rest of a compact JSON line is still usable.
+    assert_eq!(
+        redact(r#"{"token":"abc","title":"Buy milk"}"#),
+        r#"{"token":[REDACTED],"title":"Buy milk"}"#
+    );
+    assert_eq!(
+        redact("one\npassword=x\nthree").lines().count(),
+        3,
+        "line numbers do not move"
+    );
+}

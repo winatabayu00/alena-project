@@ -322,7 +322,7 @@ async fn a_task_sent_to_a_chat_reports_like_any_run() {
     assert!(text.starts_with("do it\n\n---\nAlena run ") && text.contains("agent report --run"));
     // Only the owner's words are kept in the chat.
     assert_eq!(lines(&get(&h, &chat).await)[0].1, "do it");
-    h.app.tick().await.unwrap();
+    beat(&h.app, 2).await;
     let runs = h.ok("runs.list", json!({})).await;
     assert_eq!(runs["items"][0]["state"], "assigned");
     let run = runs["items"][0]["id"].as_str().unwrap().to_string();
@@ -490,4 +490,54 @@ async fn an_agent_keeps_the_tracker_but_cannot_finish_what_is_not_done() {
     .await;
     h.ok_as(&pm, "tasks.complete", done).await;
     assert_eq!(h.get_task(&t).await["status"], "completed");
+}
+
+/// The project's own Git settings, and those of a repository inside it, name programs to run.
+#[tokio::test]
+async fn uncommitted_changes_need_trust_and_run_no_repository_program() {
+    let h = Harness::new().await;
+    let folder = tempfile::tempdir().unwrap();
+    let (root, sub) = (folder.path(), folder.path().join("sub"));
+    let ran = h.dir.path().join("ran");
+    let git = |dir: &std::path::Path, args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.test"])
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+    };
+    std::fs::create_dir(&sub).unwrap();
+    for dir in [&sub, root] {
+        git(dir, &["init", "-q"]);
+        std::fs::write(dir.join("a.txt"), "one\n").unwrap();
+        std::fs::write(dir.join(".gitattributes"), "*.txt filter=x\n").unwrap();
+        git(dir, &["add", "."]);
+        git(dir, &["commit", "-qm", "first"]);
+        let program = format!("touch '{}'; cat", ran.display());
+        git(dir, &["config", "filter.x.clean", &program]);
+        std::fs::write(dir.join("a.txt"), "two\n").unwrap();
+    }
+    std::fs::write(root.join("new.txt"), "brand new\n").unwrap();
+    let w = h
+        .ok(
+            "workspaces.create",
+            json!({ "name": "Shop", "mode": "project", "local_path": root }),
+        )
+        .await["id"]
+        .clone();
+    let ask = json!({ "workspace_id": w });
+    assert_eq!(
+        h.err(&h.ui, "chat.changes", ask.clone()).await,
+        Code::RequiresUserAction
+    );
+    h.ok("chat.trust", ask.clone()).await;
+    let changes = h.ok("chat.changes", ask).await;
+    assert_eq!(changes["repository"], true);
+    let diff = changes["diff"].as_str().unwrap();
+    for line in ["-one", "+two", "+brand new"] {
+        assert!(diff.contains(line), "{diff}");
+    }
+    assert!(!ran.exists(), "a repository-configured program ran");
 }

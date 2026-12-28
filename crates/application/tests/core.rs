@@ -561,3 +561,137 @@ async fn qa41_today_follows_the_viewer_timezone_without_duplicates() {
         }
     }
 }
+
+fn sqlite(db: &std::path::Path, sql: &str) {
+    let done = std::process::Command::new("sqlite3")
+        .arg(db)
+        .arg(sql)
+        .status()
+        .unwrap();
+    assert!(done.success(), "{sql}");
+}
+
+#[tokio::test]
+async fn an_erase_that_fails_leaves_the_app_working() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = std::fs::Permissions::from_mode;
+    let h = Harness::new().await;
+    let stuck = h.dir.path().join("mcp-backups/stuck");
+    std::fs::create_dir_all(&stuck).unwrap();
+    std::fs::write(stuck.join("file"), "x").unwrap();
+    std::fs::set_permissions(&stuck, mode(0o500)).unwrap();
+    let refused = h
+        .call(&h.ui, "data.delete", json!({ "confirm": "DELETE" }))
+        .await;
+    std::fs::set_permissions(&stuck, mode(0o700)).unwrap();
+    assert!(refused.is_err(), "a folder that stays must be reported");
+    assert_eq!(
+        items(&h.ok("workspaces.list", json!({})).await).len(),
+        1,
+        "the Inbox is there and the database answers"
+    );
+}
+
+#[tokio::test]
+async fn a_database_hiccup_does_not_switch_a_rule_off() {
+    let h = Harness::new().await;
+    let w = h.workspace("Rules").await;
+    h.ok(
+        "automation.save",
+        json!({ "name": "note", "workspace_id": w, "trigger_event": "task.created",
+            "action": { "type": "create_note", "title": "Follow up", "body": "" }, "enabled": true }),
+    )
+    .await;
+    let db = h.dir.path().join("alena.db");
+    sqlite(
+        &db,
+        "CREATE TRIGGER hiccup BEFORE INSERT ON notes BEGIN SELECT RAISE(ABORT,'disk trouble'); END",
+    );
+    h.task(&w, "Trigger", "manual").await;
+    let _ = h.app.tick().await;
+    let rules = h.ok("automation.list", json!({})).await;
+    assert_eq!(rules["items"][0]["enabled"], 1, "{rules}");
+    sqlite(&db, "DROP TRIGGER hiccup");
+    h.app.tick().await.unwrap();
+    let notes = h.ok("notes.list", json!({ "workspace_id": w })).await;
+    assert_eq!(items(&notes).len(), 1, "it fires once the database is back");
+}
+
+#[tokio::test]
+async fn notes_and_time_blocks_can_move_to_another_workspace() {
+    let h = Harness::new().await;
+    let (from, to) = (h.workspace("From").await, h.workspace("To").await);
+    let mut note = json!({ "workspace_id": from, "title": "n", "body": "b" });
+    let mut block = json!({ "workspace_id": from, "title": "b", "start_at": "2026-01-01T01:00:00Z",
+        "end_at": "2026-01-01T02:00:00Z", "timezone": "Asia/Jakarta" });
+    note["id"] = h.ok("notes.save", note.clone()).await["id"].clone();
+    note["expected_version"] = json!(1);
+    block["id"] = h.ok("schedule.save", block.clone()).await["id"].clone();
+    for (save, list, mut thing) in [
+        ("notes.save", "notes.list", note),
+        ("schedule.save", "schedule.list", block),
+    ] {
+        thing["workspace_id"] = json!(to);
+        h.ok(save, thing).await;
+        let moved = h.ok(list, json!({ "workspace_id": to })).await;
+        assert_eq!(items(&moved).len(), 1, "{list}");
+        let left = h.ok(list, json!({ "workspace_id": from })).await;
+        assert_eq!(items(&left).len(), 0, "{list}");
+    }
+}
+
+#[tokio::test]
+async fn a_folder_under_home_is_stored_in_full() {
+    let h = Harness::new().await;
+    let w = h
+        .ok(
+            "workspaces.create",
+            json!({ "name": "Home", "mode": "project", "local_path": "~/some/project" }),
+        )
+        .await["id"]
+        .clone();
+    let stored = h.ok("workspaces.get", json!({ "workspace_id": w })).await["local_path"].clone();
+    let home = std::env::var("HOME").unwrap();
+    assert_eq!(stored, json!(format!("{home}/some/project")));
+}
+
+#[tokio::test]
+async fn restoring_an_older_backup_leaves_no_extra_copy() {
+    let h = Harness::new().await;
+    h.workspace("Old").await;
+    let backup = h.ok("backup.create", json!({})).await["path"].clone();
+    sqlite(
+        std::path::Path::new(backup.as_str().unwrap()),
+        "DROP TABLE phone_devices; ALTER TABLE messages DROP COLUMN phone_device; \
+         DELETE FROM _sqlx_migrations WHERE version=12",
+    );
+    h.ok(
+        "backup.restore_confirm",
+        json!({ "path": backup, "confirm": true }),
+    )
+    .await;
+    let left: Vec<String> = std::fs::read_dir(h.dir.path())
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.contains("restore-check"))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
+/// They are copies of files that may hold keys.
+#[tokio::test]
+async fn copies_of_mcp_settings_are_removed_after_a_week() {
+    let h = Harness::new().await;
+    let dir = h.dir.path().join("mcp-backups");
+    std::fs::create_dir(&dir).unwrap();
+    let day = std::time::Duration::from_secs(24 * 3600);
+    for (name, days) in [("claude-6", 6), ("claude-8", 8)] {
+        let file = std::fs::File::create(dir.join(name)).unwrap();
+        file.set_modified(std::time::SystemTime::now() - day * days)
+            .unwrap();
+    }
+    h.app.maintain().await.unwrap();
+    assert!(dir.join("claude-6").exists());
+    assert!(!dir.join("claude-8").exists());
+}
