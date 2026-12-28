@@ -455,29 +455,32 @@ struct VoicePanel: View {
         VoiceBar(voice: voice)
             .onChange(of: messages.map { "\($0.id) \($0.status) \($0.steps?.count ?? 0)" }) { answer() }
             .onChange(of: voice.state) { bind() }
-            .task(id: "\(store.revision) \(voice.state == .listening)") {
-                let settings = await VoiceSettings.load(store)
-                // A change of how turns end applies from the next session, never mid-turn.
-                if voice.state != .listening {
-                    voice.mode = settings?.autoSubmit == true ? .handsFree : settings?.mode == "review" ? .review : .pushToTalk
-                    voice.longest = (settings?.config["resources"] as? [String: Any])?["max_utterance_seconds"] as? Int ?? 30
-                }
-                voice.bargeIn = settings?.bargeIn == true
-                if settings?.smartTurn == true {
-                    let models = await store.peek("voice.models.list", [:])?["items"] as? [[String: Any]] ?? []
-                    let path = models.first { $0["kind"] as? String == "turn" }?["path"] as? String
-                    if let path, smartTurn.v?.path != path { smartTurn.v = SmartTurn(path: path) }
-                    if path == nil { smartTurn.v = nil }
-                } else {
-                    smartTurn.v = nil
-                }
-                // Without the model the pause alone ends a turn.
-                voice.turns = smartTurn.v
-                bind()
-            }
+            .task(id: "\(store.revision) \(voice.state == .listening)") { await configure() }
             .onChange(of: report) { say([report]) }
             .onDisappear { voice.stop() }
-            .task { if startNow { await voice.start() } }
+            // Settings first: how a turn ends is fixed when the session starts.
+            .task { if startNow { await configure(); await voice.start() } }
+    }
+
+    private func configure() async {
+        let settings = await VoiceSettings.load(store)
+        // A change of how turns end applies from the next session, never mid-turn.
+        if voice.state != .listening {
+            voice.mode = settings?.autoSubmit == true ? .handsFree : settings?.mode == "review" ? .review : .pushToTalk
+            voice.longest = (settings?.config["resources"] as? [String: Any])?["max_utterance_seconds"] as? Int ?? 30
+        }
+        voice.bargeIn = settings?.bargeIn == true
+        if settings?.smartTurn == true {
+            let models = await store.peek("voice.models.list", [:])?["items"] as? [[String: Any]] ?? []
+            let path = models.first { $0["kind"] as? String == "turn" }?["path"] as? String
+            if let path, smartTurn.v?.path != path { smartTurn.v = SmartTurn(path: path) }
+            if path == nil { smartTurn.v = nil }
+        } else {
+            smartTurn.v = nil
+        }
+        // Without the model the pause alone ends a turn.
+        voice.turns = smartTurn.v
+        bind()
     }
 
     private func bind() {
