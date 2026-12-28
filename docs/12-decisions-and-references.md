@@ -86,3 +86,18 @@ The blueprint is in [voice-engine/](voice-engine/). Where it differs from what f
 | AV-ADR02d | `alena-voice-worker` links sherpa-onnx 1.13.8 with espeak-ng (GPL-3.0). Owner: Alena is for own use; public distribution is BLOCKED until the licenses are reviewed | 2.x dropped espeak-ng, which the model's phonemes need |
 | AV-ADR10 | Model: ArboTTS Nina v3 at revision `79ce45d25753e0ab3795199d9b7a9a392e6041ef` (Apache-2.0 per publisher) | CPU real-time factor about 0.05 on the owner's M1 |
 | AV-ADR11 | Custom voice (V14) is deferred | Needs consented recordings |
+
+## Voice engine v2 ADRs (owner approved the plan on 28 December 2026)
+
+The design is in [voice-engine-v2/](voice-engine-v2/); progress and evidence in [voice-v2-progress.md](voice-v2-progress.md). Rollback for every row: the switch named there is off by default, and settings of version 1 are upgraded on read with nothing switched on.
+
+| ADR | Decision | Reason and limits |
+|---|---|---|
+| VOICE-V2-01 | The session stays native Swift and orchestration stays Rust. `ReadAloud` is the only owner of speech output; voice mode lends it its engine | No Pipecat or LiveKit runtime: their event and interruption patterns are enough. One owner means one voice at a time |
+| VOICE-V2-02 | Smart Turn v3.2 CPU (`f766f81d3cfdf7737ac64aad813d91bbfd56bf93`, SHA-256 `2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f`, BSD-2-Clause) runs inside the app, off by default. Features are computed in Swift as the upstream `WhisperFeatureExtractor(chunk_length=8)` does, and checked against it | The microphone never leaves the app. Without the model or with the switch off, 1.5 s of silence ends a turn; Push to talk is unaffected. Speech detection is energy based, not a model |
+| VOICE-V2-02b | ONNX Runtime is the `libonnxruntime.a` (1.28.2, MIT) that `sherpa-onnx` 1.13.8 already downloads, with the official C header and a small shim in `apps/macos/Sources/COnnx` | Microsoft's Swift package repository answered 404 on 28 December 2026. Cost: `cargo build` must run before `swift build`, and the path is Apple Silicon only |
+| VOICE-V2-03 | Existing per-segment `voice.synthesize` stays; segments are 60 to 180 characters and are rendered one ahead. No new streaming protocol | Nina returns whole segments, so frame events would add nothing |
+| VOICE-V2-05 | The Apple voice replaces a failing local voice only when the owner turned that on, and only for a whole utterance; a failure midway stops with a message | Never two voices in one sentence |
+| VOICE-V2-06 | Voice stays local: no cloud speech, no audio stored, diagnostics hold event names and milliseconds only | |
+| VOICE-V2-08 | Public distribution stays blocked (GPL espeak-ng, no Developer ID). The ChatGPT adapter is unchanged: the owner decided on 27 December 2026 (AGENTS.md) to use their subscription the way the Codex CLI signs in. It is unofficial and can stop working or get the account restricted; there is no retry and no fallback provider | Voice work does not depend on it and was tested with fake models |
+

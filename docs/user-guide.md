@@ -57,7 +57,19 @@ In Settings, **Profile** changes what is shown first: marketing and design hide 
 When you have settled what to do, say so ("fix, kerjakan"). The assistant writes a plan card you can edit; **Send to Claude** starts a Claude chat in that project with it. Nothing is sent without the click, and the project folder must already be trusted in **Chat**. While the card is open, Alena says when Claude needs your permission and when it has finished.
 
 ### Voice mode
-On the Assistant screen (Mode *Internal*, macOS 26 or later), click **Talk** or press ⇧⌘M. In the widget, **Talk** in the header opens the assistant and starts listening. Speak Indonesian, then press **Done**: the words appear in the message box, where you correct them and press **Send**. One turn lasts at most 30 seconds. To talk without touching anything, turn on **Talking sends by itself after a pause** in Settings > Voice: a 1.5 second pause sends the sentence, the answer is read aloud, and talking over it stops it. **Read the answer aloud as it arrives** reads answers to typed messages too. Sleep, screen lock and a changed audio device close the microphone. Without **Talk over the voice to stop it**, the microphone is shut while a reply plays; press **Interrupt** (⌘.) to stop it. The microphone also turns off after 8 seconds without a word (push-to-talk) or 5 minutes (hands-free). The first time, allow the microphone and download Apple's dictation model. Speech is turned into text on this Mac; only the text goes to the model. The microphone is off outside voice mode. For a more natural voice, download the Enhanced Indonesian voice in System Settings → Accessibility → Spoken Content → System voice → Manage voices; Alena uses the best one installed.
+On the Assistant screen (Mode *Internal*, macOS 26 or later), click **Talk** or press ⇧⌘M. In the widget, **Talk** in the header opens the assistant and starts listening. Speech is turned into text on this Mac; only the text goes to the model. The first time, allow the microphone and download Apple's dictation model. The microphone is off outside voice mode; sleep, screen lock and a changed audio device close it.
+
+**Conversation mode** (Settings > Voice):
+
+- **Push to talk** (default): speak, press **Done**, correct the text in the message box, press **Send**. One turn lasts at most 30 seconds.
+- **Review first**: a pause ends the turn by itself; the text appears in the message box for you to send.
+- **Hands-free**: a pause sends the turn, the answer is read aloud, and it listens again. A turn cut at the 30 second limit, or one where audio was lost, waits in the message box instead.
+
+A pause of 1.5 seconds ends a turn. **Judge pauses with Smart Turn (experimental)** instead listens for whether you have finished (install its 9 MB model first): it can end sooner, and waits up to 3 seconds when you sound unfinished.
+
+Without **Talk over the voice to stop it** (Hands-free only), the microphone is shut while a reply plays; press **Interrupt** (⌘.) to stop it. Talking over works only with built-in, USB or Bluetooth sound output. The microphone also turns off after 8 seconds without a word (5 minutes in hands-free).
+
+**Read the answer aloud as it arrives** reads answers to typed messages too. Only one voice plays at a time: a newer answer or the speaker button replaces what is playing. If the local voice fails you see a message; the Apple voice takes over only if you turned on **If the local voice fails, read with the Apple voice**. For a more natural Apple voice, download the Enhanced Indonesian voice in System Settings → Accessibility → Spoken Content → System voice → Manage voices; Alena uses the best one installed. **Diagnostics** in Settings > Voice lists timings only, never what was said.
 
 ## Claude chat
 Open **Agents → Claude chat**, or press **Chat** in the widget with a project selected. Claude Code must be installed and signed in.

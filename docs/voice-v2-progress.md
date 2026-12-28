@@ -23,7 +23,7 @@ Branch: `feat/voice-v2` dari `feat/voice-m4` (v1 belum di-push atau di-merge). C
 - [x] 5. Ucapan langkah ("sedang membaca file") lewat kebijakan bicara yang sama, tidak menumpuk dengan jawaban.
 - [x] 6. Progress dan batal unduhan model: `crates/voice/src/store.rs`, `voice.models.cancel` (masuk `CLI_DENIED` dan `contracts/tool-exclusions.json`), UI di Settings > Voice (G11).
 - [x] 7. Diagnostik waktu tanpa isi percakapan (G09).
-- [ ] 8. ADR: adapter ChatGPT tidak diubah, dasar keputusannya (G14).
+- [x] 8. ADR: adapter ChatGPT tidak diubah, dasar keputusannya (G14).
 
 ## M2: percakapan
 
