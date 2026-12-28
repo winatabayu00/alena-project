@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "enabled": false,
   "local_only": true,
   "locale": "id-ID",
@@ -9,13 +9,15 @@
     "stt_model_id": null,
     "rate": 1.0,
     "pause_ms": 180,
-    "expressiveness": null
+    "expressiveness": null,
+    "apple_fallback": false
   },
   "interaction": {
     "auto_read": false,
     "mic_mode": "off",
     "handsfree_auto_submit": false,
-    "barge_in": false
+    "barge_in": false,
+    "smart_turn": false
   },
   "privacy": {
     "persist_raw_audio": false,

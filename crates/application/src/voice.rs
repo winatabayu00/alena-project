@@ -42,8 +42,22 @@ async fn stored(ctx: &mut Ctx<'_>) -> Result<(Value, i64)> {
     let row = crate::system::setting(ctx, "voice").await?;
     Ok(match row.is_null() {
         true => (serde_json::from_str(DEFAULT).expect("embedded default"), 0),
-        false => (row["config"].clone(), row["revision"].as_i64().unwrap_or(0)),
+        false => (
+            upgrade(row["config"].clone()),
+            row["revision"].as_i64().unwrap_or(0),
+        ),
     })
+}
+
+/// Version 1 had no fallback or analyzer switch; both arrive off. It is stored as version 2 by the
+/// owner's next save.
+fn upgrade(mut config: Value) -> Value {
+    if config["schema_version"] == json!(1) {
+        config["schema_version"] = json!(2);
+        config["profile"]["apple_fallback"] = json!(false);
+        config["interaction"]["smart_turn"] = json!(false);
+    }
+    config
 }
 
 #[derive(Deserialize)]
@@ -250,5 +264,30 @@ impl App {
                 format!("unknown method {method}"),
             )),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_version_1_setting_upgrades_to_a_valid_one_with_nothing_switched_on() {
+        let mut old: Value = serde_json::from_str(DEFAULT).unwrap();
+        old["schema_version"] = json!(1);
+        old["profile"]
+            .as_object_mut()
+            .unwrap()
+            .remove("apple_fallback");
+        old["interaction"]
+            .as_object_mut()
+            .unwrap()
+            .remove("smart_turn");
+        old["enabled"] = json!(true);
+        let new = upgrade(old);
+        check(&new).unwrap();
+        assert_eq!(new["profile"]["apple_fallback"], json!(false));
+        assert_eq!(new["interaction"]["smart_turn"], json!(false));
+        assert_eq!(new["enabled"], json!(true));
     }
 }

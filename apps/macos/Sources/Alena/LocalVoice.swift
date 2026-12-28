@@ -16,6 +16,11 @@ struct VoiceSettings {
     var interaction: [String: Any] { config["interaction"] as? [String: Any] ?? [:] }
     var autoRead: Bool { interaction["auto_read"] as? Bool == true }
     var autoSubmit: Bool { interaction["handsfree_auto_submit"] as? Bool == true }
+    var bargeIn: Bool { interaction["barge_in"] as? Bool == true }
+    var smartTurn: Bool { interaction["smart_turn"] as? Bool == true }
+    var mode: String { interaction["mic_mode"] as? String ?? "off" }
+    var appleFallback: Bool { profile["apple_fallback"] as? Bool == true }
+    var bufferSeconds: Double { Double((config["resources"] as? [String: Any])?["max_audio_buffer_ms"] as? Int ?? 3000) / 1000 }
 
     @MainActor static func load(_ store: AppStore) async -> VoiceSettings? {
         guard let out = await store.peek("voice.settings.get", [:]),
@@ -32,9 +37,13 @@ struct VoiceSettings {
 
 /// One segment as samples from the local voice worker.
 @MainActor func synthesize(_ store: AppStore, _ text: String) async -> AVAudioPCMBuffer? {
+    let began = ContinuousClock.now
+    defer { VoiceTrace.note("synthesis", since: began) }
     guard let out = await store.raw("voice.synthesize", ["text": text]),
-          let rate = out["sample_rate"] as? Double,
-          let data = (out["pcm"] as? String).flatMap({ Data(base64Encoded: $0) }), data.count >= 2,
+          let rate = out["sample_rate"] as? Double, (8_000...48_000).contains(rate),
+          // 4 MiB of samples is under 5.6 MB of base64: refuse more before decoding it.
+          let encoded = out["pcm"] as? String, encoded.utf8.count <= 5_600_000,
+          let data = Data(base64Encoded: encoded), data.count >= 2, data.count % 2 == 0,
           let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1),
           let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(data.count / 2))
     else { return nil }
@@ -48,35 +57,87 @@ struct VoiceSettings {
     return buffer
 }
 
-/// Counts what the player still holds, so synthesis stays a little ahead and no more.
+/// Counts what the player still holds, in seconds and bytes, so synthesis stays a little ahead and no more.
 @MainActor final class PlayQueue {
-    private(set) var waiting = 0
+    /// The same ceiling as one reply of the voice worker.
+    static let maxBytes = 4 * 1024 * 1024
+    private(set) var seconds = 0.0
+    private(set) var bytes = 0
 
     func schedule(_ buffer: AVAudioPCMBuffer, on player: AVAudioPlayerNode) {
-        waiting += 1
+        let length = Double(buffer.frameLength) / buffer.format.sampleRate
+        let size = Int(buffer.frameLength) * Int(buffer.format.streamDescription.pointee.mBytesPerFrame)
+        add(length, size)
         player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
-            Task { @MainActor in self?.waiting -= 1 }
+            Task { @MainActor in self?.add(-length, -size) }
         }
     }
 
-    /// Returns false when `live` turned false while waiting.
-    func wait(below limit: Int, while live: () -> Bool) async -> Bool {
-        while waiting >= limit, live() { try? await Task.sleep(for: .milliseconds(50)) }
+    func add(_ length: Double, _ size: Int) {
+        seconds += length
+        bytes += size
+    }
+
+    /// Waits until less than `limit` seconds are queued. One segment may be longer than the limit;
+    /// the next is then held back until it has mostly played. False when `live` turned false.
+    func wait(below limit: Double, while live: () -> Bool) async -> Bool {
+        while seconds >= limit || bytes >= Self.maxBytes, live() { try? await Task.sleep(for: .milliseconds(50)) }
         return live()
     }
 }
 
-/// The speaker button: reads one reply or the Settings sample, and stops.
+/// Text in pieces no longer than the voice worker takes.
+func pieces(_ text: String, _ limit: Int = 400) -> [String] {
+    var out: [String] = []
+    var current = ""
+    for word in text.split(whereSeparator: \.isWhitespace) {
+        var word = String(word)
+        if !current.isEmpty, current.count + word.count + 1 > limit {
+            out.append(current)
+            current = ""
+        }
+        while word.count > limit {
+            out.append(String(word.prefix(limit)))
+            word = String(word.dropFirst(limit))
+        }
+        current += current.isEmpty ? word : " " + word
+    }
+    if !current.isEmpty { out.append(current) }
+    return out
+}
+
+/// Where speech comes out while a voice session holds the microphone: the session's own engine,
+/// so echo cancellation hears it.
+struct SpeechHost {
+    let player: AVAudioPlayerNode
+    let format: AVAudioFormat
+    let began: @MainActor () -> Void
+    let ended: @MainActor () -> Void
+}
+
+/// One utterance. Stopping it turns `live` off, so late audio from it is dropped everywhere.
+final class Utterance: @unchecked Sendable {
+    let generation: Int
+    var live = true
+    /// Set when the Apple voice has rendered its last buffer into the host.
+    var rendered = false
+    init(_ generation: Int) { self.generation = generation }
+}
+
+/// The only owner of speech output: the speaker button, auto-read, the Settings sample and voice
+/// mode all speak through here, so one voice plays at a time.
 @MainActor final class ReadAloud: ObservableObject {
     static let shared = ReadAloud()
-    /// The message id being read, or "preview".
+    /// The message id being read, "preview" or "voice".
     @Published private(set) var playing: String?
+    /// Why the last utterance was cut short or changed voice.
+    @Published private(set) var problem = ""
 
-    /// Raised on every stop, so late audio from an older request is dropped.
-    private var generation = 0
+    var host: SpeechHost? { willSet { stop() } }
+    private var current = Utterance(0)
     private var engine: AVAudioEngine?
     private var player: AVAudioPlayerNode?
-    private let apple = AVSpeechSynthesizer()
+    private var apple = AVSpeechSynthesizer()
 
     private init() { onAudioInterruption { [weak self] in self?.stop() } }
 
@@ -88,11 +149,15 @@ struct VoiceSettings {
         }
     }
 
-    func preview(_ store: AppStore, _ text: String) {
-        start(store, "preview") { [once = Box(false)] in
+    func preview(_ store: AppStore, _ text: String) { say(store, [text], as: "preview") }
+
+    func say(_ store: AppStore, _ segments: [String], as name: String = "voice") {
+        let segments = segments.flatMap { pieces($0) }
+        guard !segments.isEmpty else { return stop() }
+        start(store, name) { [once = Box(false)] in
             guard !once.v else { return nil }
             once.v = true
-            return [text]
+            return segments
         }
     }
 
@@ -128,58 +193,146 @@ struct VoiceSettings {
     }
 
     func stop() {
-        generation += 1
+        let began = ContinuousClock.now
+        current.live = false
+        current = Utterance(current.generation + 1)
+        apple.stopSpeaking(at: .immediate)
+        apple = AVSpeechSynthesizer()
         player?.stop()
         engine?.stop()
-        apple.stopSpeaking(at: .immediate)
-        (engine, player, playing) = (nil, nil, nil)
+        (engine, player) = (nil, nil)
+        guard playing != nil else { return }
+        playing = nil
+        host?.player.stop()
+        host?.ended()
+        VoiceTrace.note("stop", since: began)
     }
 
     private func start(_ store: AppStore, _ name: String, _ next: @escaping () async -> [String]?) {
         stop()
+        problem = ""
         playing = name
-        let mine = generation
+        host?.began()
+        let mine = current
         Task { await play(store, next, mine) }
     }
 
     /// Plays the batches `next` hands over until it returns nil or the owner stops.
-    private func play(_ store: AppStore, _ next: () async -> [String]?, _ mine: Int) async {
-        let live = { mine == self.generation }
+    private func play(_ store: AppStore, _ next: () async -> [String]?, _ mine: Utterance) async {
+        let began = ContinuousClock.now
+        let live = { mine.live }
         let settings = await VoiceSettings.load(store)
+        var local = settings?.local == true
         let pause = settings?.profile["pause_ms"] as? Int ?? 180
+        let ahead = settings?.bufferSeconds ?? 3
         let queue = PlayQueue()
+        var audible = false
+        func heard() {
+            if !audible { VoiceTrace.note("first_audio", since: began) }
+            audible = true
+        }
         while live(), let segments = await next() {
-            for text in segments where live() {
-                if settings?.local != true {
-                    let utterance = AVSpeechUtterance(string: text)
-                    utterance.voice = appleVoice()
-                    apple.speak(utterance)
-                    continue
-                }
-                guard await queue.wait(below: 3, while: live),
-                      let buffer = await synthesize(store, text), live() else { continue }
-                if engine == nil {
-                    let engine = AVAudioEngine()
-                    let player = AVAudioPlayerNode()
-                    engine.attach(player)
-                    engine.connect(player, to: engine.mainMixerNode, format: buffer.format)
-                    do { try engine.start() } catch {
-                        store.errorMessage = error.localizedDescription
+            var rest = segments[...]
+            while local, live(), let text = rest.first {
+                guard await queue.wait(below: ahead, while: live) else { break }
+                guard let buffer = await synthesize(store, text) else {
+                    guard live() else { break }
+                    VoiceTrace.note("synthesis_failed")
+                    // Never change voice in the middle of an utterance: the owner's fallback covers
+                    // one only from its start.
+                    guard !audible, settings?.appleFallback == true else {
+                        problem = L("The local voice failed. Try again.", "Suara lokal gagal. Coba lagi.")
                         return stop()
                     }
-                    player.play()
-                    (self.engine, self.player) = (engine, player)
+                    problem = L("The local voice failed; the Apple voice is reading.", "Suara lokal gagal; suara Apple yang membaca.")
+                    VoiceTrace.note("apple_fallback")
+                    local = false
+                    break
                 }
-                if let player {
+                guard live() else { break }
+                if let host {
+                    guard let converter = AVAudioConverter(from: buffer.format, to: host.format),
+                          let converted = convertAudio(buffer, with: converter, to: host.format) else { return stop() }
+                    host.player.play()
+                    queue.schedule(converted, on: host.player)
+                    if let gap = silence(pause, host.format) { queue.schedule(gap, on: host.player) }
+                } else {
+                    guard let player = output(store, buffer.format) else { return }
                     queue.schedule(buffer, on: player)
                     if let gap = silence(pause, buffer.format) { queue.schedule(gap, on: player) }
                 }
+                heard()
+                rest = rest.dropFirst()
+            }
+            guard !local, live(), !rest.isEmpty else { continue }
+            heard()
+            let utterance = AVSpeechUtterance(string: rest.joined(separator: " "))
+            utterance.voice = appleVoice()
+            if let host {
+                mine.rendered = false
+                host.player.play()
+                Self.render(utterance, with: apple, into: host, for: mine)
+                while live(), !mine.rendered { try? await Task.sleep(for: .milliseconds(50)) }
+            } else {
+                apple.speak(utterance)
             }
         }
-        while live(), apple.isSpeaking { try? await Task.sleep(for: .milliseconds(100)) }
-        _ = await queue.wait(below: 1, while: live)
+        while live(), apple.isSpeaking, host == nil { try? await Task.sleep(for: .milliseconds(100)) }
+        // The host hears about the end only once the last sample has really been played.
+        if let host, live(), let tail = silence(300, host.format) {
+            host.player.play()
+            queue.schedule(tail, on: host.player)
+        }
+        _ = await queue.wait(below: 0.001, while: live)
         if live() { stop() }
     }
+
+    private func output(_ store: AppStore, _ format: AVAudioFormat) -> AVAudioPlayerNode? {
+        if let player { return player }
+        let engine = AVAudioEngine()
+        let player = AVAudioPlayerNode()
+        engine.attach(player)
+        engine.connect(player, to: engine.mainMixerNode, format: format)
+        do { try engine.start() } catch {
+            store.errorMessage = error.localizedDescription
+            stop()
+            return nil
+        }
+        player.play()
+        (self.engine, self.player) = (engine, player)
+        return player
+    }
+
+    /// The Apple voice into the session's player, buffer by buffer, on the synthesizer's thread.
+    nonisolated private static func render(_ utterance: AVSpeechUtterance, with synthesizer: AVSpeechSynthesizer, into host: SpeechHost, for mine: Utterance) {
+        let (player, target) = (host.player, host.format)
+        var converter: AVAudioConverter?
+        synthesizer.write(utterance) { buffer in
+            guard mine.live, let pcm = buffer as? AVAudioPCMBuffer else { return }
+            // An empty buffer ends the utterance.
+            guard pcm.frameLength > 0 else { return mine.rendered = true }
+            if converter == nil { converter = AVAudioConverter(from: pcm.format, to: target) }
+            if let converter, let converted = convertAudio(pcm, with: converter, to: target) {
+                player.scheduleBuffer(converted)
+            }
+        }
+    }
+}
+
+func convertAudio(_ buffer: AVAudioPCMBuffer, with converter: AVAudioConverter, to target: AVAudioFormat) -> AVAudioPCMBuffer? {
+    let size = AVAudioFrameCount(Double(buffer.frameLength) * target.sampleRate / buffer.format.sampleRate) + 32
+    guard let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: size) else { return nil }
+    var used = false
+    converter.convert(to: out, error: nil) { _, status in
+        if used {
+            status.pointee = .noDataNow
+            return nil
+        }
+        used = true
+        status.pointee = .haveData
+        return buffer
+    }
+    return out
 }
 
 /// Sleep, screen lock and switching user end whatever is listening or speaking.
@@ -222,12 +375,21 @@ struct VoiceSection: View {
                 Toggle(L("Local voice (runs on this Mac)", "Suara lokal (diproses di Mac ini)"), isOn: flag(current, ["enabled"]))
                 ForEach(models.v.indices, id: \.self) { i in model(models.v[i], current) }
                 Toggle(L("Read the answer aloud as it arrives", "Bacakan jawaban saat tiba"), isOn: flag(current, ["interaction", "auto_read"]))
-                Toggle(L("Talking sends by itself after a pause", "Saat ngobrol, kirim sendiri setelah jeda"), isOn: handsfree(current))
+                Picker(L("Conversation mode", "Mode percakapan"), selection: conversationMode(current)) {
+                    Text(L("Push to talk", "Tekan untuk bicara")).tag("push_to_talk")
+                    Text(L("Review first", "Periksa dulu")).tag("review")
+                    Text(L("Hands-free", "Tanpa tangan")).tag("hands_free")
+                }
+                Text(current.autoSubmit
+                     ? L("Hands-free: what you say is sent by itself after a pause.", "Tanpa tangan: ucapanmu terkirim sendiri setelah jeda.")
+                     : L("What you say appears in the message box, and you send it.", "Ucapanmu muncul di kotak pesan, kamu yang mengirim."))
+                    .font(.caption).foregroundStyle(.secondary)
                 if current.autoSubmit {
                     Toggle(L("Talk over the voice to stop it", "Bicara untuk memotong suara"), isOn: flag(current, ["interaction", "barge_in"]))
+                    Text(L("Only with built-in, USB or Bluetooth sound output; the Interrupt button always works.",
+                           "Hanya dengan keluaran suara bawaan, USB, atau Bluetooth; tombol Potong selalu bisa dipakai."))
+                        .font(.caption).foregroundStyle(.secondary)
                 }
-                Text(L("Off: what you say appears in the message box, and you send it.", "Mati: ucapanmu muncul di kotak pesan, kamu yang mengirim."))
-                    .font(.caption).foregroundStyle(.secondary)
                 Text(L("Without a local voice, the built-in Apple voice reads. The assistant itself may still need the network.",
                        "Tanpa suara lokal, suara bawaan Apple yang membaca. Asisten sendiri tetap bisa butuh jaringan."))
                     .font(.caption).foregroundStyle(.secondary)
@@ -255,6 +417,12 @@ struct VoiceSection: View {
                 }
                 Text(L("This voice has one tone: emotion and pitch cannot be changed.", "Suara ini hanya punya satu nada: emosi dan pitch tidak bisa diubah."))
                     .font(.caption).foregroundStyle(.secondary)
+                Toggle(L("If the local voice fails, read with the Apple voice", "Kalau suara lokal gagal, baca dengan suara Apple"), isOn: flag(current, ["profile", "apple_fallback"]))
+                if !reader.problem.isEmpty { Text(verbatim: reader.problem).font(.caption).foregroundStyle(.red) }
+                DisclosureGroup(L("Diagnostics (timings only, in milliseconds)", "Diagnostik (hanya waktu, dalam milidetik)")) {
+                    Text(verbatim: VoiceTrace.lines.isEmpty ? L("Nothing recorded yet.", "Belum ada catatan.") : VoiceTrace.lines.suffix(20).joined(separator: "\n"))
+                        .font(.caption.monospaced()).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                }
                 HStack {
                     TextField(L("Sample text", "Contoh teks"), text: $sample.v).accessibilityLabel(L("Sample text", "Contoh teks"))
                     if reader.playing == "preview" {
@@ -308,10 +476,15 @@ struct VoiceSection: View {
         }, set: { on in save(current) { $0.set(path, on) } })
     }
 
-    /// The contract allows sending by itself only in hands-free mode.
-    private func handsfree(_ current: VoiceSettings) -> Binding<Bool> {
-        Binding(get: { current.autoSubmit }, set: { on in
-            save(current) { $0.set(["interaction", "mic_mode"], on ? "hands_free" : "off"); $0.set(["interaction", "handsfree_auto_submit"], on); if !on { $0.set(["interaction", "barge_in"], false) } }
+    /// Choosing hands-free is the owner's consent to send by itself; the contract allows that, and
+    /// talking over, only there.
+    private func conversationMode(_ current: VoiceSettings) -> Binding<String> {
+        Binding(get: { current.autoSubmit ? "hands_free" : current.mode == "review" ? "review" : "push_to_talk" }, set: { mode in
+            save(current) {
+                $0.set(["interaction", "mic_mode"], mode)
+                $0.set(["interaction", "handsfree_auto_submit"], mode == "hands_free")
+                if mode != "hands_free" { $0.set(["interaction", "barge_in"], false) }
+            }
         })
     }
 
