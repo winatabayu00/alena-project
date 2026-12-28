@@ -41,9 +41,13 @@ pub struct Model {
 
 impl Model {
     fn assets(&self) -> impl Iterator<Item = &Asset> {
-        [Some(&self.model), self.config.as_ref(), self.espeak.as_ref()]
-            .into_iter()
-            .flatten()
+        [
+            Some(&self.model),
+            self.config.as_ref(),
+            self.espeak.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
     }
 
     pub fn voice(&self) -> bool {
@@ -383,4 +387,19 @@ async fn download(asset: &Asset, target: &Path, received: &AtomicU64) -> Result<
             .map_err(io)?;
     }
     tokio::io::AsyncWriteExt::flush(&mut file).await.map_err(io)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_pins_are_whole() {
+        for m in [Model::nina(), Model::smart_turn()] {
+            for a in m.assets() {
+                assert_eq!(a.sha256.len(), 64, "{}", a.name);
+                assert!(a.url.starts_with("https://") && a.bytes > 0, "{}", a.name);
+            }
+        }
+    }
 }

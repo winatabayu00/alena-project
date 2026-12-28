@@ -349,6 +349,26 @@ mod tests {
         );
     }
 
+    /// Auto-read speaks all but the last segment of a reply being written, so those must not change.
+    #[test]
+    fn earlier_segments_stay_as_a_reply_grows() {
+        let reply = "Oke, saya cek dulu agendanya. Ada rapat jam 9:00 dengan tim, lalu review.\n\n\
+                     - Kirim laporan 3,5 GB ke server\n- Balas email dr. Budi, penting\n\n\
+                     Setelah itu kita bahas rencana minggu depan, termasuk anggaran Rp1.250.000. Selesai.";
+        let mut spoken: Vec<String> = Vec::new();
+        for (end, _) in reply.char_indices().filter(|(_, c)| *c == ' ') {
+            let mut now = speech(&reply[..end], "id-ID");
+            now.pop();
+            assert!(
+                now.len() >= spoken.len() && now[..spoken.len()] == spoken[..],
+                "{:?}: {spoken:?} then {now:?}",
+                &reply[..end]
+            );
+            spoken = now;
+        }
+        assert!(!spoken.is_empty());
+    }
+
     #[test]
     fn segments_are_bounded_ordered_and_complete() {
         let long = format!("Halo. {}selesai.", "kata, ".repeat(100));

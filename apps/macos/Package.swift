@@ -18,6 +18,6 @@ let package = Package(
         .target(name: "COnnx", exclude: ["ort/LICENSE"], cSettings: [.headerSearchPath("ort")],
                 linkerSettings: [.unsafeFlags(["-L\(onnx)"]), .linkedLibrary("onnxruntime"), .linkedLibrary("c++"), .linkedFramework("Foundation")]),
         .executableTarget(name: "Alena", dependencies: ["AlenaKit", "COnnx"]),
-        .testTarget(name: "AlenaTests", dependencies: ["Alena", "AlenaKit"]),
+        .testTarget(name: "AlenaTests", dependencies: ["Alena", "AlenaKit"], exclude: ["Fixtures"]),
     ]
 )
