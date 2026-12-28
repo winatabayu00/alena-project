@@ -366,7 +366,8 @@ struct VoiceSection: View {
     @StateObject private var settings = Box<VoiceSettings?>(nil)
     @StateObject private var models = Box<[[String: Any]]>([])
     @StateObject private var sample = Box("Hai, ini suara Alena. Hari ini kamu punya tiga agenda.")
-    @StateObject private var installing = Box(false)
+    /// The model this view asked to install, until the call returns.
+    @StateObject private var installing = Box<String?>(nil)
     @StateObject private var asking = Box<[String: Any]?>(nil)
 
     var body: some View {
@@ -374,6 +375,11 @@ struct VoiceSection: View {
             if let current = settings.v {
                 Toggle(L("Local voice (runs on this Mac)", "Suara lokal (diproses di Mac ini)"), isOn: flag(current, ["enabled"]))
                 ForEach(models.v.indices, id: \.self) { i in model(models.v[i], current) }
+                Toggle(L("Judge pauses with Smart Turn (experimental)", "Nilai jeda dengan Smart Turn (eksperimental)"), isOn: flag(current, ["interaction", "smart_turn"]))
+                    .disabled(!current.smartTurn && !models.v.contains { $0["kind"] as? String == "turn" && $0["installed"] as? Bool == true })
+                Text(L("For Review first and Hands-free: it listens for whether you have finished, on this Mac. Off or not installed: a pause of 1.5 seconds ends the turn.",
+                       "Untuk Periksa dulu dan Tanpa tangan: menilai di Mac ini apakah kamu sudah selesai bicara. Mati atau belum terpasang: jeda 1,5 detik mengakhiri giliran."))
+                    .font(.caption).foregroundStyle(.secondary)
                 Toggle(L("Read the answer aloud as it arrives", "Bacakan jawaban saat tiba"), isOn: flag(current, ["interaction", "auto_read"]))
                 Picker(L("Conversation mode", "Mode percakapan"), selection: conversationMode(current)) {
                     Text(L("Push to talk", "Tekan untuk bicara")).tag("push_to_talk")
@@ -439,8 +445,8 @@ struct VoiceSection: View {
             Button(L("Download", "Unduh")) { if let model = asking.v { install(model) } }
         } message: {
             let size = (asking.v?["bytes"] as? Int ?? 0) / 1_000_000
-            Text(verbatim: L("\(size) MB from huggingface.co and github.com, checked against pinned hashes. \(asking.v?["license"] as? String ?? "")",
-                             "\(size) MB dari huggingface.co dan github.com, dicek dengan hash yang dikunci. \(asking.v?["license"] as? String ?? "")"))
+            Text(verbatim: L("\(size) MB from huggingface.co (and github.com for a voice), checked against pinned hashes. \(asking.v?["license"] as? String ?? "")",
+                             "\(size) MB dari huggingface.co (dan github.com untuk suara), dicek dengan hash yang dikunci. \(asking.v?["license"] as? String ?? "")"))
         }
     }
 
@@ -452,16 +458,25 @@ struct VoiceSection: View {
                 Text(verbatim: model["license"] as? String ?? "").font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            if installing.v {
-                ProgressView().controlSize(.small)
-                Text(L("Downloading and checking…", "Mengunduh dan memeriksa…"))
+            if installing.v == id || model["received"] != nil {
+                ProgressView(value: min(1, Double(model["received"] as? Int ?? 0) / Double(max(1, model["bytes"] as? Int ?? 1)))) {
+                    Text(L("Downloading and checking…", "Mengunduh dan memeriksa…")).font(.caption)
+                }
+                .frame(width: 180)
+                Button(L("Cancel download", "Batalkan unduhan")) {
+                    Task { await store.send("voice.models.cancel", ["model_id": id]); await load() }
+                }
             } else if model["installed"] as? Bool != true {
-                Button(L("Install…", "Pasang…")) { asking.v = model }
+                Button(L("Install…", "Pasang…")) { asking.v = model }.disabled(installing.v != nil)
             } else if current.model == id {
                 Text(L("In use", "Dipakai")).foregroundStyle(.secondary)
                 Button(L("Stop using", "Lepas")) { save(current) { $0.set(["profile", "tts_model_id"], NSNull()) } }
             } else {
-                Button(L("Use", "Pakai")) { save(current) { $0.set(["profile", "tts_model_id"], id) } }
+                if model["kind"] as? String == "voice" {
+                    Button(L("Use", "Pakai")) { save(current) { $0.set(["profile", "tts_model_id"], id) } }
+                } else {
+                    Text(L("Installed", "Terpasang")).foregroundStyle(.secondary)
+                }
                 Button(L("Remove", "Hapus"), role: .destructive) {
                     Task { await store.send("voice.models.remove", ["model_id": id]); await load() }
                 }
@@ -500,10 +515,18 @@ struct VoiceSection: View {
 
     private func install(_ model: [String: Any]) {
         let id = model["id"] as? String ?? ""
-        installing.v = true
+        installing.v = id
         Task {
+            // The call returns when the download ends; meanwhile the list carries its progress.
+            let progress = Task {
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(500))
+                    await load()
+                }
+            }
             await store.send("voice.models.prepare", ["model_id": id, "consent": true])
-            installing.v = false
+            progress.cancel()
+            installing.v = nil
             await load()
         }
     }
