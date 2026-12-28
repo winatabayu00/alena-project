@@ -74,6 +74,8 @@ final class VoiceTests: XCTestCase {
         XCTAssertTrue(cut.allSatisfy { !$0.isEmpty && $0.count <= 400 })
         XCTAssertEqual(cut.joined().filter { $0 != " " }, text.filter { $0 != " " })
         XCTAssertEqual(pieces("  "), [])
+        let marks = pieces(String(repeating: "e\u{301}", count: 500))
+        XCTAssertTrue(marks.allSatisfy { $0.unicodeScalars.count <= 400 })
     }
 
     @MainActor func testSynthesisWaitsWhileEnoughAudioIsQueued() async {

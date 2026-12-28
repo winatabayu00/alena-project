@@ -90,15 +90,17 @@ struct VoiceSettings {
 func pieces(_ text: String, _ limit: Int = 400) -> [String] {
     var out: [String] = []
     var current = ""
+    // Counted in Unicode scalars, as the daemon counts.
+    func length(_ s: String) -> Int { s.unicodeScalars.count }
     for word in text.split(whereSeparator: \.isWhitespace) {
         var word = String(word)
-        if !current.isEmpty, current.count + word.count + 1 > limit {
+        if !current.isEmpty, length(current) + length(word) + 1 > limit {
             out.append(current)
             current = ""
         }
-        while word.count > limit {
-            out.append(String(word.prefix(limit)))
-            word = String(word.dropFirst(limit))
+        while length(word) > limit {
+            out.append(String(String.UnicodeScalarView(word.unicodeScalars.prefix(limit))))
+            word = String(String.UnicodeScalarView(word.unicodeScalars.dropFirst(limit)))
         }
         current += current.isEmpty ? word : " " + word
     }
@@ -272,7 +274,13 @@ final class Utterance: @unchecked Sendable {
                 mine.rendered = false
                 host.player.play()
                 Self.render(utterance, with: apple, into: host, for: mine)
-                while live(), !mine.rendered { try? await Task.sleep(for: .milliseconds(50)) }
+                // Rendering is faster than speech; a voice that never says it ended must not keep
+                // the microphone shut.
+                let deadline = ContinuousClock.now + .seconds(10 + utterance.speechString.count / 8)
+                while live(), !mine.rendered {
+                    guard ContinuousClock.now < deadline else { return stop() }
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
             } else {
                 apple.speak(utterance)
             }
@@ -308,12 +316,13 @@ final class Utterance: @unchecked Sendable {
         let (player, target) = (host.player, host.format)
         var converter: AVAudioConverter?
         synthesizer.write(utterance) { buffer in
-            guard mine.live, let pcm = buffer as? AVAudioPCMBuffer else { return }
+            guard let pcm = buffer as? AVAudioPCMBuffer else { return }
             // An empty buffer ends the utterance.
-            guard pcm.frameLength > 0 else { return mine.rendered = true }
+            guard pcm.frameLength > 0 else { return DispatchQueue.main.async { mine.rendered = true } }
             if converter == nil { converter = AVAudioConverter(from: pcm.format, to: target) }
             if let converter, let converted = convertAudio(pcm, with: converter, to: target) {
-                player.scheduleBuffer(converted)
+                // Checked and scheduled where `stop` runs, so nothing lands after a stop.
+                DispatchQueue.main.async { if mine.live { player.scheduleBuffer(converted) } }
             }
         }
     }

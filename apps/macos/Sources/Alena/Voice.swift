@@ -131,12 +131,15 @@ final class VoiceSession: ObservableObject {
     /// Apple's Indonesian dictation model, fetched only on the owner's click.
     func download() async {
         state = .preparing
+        let mine = epoch
         do {
             try await AssetInventory.assetInstallationRequest(supporting: [transcriber()])?.downloadAndInstall()
+            // Stopped meanwhile (closed, locked, asleep): the microphone stays shut.
+            guard mine == epoch else { return }
             state = .needsModel
             await start()
         } catch {
-            fail(error.localizedDescription)
+            if mine == epoch { fail(error.localizedDescription) }
         }
     }
 
@@ -277,7 +280,7 @@ final class VoiceSession: ObservableObject {
             partial = text
             // A stray sound makes a letter or two; a word after sustained sound is the owner talking.
             if text.trimmingCharacters(in: .whitespaces).count >= 3, now - sustainedAt < 1.5,
-               ReadAloud.shared.playing != nil {
+               ReadAloud.shared.playing != nil, canTalkOver {
                 VoiceTrace.note("barge_in")
                 ReadAloud.shared.stop()
             }
@@ -329,7 +332,7 @@ final class VoiceSession: ObservableObject {
 
     /// Ends a push-to-talk turn: hand over what was heard and close the microphone.
     func finish() async {
-        guard state == .listening else { return }
+        guard state == .listening, !finalizing else { return }
         limit?.cancel()
         let mine = epoch
         await flush(send: false)
@@ -360,13 +363,15 @@ final class VoiceSession: ObservableObject {
         if !sentence.isEmpty { onUtterance(sentence, send && !lost) }
     }
 
+    private var canTalkOver: Bool { bargeIn && echoCancelled && routeAllowsBargeIn(outputTransport()) }
+
     /// Replies play through the microphone's engine, so they can be cancelled out of it.
     private func host() -> SpeechHost? {
         guard let player else { return nil }
         return SpeechHost(player: player, format: Self.playback) { [weak self] in
             guard let self else { return }
             idle?.cancel()
-            if !(bargeIn && echoCancelled && routeAllowsBargeIn(outputTransport())) {
+            if !canTalkOver {
                 (gate.open, interruptible) = (false, true)
             }
         } ended: { [weak self] in
@@ -473,7 +478,7 @@ struct VoicePanel: View {
         if settings?.smartTurn == true {
             let models = await store.peek("voice.models.list", [:])?["items"] as? [[String: Any]] ?? []
             let path = models.first { $0["kind"] as? String == "turn" }?["path"] as? String
-            if let path, smartTurn.v?.path != path { smartTurn.v = SmartTurn(path: path) }
+            if let path, smartTurn.v?.path != path { smartTurn.v = await Task.detached { SmartTurn(path: path) }.value }
             if path == nil { smartTurn.v = nil }
         } else {
             smartTurn.v = nil
