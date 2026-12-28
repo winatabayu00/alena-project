@@ -124,30 +124,26 @@ impl VoiceEngine for Engine {
 
     async fn synthesize(&self, id: &str, text: &str, speed: f32) -> Result<(u32, Vec<u8>)> {
         let mut slot = self.worker.lock().await;
-        let alive = slot
-            .as_mut()
-            .is_some_and(|w| w.model == id && matches!(w.child.try_wait(), Ok(None)));
-        if !alive {
-            *slot = None;
-            *slot = Some(self.start(id)?);
-        }
-        let w = slot.as_mut().expect("just started");
-        match tokio::time::timeout(self.timeout, ask(w, text, speed)).await {
+        // The worker leaves the slot while it is asked and returns only after a whole reply. A
+        // cancelled or failed request drops it, which kills it, so no later request reads its bytes.
+        let alive = slot.take().and_then(|mut w| {
+            (w.model == id && matches!(w.child.try_wait(), Ok(None))).then_some(w)
+        });
+        let mut w = match alive {
+            Some(w) => w,
+            None => self.start(id)?,
+        };
+        match tokio::time::timeout(self.timeout, ask(&mut w, text, speed)).await {
             Ok(Some(audio)) => {
                 w.used = Instant::now();
+                *slot = Some(w);
                 Ok(audio)
             }
-            Ok(None) => {
-                *slot = None;
-                Err(fail(
-                    "VOICE_ENGINE_CRASHED",
-                    "the voice worker failed; try again",
-                ))
-            }
-            Err(_) => {
-                *slot = None;
-                Err(fail("VOICE_TIMEOUT", "the voice took too long"))
-            }
+            Ok(None) => Err(fail(
+                "VOICE_ENGINE_CRASHED",
+                "the voice worker failed; try again",
+            )),
+            Err(_) => Err(fail("VOICE_TIMEOUT", "the voice took too long")),
         }
     }
 

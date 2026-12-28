@@ -16,7 +16,7 @@ Branch: `feat/voice-v2` dari `feat/voice-m4` (v1 belum di-push atau di-merge). C
 
 ## M1: stabilisasi
 
-- [ ] 1. `crates/voice/src/worker.rs`: permintaan yang dibatalkan di tengah jalan meninggalkan balasan lama di pipa, sehingga permintaan berikutnya bisa menerima audio yang salah. Keluarkan worker dari slot, kembalikan hanya kalau sukses (G02).
+- [x] 1. `crates/voice/src/worker.rs`: permintaan yang dibatalkan di tengah jalan meninggalkan balasan lama di pipa, sehingga permintaan berikutnya bisa menerima audio yang salah. Keluarkan worker dari slot, kembalikan hanya kalau sukses (G02).
 - [ ] 2. Satu pemilik keluaran suara: gabungkan pemutaran `VoiceSession` (`apps/macos/Sources/Alena/Voice.swift`) dan `ReadAloud` (`LocalVoice.swift`) dengan satu nomor generation; callback STT lama diabaikan (G01, G03, G16).
 - [ ] 3. Tidak ada pindah diam-diam ke suara Apple di tengah kalimat. Fallback jadi opsi eksplisit, default mati. Skema setting naik versi (`contracts/voice-config.*`) dengan migrasi di `crates/application/src/voice.rs` (G04).
 - [ ] 4. Batas antrean dalam detik dan byte; buffer mic dibatasi (G08).
