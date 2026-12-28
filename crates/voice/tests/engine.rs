@@ -42,8 +42,9 @@ fn source(dir: &Path) -> Model {
         locale: "id-ID".into(),
         license: "none".into(),
         model: asset(dir, "m.onnx"),
-        config: asset(dir, "m.json"),
-        espeak: asset(dir, "e.tar.bz2"),
+        config: Some(asset(dir, "m.json")),
+        espeak: Some(asset(dir, "e.tar.bz2")),
+        capabilities: Default::default(),
     }
 }
 
@@ -148,4 +149,58 @@ async fn a_crashing_hanging_or_oversized_worker_is_contained() {
         let out = e.synthesize("fake", "halo", 1.0).await.unwrap_err();
         assert!(out.message.contains(reason), "{body}: {out:?}");
     }
+}
+
+#[tokio::test]
+async fn a_cancelled_request_never_hands_its_audio_to_the_next() {
+    let s = setup();
+    // The first worker answers late; a worker started afterwards answers at once with other bytes.
+    let body = format!(
+        "if [ ! -e {flag} ]; then : > {flag}; read -r a; /bin/sleep 1; echo '{{\"sample_rate\":22050,\"bytes\":4}}'; printf 'old!'; fi\n\
+         while read -r line; do echo '{{\"sample_rate\":22050,\"bytes\":4}}'; printf 'new!'; done",
+        flag = s.dir.join("seen").display()
+    );
+    let e = engine(&s, &body);
+    e.prepare("fake", Some(&s.from)).await.unwrap();
+    // Cancelled only once the worker has the request, however long it took to start.
+    let asked = async {
+        while !s.dir.join("seen").exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    tokio::select! {
+        out = e.synthesize("fake", "satu", 1.0) => panic!("answered before the cancel: {out:?}"),
+        () = asked => {}
+    }
+    let (_, pcm) = e.synthesize("fake", "dua", 1.0).await.unwrap();
+    assert_eq!(pcm, b"new!");
+}
+
+#[tokio::test]
+async fn a_turn_model_is_one_verified_file_and_is_never_used_as_a_voice() {
+    let mut s = setup();
+    s.model.id = "turn".into();
+    s.model.config = None;
+    s.model.espeak = None;
+    let e = engine(&s, GOOD);
+    e.prepare("turn", Some(&s.from)).await.unwrap();
+    let item = &e.models().await[0];
+    assert_eq!(item["kind"], "turn");
+    let path = item["path"].as_str().unwrap().to_string();
+    assert_eq!(std::fs::read(&path).unwrap(), b"weights");
+    assert!(e.synthesize("turn", "halo", 1.0).await.is_err());
+    // A changed file is moved aside and no path is handed out.
+    std::fs::write(&path, b"tampered").unwrap();
+    assert!(e.models().await[0].get("path").is_none());
+}
+
+#[tokio::test]
+async fn cancelling_a_download_that_is_not_running_changes_nothing() {
+    let s = setup();
+    let e = engine(&s, GOOD);
+    e.cancel("fake").await;
+    e.prepare("fake", Some(&s.from)).await.unwrap();
+    e.cancel("fake").await;
+    assert_eq!(e.models().await[0]["installed"], true);
 }

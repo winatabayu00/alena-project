@@ -24,7 +24,30 @@ Blueprint: [voice-engine/](voice-engine/). Decisions: [12-decisions-and-referenc
 
 - Settings live in the existing `settings` table under `voice`; no new migration.
 - No `voice.stop`, `voice.preview` or `voice.models.activate`: playback is stopped in the app, the sample uses `voice.synthesize`, and choosing a voice is a settings update.
-- Model downloads run inside one call with an indeterminate progress indicator; they cannot be cancelled.
+- Model downloads run inside one call; since v2 they show bytes received and can be cancelled (`voice.models.cancel`).
+
+## Voice engine v2 gaps (design: [voice-engine-v2/](voice-engine-v2/))
+
+"Tested" means automated tests or a measurement. Nothing here was tried with a microphone or speakers.
+
+| Gap | What changed | State |
+|---|---|---|
+| G01, G16 | One owner of speech output with a generation per utterance; work of an earlier mic session is ignored | Built; not tested on a device |
+| G02 | A cancelled or failed synthesis kills the worker; it is reused only after a whole reply | Tested |
+| G03 | Stop invalidates first; late audio is dropped. The daemon finishes a running segment (no mid-segment cancel) | Built |
+| G04 | No silent change to the Apple voice; an explicit switch, whole utterances only | Built; settings v2 upgrade tested |
+| G05 | Push to talk, Review first, Hands-free; each turn handed over once | Turn rules tested; recogniser behaviour not |
+| G06 | Smart Turn v3.2 in the app, off by default | Features and output match the upstream analyzer; Indonesian accuracy not measured |
+| G07 | Segments of 60 to 180 characters that stay stable as a reply grows | Tested |
+| G08 | Playback queue bounded in seconds and bytes, microphone stream bounded, PCM checked before decoding | Partly tested |
+| G09 | Timing-only diagnostics in Settings > Voice | Built |
+| G10 | Conversational wording in assistant prompt v2 | Not judged by a listener |
+| G11 | Download progress and cancel | Built; cancelling a real download not tried |
+| G12 | Talk-over needs sustained sound plus words, and a built-in, USB or Bluetooth output | Route rule tested; echo and false triggers not |
+| G13 | Third-party list updated; public distribution still blocked (GPL) | Open |
+| G14 | ChatGPT adapter unchanged, recorded in ADR VOICE-V2-08 | Owner decision |
+| G15 | VoxCPM2 4-bit and 8-bit measured | NO-GO: too slow and too large for this Mac |
+| G17 | Latency and listening on the real app | NOT RUN |
 
 ## For the owner to check (BLOCKED until tried)
 
@@ -36,4 +59,7 @@ Blueprint: [voice-engine/](voice-engine/). Decisions: [12-decisions-and-referenc
 - [ ] Sleep and screen lock close the microphone.
 - [ ] A real ChatGPT or Claude reply starts being read before it is finished.
 - [ ] VoiceOver on the new controls.
+- [ ] Review first and Hands-free with Indonesian pauses and "eee", Smart Turn off and on.
+- [ ] Stop is heard as immediate; the speaker button during voice mode plays one voice only.
+- [ ] Cancel a model download halfway, then install again.
 - [ ] Notarization and public distribution (needs a Developer ID and a licence review).

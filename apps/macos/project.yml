@@ -17,6 +17,8 @@ targets:
     dependencies:
       - package: AlenaPackage
         product: AlenaKit
+      - package: AlenaPackage
+        product: COnnx
     settings:
       GENERATE_INFOPLIST_FILE: YES
       PRODUCT_BUNDLE_IDENTIFIER: app.alena.Alena.uitest

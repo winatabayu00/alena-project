@@ -97,6 +97,7 @@ async fn only_the_owner_app_may_use_voice() {
         for method in [
             "voice.settings.update",
             "voice.models.prepare",
+            "voice.models.cancel",
             "voice.speak",
             "voice.synthesize",
         ] {

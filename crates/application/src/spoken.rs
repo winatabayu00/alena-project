@@ -2,9 +2,10 @@
 //! this may drop markup and spell out figures, never change a fact, a status or a negation.
 //! Anything it cannot read for certain is left as written.
 
-/// Longest piece handed to the voice in one go.
-pub const MAX_SEGMENT: usize = 240;
-const MIN_SEGMENT: usize = 25;
+/// Pieces handed to the voice are about one or two sentences: long enough to sound natural, short
+/// enough to start soon and stop fast.
+pub const MAX_SEGMENT: usize = 180;
+const MIN_SEGMENT: usize = 60;
 const ON_SCREEN: &str = "Detailnya ada di layar.";
 
 /// Markdown to plain sentences. Code and tables are not read.
@@ -229,7 +230,8 @@ fn normalize(text: &str) -> String {
     out.join(" ")
 }
 
-/// Sentences, joined when tiny and cut at a clause or word when long.
+/// Sentences, joined when short and cut at a clause or word when long. A segment depends only on the
+/// text before its end, so the segments of a reply still being written do not change as it grows.
 pub fn segments(text: &str) -> Vec<String> {
     let mut sentences: Vec<String> = Vec::new();
     let mut current = String::new();
@@ -345,6 +347,26 @@ mod tests {
             out.contains("Selesai laporan") && out.contains(ON_SCREEN),
             "{out}"
         );
+    }
+
+    /// Auto-read speaks all but the last segment of a reply being written, so those must not change.
+    #[test]
+    fn earlier_segments_stay_as_a_reply_grows() {
+        let reply = "Oke, saya cek dulu agendanya. Ada rapat jam 9:00 dengan tim, lalu review.\n\n\
+                     - Kirim laporan 3,5 GB ke server\n- Balas email dr. Budi, penting\n\n\
+                     Setelah itu kita bahas rencana minggu depan, termasuk anggaran Rp1.250.000. Selesai.";
+        let mut spoken: Vec<String> = Vec::new();
+        for (end, _) in reply.char_indices().filter(|(_, c)| *c == ' ') {
+            let mut now = speech(&reply[..end], "id-ID");
+            now.pop();
+            assert!(
+                now.len() >= spoken.len() && now[..spoken.len()] == spoken[..],
+                "{:?}: {spoken:?} then {now:?}",
+                &reply[..end]
+            );
+            spoken = now;
+        }
+        assert!(!spoken.is_empty());
     }
 
     #[test]

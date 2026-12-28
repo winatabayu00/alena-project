@@ -22,6 +22,8 @@ pub trait VoiceEngine: Send + Sync {
     /// Download (or copy from `from_dir`) the pinned files and verify them.
     async fn prepare(&self, id: &str, from_dir: Option<&str>) -> Result<()>;
     async fn remove(&self, id: &str) -> Result<()>;
+    /// Stop a running download of this model; nothing installed is touched.
+    async fn cancel(&self, _id: &str) {}
     /// Mono s16le PCM and its sample rate.
     async fn synthesize(&self, id: &str, text: &str, speed: f32) -> Result<(u32, Vec<u8>)>;
     /// Unload an idle worker.
@@ -42,8 +44,22 @@ async fn stored(ctx: &mut Ctx<'_>) -> Result<(Value, i64)> {
     let row = crate::system::setting(ctx, "voice").await?;
     Ok(match row.is_null() {
         true => (serde_json::from_str(DEFAULT).expect("embedded default"), 0),
-        false => (row["config"].clone(), row["revision"].as_i64().unwrap_or(0)),
+        false => (
+            upgrade(row["config"].clone()),
+            row["revision"].as_i64().unwrap_or(0),
+        ),
     })
+}
+
+/// Version 1 had no fallback or analyzer switch; both arrive off. It is stored as version 2 by the
+/// owner's next save.
+fn upgrade(mut config: Value) -> Value {
+    if config["schema_version"] == json!(1) {
+        config["schema_version"] = json!(2);
+        config["profile"]["apple_fallback"] = json!(false);
+        config["interaction"]["smart_turn"] = json!(false);
+    }
+    config
 }
 
 #[derive(Deserialize)]
@@ -158,6 +174,11 @@ impl App {
                     .await?;
                 Ok(json!({ "installed": p.model_id }))
             }
+            "voice.models.cancel" => {
+                let p: ModelId = params(p)?;
+                self.engine()?.cancel(&p.model_id).await;
+                Ok(json!({ "cancelled": p.model_id }))
+            }
             "voice.models.remove" => {
                 let p: ModelId = params(p)?;
                 if self.voice_config(actor).await?["profile"]["tts_model_id"] == json!(p.model_id) {
@@ -175,11 +196,18 @@ impl App {
                 let ready = models.iter().any(|m| {
                     m["installed"] == json!(true) && m["id"] == config["profile"]["tts_model_id"]
                 });
-                Ok(json!({
-                    "version": 1, "local_only": true,
-                    "tts": { "ready": ready, "model_id": config["profile"]["tts_model_id"],
-                             "rate": true, "emotion": false, "pitch": false },
-                }))
+                let mut tts =
+                    json!({ "ready": ready, "model_id": config["profile"]["tts_model_id"] });
+                // Only what the chosen voice can really do.
+                if let Some(model) = models
+                    .iter()
+                    .find(|m| m["id"] == config["profile"]["tts_model_id"])
+                {
+                    for name in ["rate", "emotion", "pitch", "streaming"] {
+                        tts[name] = model["capabilities"][name].clone();
+                    }
+                }
+                Ok(json!({ "version": 1, "local_only": true, "tts": tts }))
             }
             // The reply is looked up here, so only a committed, visible answer can be read.
             "voice.speak" => {
@@ -250,5 +278,30 @@ impl App {
                 format!("unknown method {method}"),
             )),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_version_1_setting_upgrades_to_a_valid_one_with_nothing_switched_on() {
+        let mut old: Value = serde_json::from_str(DEFAULT).unwrap();
+        old["schema_version"] = json!(1);
+        old["profile"]
+            .as_object_mut()
+            .unwrap()
+            .remove("apple_fallback");
+        old["interaction"]
+            .as_object_mut()
+            .unwrap()
+            .remove("smart_turn");
+        old["enabled"] = json!(true);
+        let new = upgrade(old);
+        check(&new).unwrap();
+        assert_eq!(new["profile"]["apple_fallback"], json!(false));
+        assert_eq!(new["interaction"]["smart_turn"], json!(false));
+        assert_eq!(new["enabled"], json!(true));
     }
 }

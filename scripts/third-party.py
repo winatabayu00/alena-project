@@ -19,7 +19,9 @@ Licences as published upstream, not re-audited.
 | piper-phonemize, PortAudio | MIT |
 | KissFFT | BSD-3-Clause |
 
-The voice model is not in this bundle; its licence is shown before it is downloaded.
+The app itself links the same ONNX Runtime (MIT) to run Smart Turn (BSD-2-Clause).
+
+The voice and turn models are not in this bundle; each licence is shown before its download.
 
 ## Rust packages (versions locked in Cargo.lock)
 """

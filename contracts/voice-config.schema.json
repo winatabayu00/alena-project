@@ -1,34 +1,36 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "AlenaVoiceConfigV1",
+  "title": "AlenaVoiceConfigV2",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version","enabled","local_only","locale","profile","interaction","privacy","resources"],
   "properties": {
-    "schema_version": {"const": 1},
+    "schema_version": {"const": 2},
     "enabled": {"type":"boolean"},
     "local_only": {"const":true},
     "locale": {"enum":["id-ID","en-US"]},
     "profile": {
       "type":"object","additionalProperties":false,
-      "required":["preset","tts_model_id","stt_model_id","rate","pause_ms"],
+      "required":["preset","tts_model_id","stt_model_id","rate","pause_ms","apple_fallback"],
       "properties":{
         "preset":{"enum":["friendly","professional","calm","playful"]},
         "tts_model_id":{"type":["string","null"],"minLength":1,"maxLength":128,"pattern":"^[a-zA-Z0-9._-]+$"},
         "stt_model_id":{"type":["string","null"],"minLength":1,"maxLength":128,"pattern":"^[a-zA-Z0-9._-]+$"},
         "rate":{"type":"number","minimum":0.7,"maximum":1.3},
         "pause_ms":{"type":"integer","minimum":0,"maximum":1000},
-        "expressiveness":{"type":["number","null"],"minimum":0,"maximum":1}
+        "expressiveness":{"type":["number","null"],"minimum":0,"maximum":1},
+        "apple_fallback":{"type":"boolean"}
       }
     },
     "interaction":{
       "type":"object","additionalProperties":false,
-      "required":["auto_read","mic_mode","handsfree_auto_submit","barge_in"],
+      "required":["auto_read","mic_mode","handsfree_auto_submit","barge_in","smart_turn"],
       "properties":{
         "auto_read":{"type":"boolean"},
-        "mic_mode":{"enum":["off","push_to_talk","hands_free"]},
+        "mic_mode":{"enum":["off","push_to_talk","review","hands_free"]},
         "handsfree_auto_submit":{"type":"boolean"},
-        "barge_in":{"type":"boolean"}
+        "barge_in":{"type":"boolean"},
+        "smart_turn":{"type":"boolean"}
       },
       "allOf":[{"if":{"properties":{"mic_mode":{"const":"hands_free"}},"required":["mic_mode"]},"else":{"properties":{"handsfree_auto_submit":{"const":false},"barge_in":{"const":false}}}}]
     },
