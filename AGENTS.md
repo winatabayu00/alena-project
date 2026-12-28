@@ -46,6 +46,11 @@ Never allow tool approval, credential access, arbitrary command execution, arbit
 - Owner decision, 27 December 2026: the internal assistant may read the files of a project, only after the owner allows that project on the Assistant screen. Read only (`repo_list`, `repo_search`, `repo_read`, `repo_git`): files Git ignores and files that usually hold credentials are refused, what it reads goes to the model provider, and every step is shown to the owner. These tools are not in the Tool Registry or MCP: no other actor gets them.
 - Separate attention alerts from actionable approvals. Redact secrets. Never route approval to active pane or fallback session.
 
+## 5a. Voice (ADRs AV-ADR*, docs/voice-status.md)
+- Speech is input text, never authority: no spoken word approves, deletes, dispatches or changes a permission. `voice.*` is excluded from the Tool Registry and denied to the CLI.
+- Raw audio is never stored or sent through the daemon; only committed or visible reply text is synthesized.
+- The voice worker links GPL espeak-ng: own use only, no public distribution without a licence review.
+
 ## 6. Definition of done
 - Code builds and all relevant tests pass; unit + integration + targeted native e2e where possible. Record exact commands and results; untested Mac behavior is a blocker for release, not a pass.
 - Data persisted; restart / disconnected / denied / stale / invalid inputs handled; migrations verified.

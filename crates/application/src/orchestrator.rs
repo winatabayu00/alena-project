@@ -140,6 +140,8 @@ impl App {
             tools: specs,
         })?;
 
+        session.listen(self.partials.sink(message_id));
+
         let mut results = vec![];
         let mut previous: Option<String> = None;
         for turn in 0..=max_steps {
@@ -153,6 +155,7 @@ impl App {
             if live.is_empty() {
                 return Err(ProviderError::Failed("cancelled".into()));
             }
+            self.partials.restart(message_id);
             match session.step(results).await? {
                 Step::Reply(text) => return Ok(redact(&text)),
                 Step::Tools(calls) if turn < max_steps => {

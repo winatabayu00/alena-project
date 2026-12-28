@@ -185,22 +185,33 @@ impl App {
             "voice.speak" => {
                 let p: Speak = params(p)?;
                 let config = self.voice_config(actor).await?;
+                // While a reply is being written, the owner message it answers stands for it.
+                let partial = self.partials.get(&p.message_id);
+                let senders = match partial {
+                    Some(_) => "('owner')",
+                    None => "('assistant','agent')",
+                };
                 let content = {
                     let db = self.db.read().await;
                     let mut c = db.pool.acquire().await.map_err(alena_storage::db_err)?;
                     one(
                         &mut c,
                         "message",
-                        "SELECT content FROM messages WHERE id=? AND conversation_id=? \
-                         AND sender_kind IN ('assistant','agent') AND status IN ('sent','received')",
+                        &format!(
+                            "SELECT content FROM messages WHERE id=? AND conversation_id=? \
+                             AND sender_kind IN {senders} AND status IN ('queued','sent','received')"
+                        ),
                         &[json!(p.message_id), json!(p.conversation_id)],
                     )
                     .await?
                 };
                 let locale = config["locale"].as_str().unwrap_or("id-ID");
+                let done = partial.is_none();
+                let text = partial.unwrap_or_else(|| content.s("content").to_string());
                 Ok(json!({
-                    "segments": crate::spoken::speech(content.s("content"), locale),
+                    "segments": crate::spoken::speech(&text, locale),
                     "pause_ms": config["profile"]["pause_ms"],
+                    "final": done,
                 }))
             }
             "voice.synthesize" => {

@@ -217,6 +217,8 @@ public struct Message: Decodable, Identifiable, Sendable {
     public let error: String?
     /// What the assistant did while answering this owner message.
     public let steps: [AssistantStep]?
+    /// The reply being written, while this owner message is being answered.
+    public let partial: String?
 }
 
 public struct AssistantStep: Decodable, Hashable, Sendable {

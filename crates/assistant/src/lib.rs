@@ -10,8 +10,8 @@ use chatgpt::ChatGpt;
 use alena_application::provider::*;
 use alena_domain::{AppError, Code, Result};
 use anthropic::types::beta::messages::{
-    BetaContentBlock, BetaMessageParam, BetaStopReason, BetaTool, BetaToolInputSchema,
-    BetaToolResultBlockParam, MessageCreateParams,
+    BetaContentBlock, BetaContentBlockDelta, BetaMessageParam, BetaMessageStreamEvent,
+    BetaStopReason, BetaTool, BetaToolInputSchema, BetaToolResultBlockParam, MessageCreateParams,
 };
 use anthropic::{CallError, Client, ClientBuilder};
 use async_trait::async_trait;
@@ -19,7 +19,7 @@ use std::time::Duration;
 
 /// Overridable through the `assistant_provider` setting.
 const DEFAULT_MODEL: &str = "claude-opus-5-6";
-/// shortcut: non-streaming keeps replies well inside the 120 s limit; stream if answers get longer.
+/// shortcut: a reply longer than this is cut off and says so.
 const MAX_TOKENS: i64 = 8000;
 
 #[cfg(target_os = "macos")]
@@ -154,6 +154,7 @@ impl AssistantProvider for Claude {
             client,
             params,
             model,
+            on_text: None,
         }))
     }
 
@@ -212,10 +213,15 @@ struct Chat {
     client: Client,
     params: MessageCreateParams,
     model: String,
+    on_text: Option<Sink>,
 }
 
 #[async_trait]
 impl Session for Chat {
+    fn listen(&mut self, on_text: Sink) {
+        self.on_text = Some(on_text);
+    }
+
     async fn step(&mut self, results: Vec<ToolOutput>) -> std::result::Result<Step, ProviderError> {
         if !results.is_empty() {
             let blocks: Vec<BetaToolResultBlockParam> = results
@@ -231,11 +237,12 @@ impl Session for Chat {
                 .clone()
                 .add_message(BetaMessageParam::user(blocks));
         }
-        let mut reply = self
+        let mut stream = self
             .client
             .beta()
             .messages()
-            .create(&self.params)
+            .create_stream(&self.params)
+            .accumulate()
             .await
             .map_err(|e| match e {
                 CallError::Api(e) => {
@@ -244,6 +251,17 @@ impl Session for Chat {
                 CallError::Request(e) => ProviderError::Failed(format!("request rejected: {e}")),
                 other => ProviderError::Unknown(format!("no complete response: {other}")),
             })?;
+        let broken = |e| ProviderError::Unknown(format!("no complete response: {e}"));
+        while let Some(event) = stream.try_next().await.map_err(broken)? {
+            if let (BetaMessageStreamEvent::ContentBlockDelta(e), Some(sink)) =
+                (event, &self.on_text)
+            {
+                if let BetaContentBlockDelta::Text(t) = e.delta {
+                    sink(&t.text);
+                }
+            }
+        }
+        let mut reply = stream.final_message().await.map_err(broken)?;
         reply
             .content
             .retain(|b| !matches!(b, BetaContentBlock::Text(t) if t.text.is_empty()));

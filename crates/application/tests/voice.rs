@@ -113,3 +113,47 @@ async fn only_the_owner_app_may_use_voice() {
     .await;
     assert_eq!(e.unwrap_err().code, Code::NotFound);
 }
+
+#[tokio::test]
+async fn a_reply_can_be_read_while_it_is_being_written() {
+    let h = Harness::new().await;
+    let w = h.workspace("Stream").await;
+    h.ok(
+        "settings.update",
+        json!({ "key": "assistant_mode", "value": "internal" }),
+    )
+    .await;
+    let go = std::sync::Arc::new(tokio::sync::Notify::new());
+    h.model.lock().unwrap().stream = Some((
+        "Tugas sudah dicatat. token=ghp_abcdefghijklmnop1234 aman. Sisanya belum".into(),
+        go.clone(),
+    ));
+    let sent = h
+        .ok(
+            "assistant.message",
+            json!({ "workspace_id": w, "message": "hi" }),
+        )
+        .await;
+    let ask = json!({ "conversation_id": sent["conversation_id"] });
+    let running = h
+        .tick_until("conversations.get", ask.clone(), |v| {
+            v["messages"][0]["partial"].is_string()
+        })
+        .await;
+    let partial = running["messages"][0]["partial"].as_str().unwrap();
+    assert!(partial.starts_with("Tugas sudah dicatat."), "{partial}");
+    assert!(!partial.contains("ghp_abc"), "{partial}");
+    assert!(!partial.contains("Sisanya"), "{partial}");
+    let speak = json!({ "conversation_id": sent["conversation_id"], "message_id": sent["id"] });
+    let early = h.ok("voice.speak", speak.clone()).await;
+    assert_eq!(early["final"], false);
+    assert!(!early["segments"].as_array().unwrap().is_empty());
+
+    go.notify_one();
+    h.tick_until("conversations.get", ask, |v| {
+        v["messages"].as_array().unwrap().len() == 2 && v["messages"][0]["partial"].is_null()
+    })
+    .await;
+    let late = h.err(&h.ui, "voice.speak", speak).await;
+    assert_eq!(late, alena_domain::Code::NotFound);
+}
