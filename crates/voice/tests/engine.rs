@@ -42,8 +42,9 @@ fn source(dir: &Path) -> Model {
         locale: "id-ID".into(),
         license: "none".into(),
         model: asset(dir, "m.onnx"),
-        config: asset(dir, "m.json"),
-        espeak: asset(dir, "e.tar.bz2"),
+        config: Some(asset(dir, "m.json")),
+        espeak: Some(asset(dir, "e.tar.bz2")),
+        capabilities: Default::default(),
     }
 }
 

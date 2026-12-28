@@ -4,6 +4,7 @@ use crate::fail;
 use alena_domain::Result;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Clone)]
 pub struct Asset {
@@ -11,6 +12,16 @@ pub struct Asset {
     pub url: String,
     pub sha256: String,
     pub bytes: u64,
+}
+
+/// What a model can really do; Settings offers nothing else.
+#[derive(Clone, Copy, Default, serde::Serialize)]
+pub struct Capabilities {
+    pub rate: bool,
+    pub emotion: bool,
+    pub pitch: bool,
+    /// Sound before the whole segment is rendered.
+    pub streaming: bool,
 }
 
 #[derive(Clone)]
@@ -21,14 +32,50 @@ pub struct Model {
     pub locale: String,
     pub license: String,
     pub model: Asset,
-    pub config: Asset,
+    /// A voice has a config and phoneme data; a turn analyzer is the model file alone.
+    pub config: Option<Asset>,
     /// The espeak-ng phoneme data, as a `.tar.bz2`.
-    pub espeak: Asset,
+    pub espeak: Option<Asset>,
+    pub capabilities: Capabilities,
 }
 
 impl Model {
-    fn assets(&self) -> [&Asset; 3] {
-        [&self.model, &self.config, &self.espeak]
+    fn assets(&self) -> impl Iterator<Item = &Asset> {
+        [Some(&self.model), self.config.as_ref(), self.espeak.as_ref()]
+            .into_iter()
+            .flatten()
+    }
+
+    pub fn voice(&self) -> bool {
+        self.config.is_some()
+    }
+
+    pub fn bytes(&self) -> u64 {
+        self.assets().map(|a| a.bytes).sum()
+    }
+
+    /// Smart Turn v3.2, CPU. It judges from 8 seconds of audio whether a pause ended the turn;
+    /// the app runs it, so the microphone stays there.
+    pub fn smart_turn() -> Model {
+        const REVISION: &str = "f766f81d3cfdf7737ac64aad813d91bbfd56bf93";
+        Model {
+            id: "smart-turn-v3.2".into(),
+            name: "Smart Turn v3.2 (end of turn, experimental)".into(),
+            revision: REVISION.into(),
+            locale: "multilingual".into(),
+            license: "BSD-2-Clause".into(),
+            model: Asset {
+                name: "smart-turn-v3.2-cpu.onnx".into(),
+                url: format!(
+                    "https://huggingface.co/pipecat-ai/smart-turn-v3/resolve/{REVISION}/smart-turn-v3.2-cpu.onnx"
+                ),
+                sha256: "2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f".into(),
+                bytes: 8_679_182,
+            },
+            config: None,
+            espeak: None,
+            capabilities: Capabilities::default(),
+        }
     }
 
     /// ArboTTS Nina v3. Revision and hashes as published on the model card.
@@ -53,16 +100,20 @@ impl Model {
                 "27c8d32d25c6ac85aad9e924533ba3d2fde307f9ac380ec43b47f2027b312e68",
                 63_516_051,
             ),
-            config: asset(
+            config: Some(asset(
                 "arbotts_v3_nina_fp32.onnx.json",
                 "47c6130b488d67a73d9e3fe07c46f6909f8eb49973b1eb462b46d3a70474e456",
                 5_774,
-            ),
-            espeak: Asset {
+            )),
+            espeak: Some(Asset {
                 name: "espeak-ng-data.tar.bz2".into(),
                 url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/espeak-ng-data.tar.bz2".into(),
                 sha256: "4135ccf82e1f40613491c0874d4945ae9e9c7840933d8e25a6f9e003d9ebf533".into(),
                 bytes: 7_252_012,
+            }),
+            capabilities: Capabilities {
+                rate: true,
+                ..Capabilities::default()
             },
         }
     }
@@ -120,8 +171,11 @@ fn adapt(dir: &Path, m: &Model) -> Result<()> {
             "the model config is not a Piper voice",
         )
     };
+    let Some(config) = &m.config else {
+        return std::fs::rename(dir.join(&m.model.name), dir.join("model.onnx")).map_err(io);
+    };
     let config: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(dir.join(&m.config.name)).map_err(io)?)
+        serde_json::from_slice(&std::fs::read(dir.join(&config.name)).map_err(io)?)
             .map_err(|_| bad())?;
     let voice = config["espeak"]["voice"].as_str().ok_or_else(bad)?;
     let rate = config["audio"]["sample_rate"].as_u64().ok_or_else(bad)?;
@@ -151,6 +205,8 @@ fn adapt(dir: &Path, m: &Model) -> Result<()> {
 pub struct Store {
     root: PathBuf,
     pub(crate) catalog: Vec<Model>,
+    /// Bytes received by the running download.
+    pub(crate) received: AtomicU64,
 }
 
 /// The files the worker is started with.
@@ -165,6 +221,7 @@ impl Store {
         Store {
             root: data_dir.join("voice"),
             catalog,
+            received: AtomicU64::new(0),
         }
     }
 
@@ -197,8 +254,10 @@ impl Store {
             tokens: dir.join("tokens.txt"),
             espeak: dir.join("espeak-ng-data"),
         };
-        let intact = [("model", &ready.model), ("tokens", &ready.tokens)]
+        let files = [("model", &ready.model), ("tokens", &ready.tokens)];
+        let intact = files
             .iter()
+            .take(if m.voice() { 2 } else { 1 })
             .all(|(key, path)| hash(path).ok().as_deref() == manifest[*key].as_str());
         if !intact {
             let aside = self.root.join("quarantine");
@@ -217,13 +276,19 @@ impl Store {
             return Ok(());
         }
         let staging = self.root.join("downloads").join(&m.id);
-        let _ = std::fs::remove_dir_all(&staging);
+        self.discard(&m.id);
+        self.received.store(0, Ordering::Relaxed);
         std::fs::create_dir_all(&staging).map_err(io)?;
         let out = self.stage(&m, &staging, from_dir).await;
         if out.is_err() {
-            let _ = std::fs::remove_dir_all(&staging);
+            self.discard(&m.id);
         }
         out
+    }
+
+    /// Removes a partial download. An installed model is elsewhere and stays.
+    pub(crate) fn discard(&self, id: &str) {
+        let _ = std::fs::remove_dir_all(self.root.join("downloads").join(id));
     }
 
     async fn stage(&self, m: &Model, staging: &Path, from_dir: Option<&str>) -> Result<()> {
@@ -237,32 +302,36 @@ impl Store {
                         return Err(fail("VOICE_MODEL_CORRUPT", format!("{} size", asset.name)));
                     }
                     std::fs::copy(source, &target).map_err(io)?;
+                    self.received.fetch_add(asset.bytes, Ordering::Relaxed);
                 }
-                None => download(asset, &target).await?,
+                None => download(asset, &target, &self.received).await?,
             }
             if hash(&target).map_err(io)? != asset.sha256 {
                 return Err(fail("VOICE_MODEL_CORRUPT", format!("{} hash", asset.name)));
             }
         }
-        // The archive's hash was just checked against the pinned value.
-        let unpacked = tokio::process::Command::new("/usr/bin/tar")
-            .arg("-xjf")
-            .arg(staging.join(&m.espeak.name))
-            .arg("-C")
-            .arg(staging)
-            .status()
-            .await
-            .map_err(io)?;
-        if !unpacked.success() {
-            return Err(fail("VOICE_MODEL_CORRUPT", "phoneme data did not unpack"));
+        if let Some(espeak) = &m.espeak {
+            // The archive's hash was just checked against the pinned value.
+            let unpacked = tokio::process::Command::new("/usr/bin/tar")
+                .arg("-xjf")
+                .arg(staging.join(&espeak.name))
+                .arg("-C")
+                .arg(staging)
+                .kill_on_drop(true)
+                .status()
+                .await
+                .map_err(io)?;
+            if !unpacked.success() {
+                return Err(fail("VOICE_MODEL_CORRUPT", "phoneme data did not unpack"));
+            }
+            std::fs::remove_file(staging.join(&espeak.name)).map_err(io)?;
         }
-        std::fs::remove_file(staging.join(&m.espeak.name)).map_err(io)?;
         adapt(staging, m)?;
         let manifest = serde_json::json!({
             "id": m.id, "revision": m.revision, "license": m.license, "locale": m.locale,
-            "files": m.assets().map(|a| serde_json::json!({"name": a.name, "sha256": a.sha256, "bytes": a.bytes})),
+            "files": m.assets().map(|a| serde_json::json!({"name": a.name, "sha256": a.sha256, "bytes": a.bytes})).collect::<Vec<_>>(),
             "model": hash(&staging.join("model.onnx")).map_err(io)?,
-            "tokens": hash(&staging.join("tokens.txt")).map_err(io)?,
+            "tokens": m.voice().then(|| hash(&staging.join("tokens.txt")).map_err(io)).transpose()?,
         });
         std::fs::write(staging.join("manifest.json"), manifest.to_string()).map_err(io)?;
         let dir = self.dir(m);
@@ -280,7 +349,7 @@ impl Store {
     }
 }
 
-async fn download(asset: &Asset, target: &Path) -> Result<()> {
+async fn download(asset: &Asset, target: &Path, received: &AtomicU64) -> Result<()> {
     let failed = |_| {
         fail(
             "VOICE_PROVIDER_UNAVAILABLE",
@@ -302,6 +371,7 @@ async fn download(asset: &Asset, target: &Path) -> Result<()> {
     let mut total = 0u64;
     while let Some(chunk) = response.chunk().await.map_err(failed)? {
         total += chunk.len() as u64;
+        received.fetch_add(chunk.len() as u64, Ordering::Relaxed);
         if total > asset.bytes {
             return Err(fail(
                 "VOICE_MODEL_CORRUPT",

@@ -22,6 +22,8 @@ pub trait VoiceEngine: Send + Sync {
     /// Download (or copy from `from_dir`) the pinned files and verify them.
     async fn prepare(&self, id: &str, from_dir: Option<&str>) -> Result<()>;
     async fn remove(&self, id: &str) -> Result<()>;
+    /// Stop a running download of this model; nothing installed is touched.
+    async fn cancel(&self, _id: &str) {}
     /// Mono s16le PCM and its sample rate.
     async fn synthesize(&self, id: &str, text: &str, speed: f32) -> Result<(u32, Vec<u8>)>;
     /// Unload an idle worker.
@@ -172,6 +174,11 @@ impl App {
                     .await?;
                 Ok(json!({ "installed": p.model_id }))
             }
+            "voice.models.cancel" => {
+                let p: ModelId = params(p)?;
+                self.engine()?.cancel(&p.model_id).await;
+                Ok(json!({ "cancelled": p.model_id }))
+            }
             "voice.models.remove" => {
                 let p: ModelId = params(p)?;
                 if self.voice_config(actor).await?["profile"]["tts_model_id"] == json!(p.model_id) {
@@ -189,11 +196,18 @@ impl App {
                 let ready = models.iter().any(|m| {
                     m["installed"] == json!(true) && m["id"] == config["profile"]["tts_model_id"]
                 });
-                Ok(json!({
-                    "version": 1, "local_only": true,
-                    "tts": { "ready": ready, "model_id": config["profile"]["tts_model_id"],
-                             "rate": true, "emotion": false, "pitch": false },
-                }))
+                let mut tts =
+                    json!({ "ready": ready, "model_id": config["profile"]["tts_model_id"] });
+                // Only what the chosen voice can really do.
+                if let Some(model) = models
+                    .iter()
+                    .find(|m| m["id"] == config["profile"]["tts_model_id"])
+                {
+                    for name in ["rate", "emotion", "pitch", "streaming"] {
+                        tts[name] = model["capabilities"][name].clone();
+                    }
+                }
+                Ok(json!({ "version": 1, "local_only": true, "tts": tts }))
             }
             // The reply is looked up here, so only a committed, visible answer can be read.
             "voice.speak" => {

@@ -150,6 +150,7 @@ const CLI_DENIED: &[&str] = &[
     "voice.settings.update",
     "voice.models.list",
     "voice.models.prepare",
+    "voice.models.cancel",
     "voice.models.remove",
     "voice.speak",
     "voice.synthesize",

@@ -4,7 +4,7 @@
 mod store;
 mod worker;
 
-pub use store::{Asset, Model, Store};
+pub use store::{Asset, Capabilities, Model, Store};
 pub use worker::Engine;
 
 use alena_domain::{AppError, Code};

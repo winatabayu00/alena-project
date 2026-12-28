@@ -7,10 +7,11 @@ use alena_domain::Result;
 use async_trait::async_trait;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
-use tokio::sync::Mutex;
+use tokio::sync::{oneshot, Mutex};
 
 /// Longer than any 400-character segment needs, model load included.
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -31,11 +32,26 @@ pub struct Engine {
     program: PathBuf,
     timeout: Duration,
     worker: Mutex<Option<Worker>>,
+    /// The one running download and the switch that stops it.
+    downloading: std::sync::Mutex<Option<(String, oneshot::Sender<()>)>>,
+}
+
+/// Frees the download slot however the download ends.
+struct Slot<'a>(&'a Engine);
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        *self.0.slot() = None;
+    }
 }
 
 impl Engine {
     pub fn new(data_dir: &Path, program: PathBuf) -> Engine {
-        Engine::with(Store::new(data_dir, vec![Model::nina()]), program, TIMEOUT)
+        Engine::with(
+            Store::new(data_dir, vec![Model::nina(), Model::smart_turn()]),
+            program,
+            TIMEOUT,
+        )
     }
 
     pub fn with(store: Store, program: PathBuf, timeout: Duration) -> Engine {
@@ -44,10 +60,21 @@ impl Engine {
             program,
             timeout,
             worker: Mutex::new(None),
+            downloading: std::sync::Mutex::new(None),
         }
     }
 
+    fn slot(&self) -> std::sync::MutexGuard<'_, Option<(String, oneshot::Sender<()>)>> {
+        // Nothing panics while holding it, and the value is whole either way.
+        self.downloading
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     fn start(&self, id: &str) -> Result<Worker> {
+        if !self.store.find(id)?.voice() {
+            return Err(fail("VOICE_MODEL_MISSING", "that model is not a voice"));
+        }
         let ready = self.store.ready(id)?;
         let mut child = Command::new(&self.program)
             .args([&ready.model, &ready.tokens, &ready.espeak])
@@ -95,25 +122,67 @@ async fn ask(w: &mut Worker, text: &str, speed: f32) -> Option<(u32, Vec<u8>)> {
 #[async_trait]
 impl VoiceEngine for Engine {
     async fn models(&self) -> Vec<serde_json::Value> {
+        let downloading = self.slot().as_ref().map(|(id, _)| id.clone());
+        let received = self.store.received.load(Ordering::Relaxed);
         self.store
             .catalog
             .iter()
             .map(|m| {
-                serde_json::json!({
+                let installed = self.store.installed(m);
+                let mut item = serde_json::json!({
                     "id": m.id, "name": m.name, "revision": m.revision, "locale": m.locale,
-                    "license": m.license,
-                    "bytes": m.model.bytes + m.config.bytes + m.espeak.bytes,
-                    "installed": self.store.installed(m),
-                })
+                    "license": m.license, "bytes": m.bytes(),
+                    "kind": if m.voice() { "voice" } else { "turn" },
+                    "capabilities": m.capabilities,
+                    "installed": installed,
+                });
+                if downloading.as_deref() == Some(m.id.as_str()) {
+                    item["received"] = received.into();
+                }
+                // The app loads the turn model itself; only a verified file is handed over.
+                if installed && !m.voice() {
+                    if let Ok(ready) = self.store.ready(&m.id) {
+                        item["path"] = ready.model.to_string_lossy().into_owned().into();
+                    }
+                }
+                item
             })
             .collect()
     }
 
     async fn prepare(&self, id: &str, from_dir: Option<&str>) -> Result<()> {
-        // One install at a time, and never under a running worker.
-        let mut worker = self.worker.lock().await;
-        *worker = None;
-        self.store.prepare(id, from_dir).await
+        let (stop, stopped) = oneshot::channel();
+        {
+            let mut slot = self.slot();
+            if slot.is_some() {
+                return Err(fail(
+                    "VOICE_PROVIDER_UNAVAILABLE",
+                    "another download is running",
+                ));
+            }
+            *slot = Some((id.into(), stop));
+        }
+        let _slot = Slot(self);
+        // The download never holds the worker lock, so speaking goes on. An installed model is
+        // never written over: `Store::prepare` returns early for one.
+        tokio::select! {
+            out = self.store.prepare(id, from_dir) => out,
+            Ok(()) = stopped => {
+                self.store.discard(id);
+                Err(fail("VOICE_DOWNLOAD_CANCELLED", "the download was cancelled"))
+            }
+        }
+    }
+
+    async fn cancel(&self, id: &str) {
+        let mut slot = self.slot();
+        if slot.as_ref().is_some_and(|(running, _)| running == id) {
+            if let Some((running, stop)) = slot.take() {
+                let _ = stop.send(());
+                // Still occupied until the download has cleaned up, so no second one starts.
+                *slot = Some((running, oneshot::channel().0));
+            }
+        }
     }
 
     async fn remove(&self, id: &str) -> Result<()> {
