@@ -31,14 +31,16 @@ Branch: `feat/voice-v2` dari `feat/voice-m4` (v1 belum di-push atau di-merge). C
 - [x] 10. `TurnAnalyzer` + VAD + mode "review dulu"; kirim tepat sekali (G05, G06).
 - [x] 11. Penyusun segmen bertahap 60–180 karakter di `crates/application/src/spoken.rs` (G07).
 - [x] 12. Barge-in bergantung rute audio dan ucapan berkelanjutan 150–300 ms (G12).
-- [ ] 13. Gaya bicara natural di `prompts/assistant-system.md`; versi prompt dinaikkan (G10).
+- [x] 13. Gaya bicara natural di `prompts/assistant-system.md`; versi prompt dinaikkan (G10).
 
 Catatan tugas 9: paket Swift resmi ONNX Runtime sudah tidak ada di GitHub (404). Dipakai `libonnxruntime.a` 1.28.2 yang sudah diunduh sherpa-onnx, dengan header C resmi (MIT) dan shim `apps/macos/Sources/COnnx`. `swift build` butuh `cargo build` lebih dulu.
 
 ## M3: suara ekspresif
 
-- [ ] 14. Antarmuka provider TTS berbasis kemampuan di `crates/voice`; Nina tetap default.
+- [x] 14. Antarmuka provider TTS berbasis kemampuan di `crates/voice`; Nina tetap default.
 - [ ] 15. Uji VoxCPM2 + MLX Audio di `.voice-lab/` (di-gitignore). Kalau layak: helper dengan protokol yang sama seperti `alena-voice-worker`, flag mati. Kalau tidak: catat NO-GO (G15, G17).
+
+Catatan tugas 14: antarmukanya adalah protokol proses `alena-voice-worker` (satu program per model) plus `Capabilities` per model di `crates/voice/src/store.rs`; `voice.capabilities` hanya melaporkan kemampuan model terpilih. Tidak ada trait Rust dengan satu implementasi.
 
 ## M4: rilis
 
