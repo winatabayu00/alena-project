@@ -260,21 +260,20 @@ async fn repository_config_cannot_run_programs_through_git_status() {
     let repo = h.dir.path().join("repo");
     std::fs::create_dir(&repo).unwrap();
     let git = |args: &[&str]| {
-        assert!(
-            std::process::Command::new("git")
-                .arg("-C")
-                .arg(&repo)
-                .args(args)
-                .output()
-                .unwrap()
-                .status
-                .success(),
-            "{args:?}"
-        );
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&repo)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.test"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
     };
     git(&["init", "-q"]);
     std::fs::write(repo.join("a.txt"), "one").unwrap();
     git(&["add", "a.txt"]);
+    git(&["commit", "-qm", "first"]);
     let marker = h.dir.path().join("ran");
     let command = format!("touch '{}'; cat", marker.display());
     git(&["config", "filter.z.clean", &command]);
@@ -290,6 +289,27 @@ async fn repository_config_cannot_run_programs_through_git_status() {
         .call(&h.ui, "git.status", json!({ "workspace_id": w }))
         .await;
     assert!(!marker.exists(), "git ran a repository-configured program");
+
+    // It can also claim that a missing object is elsewhere, behind an SSH command of its own.
+    let tree = git(&["rev-parse", "HEAD^{tree}"]);
+    let object = repo.join(".git/objects").join(&tree[..2]).join(&tree[2..]);
+    std::fs::remove_file(object).unwrap();
+    for (key, value) in [
+        ("core.repositoryformatversion", "1"),
+        ("extensions.partialClone", "origin"),
+        ("remote.origin.promisor", "true"),
+        ("remote.origin.url", "ssh://example.test/x"),
+        ("core.sshCommand", &command),
+    ] {
+        git(&["config", key, value]);
+    }
+    let _ = h
+        .call(&h.ui, "git.status", json!({ "workspace_id": w }))
+        .await;
+    assert!(
+        !marker.exists(),
+        "git fetched with the repository's command"
+    );
 }
 
 /// Minor: a report from the agent does not undo the owner's pause.

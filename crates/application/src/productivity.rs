@@ -216,8 +216,8 @@ pub async fn handle(ctx: &mut Ctx<'_>, method: &str, p: Value) -> Result<Value> 
                     let version = n
                         .expected_version
                         .ok_or_else(|| AppError::bad("expected_version"))?;
-                    let changed = exec(ctx.tx, "UPDATE notes SET title=?, body=?, kind=?, version=version+1, updated_at=? WHERE id=? AND version=?",
-                        &[json!(title), json!(body), json!(kind), now, json!(id), json!(version)]).await?;
+                    let changed = exec(ctx.tx, "UPDATE notes SET workspace_id=?, title=?, body=?, kind=?, version=version+1, updated_at=? WHERE id=? AND version=?",
+                        &[json!(n.workspace_id), json!(title), json!(body), json!(kind), now, json!(id), json!(version)]).await?;
                     if changed == 0 {
                         let now_at = one(
                             ctx.tx,
@@ -378,7 +378,7 @@ pub async fn handle(ctx: &mut Ctx<'_>, method: &str, p: Value) -> Result<Value> 
             let title = domain::text("title", &b.title, 200)?;
             let id = b.id.unwrap_or_else(new_id);
             let now = ctx.stamp();
-            exec(ctx.tx, "INSERT INTO time_blocks(id,workspace_id,task_id,title,start_at,end_at,timezone,external_calendar_ref,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET task_id=excluded.task_id, title=excluded.title, start_at=excluded.start_at, end_at=excluded.end_at, timezone=excluded.timezone, external_calendar_ref=excluded.external_calendar_ref, version=version+1, updated_at=excluded.updated_at",
+            exec(ctx.tx, "INSERT INTO time_blocks(id,workspace_id,task_id,title,start_at,end_at,timezone,external_calendar_ref,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET workspace_id=excluded.workspace_id, task_id=excluded.task_id, title=excluded.title, start_at=excluded.start_at, end_at=excluded.end_at, timezone=excluded.timezone, external_calendar_ref=excluded.external_calendar_ref, version=version+1, updated_at=excluded.updated_at",
                 &[json!(id), json!(b.workspace_id), json!(b.task_id), json!(title), json!(start), json!(end), json!(tz.name()), json!(b.external_calendar_ref), now.clone(), now]).await?;
             ctx.emit(
                 "schedule.changed",
@@ -426,12 +426,25 @@ pub async fn handle(ctx: &mut Ctx<'_>, method: &str, p: Value) -> Result<Value> 
     }
 }
 
-/// Run a read-only Git command. Repository config must not be able to execute programs.
-pub(crate) async fn git(dir: &str, args: &[&str]) -> Result<String> {
-    // Content filters run during `status`, so every configured one is blanked for this call.
-    // Listing configuration executes nothing.
-    let listed = tokio::process::Command::new("git")
-        .args([
+/// Read-only Git in a folder whose own configuration must not be able to run programs.
+pub(crate) struct Git {
+    dir: String,
+    /// Content filters run during `status` and `diff`, so every configured one is blanked.
+    blanked: Vec<(String, &'static str)>,
+}
+
+async fn finish(command: &mut tokio::process::Command) -> Result<std::process::Output> {
+    let run = command.kill_on_drop(true).output();
+    tokio::time::timeout(std::time::Duration::from_secs(20), run)
+        .await
+        .map_err(|_| AppError::new(Code::AdapterUnavailable, "git timed out"))?
+        .map_err(|_| AppError::new(Code::AdapterUnavailable, "git is not available"))
+}
+
+impl Git {
+    pub(crate) async fn open(dir: &str) -> Result<Git> {
+        // Listing configuration executes nothing.
+        let listed = finish(tokio::process::Command::new("git").args([
             "-C",
             dir,
             "config",
@@ -440,60 +453,67 @@ pub(crate) async fn git(dir: &str, args: &[&str]) -> Result<String> {
             "-z",
             "--get-regexp",
             r"^filter\..*\.(clean|smudge|process|required)$",
-        ])
-        .kill_on_drop(true)
-        .output();
-    let listed = tokio::time::timeout(std::time::Duration::from_secs(10), listed)
-        .await
-        .map_err(|_| AppError::new(Code::AdapterUnavailable, "git timed out"))?
-        .map_err(|_| AppError::new(Code::AdapterUnavailable, "git is not available"))?;
-    let mut command = tokio::process::Command::new("git");
-    let filters = String::from_utf8_lossy(&listed.stdout);
-    let mut overrides = 0;
-    for name in filters.split('\0').filter(|n| !n.is_empty()) {
-        let value = if name.ends_with(".required") {
-            "false"
-        } else {
-            ""
-        };
+        ]))
+        .await?;
+        let blanked = String::from_utf8_lossy(&listed.stdout)
+            .split('\0')
+            .filter(|name| !name.is_empty())
+            .map(|name| {
+                let off = if name.ends_with(".required") {
+                    "false"
+                } else {
+                    ""
+                };
+                (name.to_string(), off)
+            })
+            .collect();
+        Ok(Git {
+            dir: dir.into(),
+            blanked,
+        })
+    }
+
+    /// Whatever the command's exit status. A submodule has its own configuration, which is not
+    /// read above: `status` and `diff` need `--ignore-submodules`.
+    pub(crate) async fn output(&self, args: &[&str]) -> Result<std::process::Output> {
+        let mut command = tokio::process::Command::new("git");
+        for (n, (name, off)) in self.blanked.iter().enumerate() {
+            command
+                .env(format!("GIT_CONFIG_KEY_{n}"), name)
+                .env(format!("GIT_CONFIG_VALUE_{n}"), off);
+        }
         command
-            .env(format!("GIT_CONFIG_KEY_{overrides}"), name)
-            .env(format!("GIT_CONFIG_VALUE_{overrides}"), value);
-        overrides += 1;
+            .env("GIT_CONFIG_COUNT", self.blanked.len().to_string())
+            .args([
+                "-C",
+                &self.dir,
+                "-c",
+                "core.fsmonitor=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-c",
+                "log.showSignature=false",
+            ])
+            .args(args)
+            // A missing object would be fetched, with the repository's own SSH command.
+            .env("GIT_ALLOW_PROTOCOL", "")
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .env("GIT_TERMINAL_PROMPT", "0");
+        finish(&mut command).await
     }
-    command.env("GIT_CONFIG_COUNT", overrides.to_string());
-    let run = command
-        .args([
-            "-C",
-            dir,
-            "-c",
-            "core.fsmonitor=false",
-            "-c",
-            "core.hooksPath=/dev/null",
-            "-c",
-            "log.showSignature=false",
-        ])
-        .args(args)
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .kill_on_drop(true)
-        .output();
-    let out = tokio::time::timeout(std::time::Duration::from_secs(10), run)
-        .await
-        .map_err(|_| AppError::new(Code::AdapterUnavailable, "git timed out"))?
-        .map_err(|_| AppError::new(Code::AdapterUnavailable, "git is not available"))?;
-    if !out.status.success() {
-        return Err(AppError::new(
-            Code::AdapterUnavailable,
-            "not a readable Git repository",
-        ));
+
+    /// The text of a command that must succeed, exactly as Git wrote it: file names in it are
+    /// used as names. Redact it before it is shown or sent.
+    pub(crate) async fn text(&self, args: &[&str]) -> Result<String> {
+        let out = self.output(args).await?;
+        if !out.status.success() {
+            return Err(AppError::new(
+                Code::AdapterUnavailable,
+                "not a readable Git repository",
+            ));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     }
-    Ok(domain::redact(
-        &String::from_utf8_lossy(&out.stdout)
-            .chars()
-            .take(20_000)
-            .collect::<String>(),
-    ))
 }
 
 async fn pull_requests(dir: &str) -> Result<Value> {
@@ -548,30 +568,28 @@ impl App {
                     "Choose a repository folder for this workspace in Settings",
                 )
             })?;
-        let status = git(
-            dir,
-            &[
+        let git = Git::open(dir).await?;
+        let status = git
+            .text(&[
                 "status",
                 "--porcelain=v2",
                 "--branch",
                 "--no-renames",
-                // A submodule has its own configuration, which is not read above.
                 "--ignore-submodules=all",
-            ],
-        )
-        .await?;
-        let log = git(
-            dir,
-            &[
+            ])
+            .await?;
+        let status = domain::redact(&status);
+        let log = git
+            .text(&[
                 "log",
                 "-n",
                 "10",
                 "--no-decorate",
                 "--format=%h%x09%an%x09%aI%x09%s",
-            ],
-        )
-        .await
-        .unwrap_or_default();
+            ])
+            .await
+            .unwrap_or_default();
+        let log = domain::redact(&log);
         let branch = status
             .lines()
             .find_map(|l| l.strip_prefix("# branch.head "))

@@ -2,7 +2,9 @@
 
 use chrono::{DateTime, NaiveDate, Utc};
 use chrono_tz::Tz;
+use regex::Regex;
 use serde::{Deserialize, Serialize};
+use std::sync::LazyLock;
 
 pub type Result<T> = std::result::Result<T, AppError>;
 
@@ -133,25 +135,11 @@ str_enum!(RunState {
 });
 str_enum!(ReportKind { Progress => "progress", Block => "block", Completion => "completion", Failure => "failure" });
 str_enum!(Outcome { Success => "success", Failure => "failure", Partial => "partial", Unknown => "unknown" });
-str_enum!(ApprovalStatus {
-    Pending => "pending", Decided => "decided", Expired => "expired", Stale => "stale", Cancelled => "cancelled",
-});
 str_enum!(Decision { Approve => "approve", Reject => "reject", Select => "select" });
-str_enum!(Risk { R0 => "R0", R1 => "R1", R2 => "R2", R3 => "R3" });
 str_enum!(RuntimeState {
     Working => "working", Idle => "idle", Done => "done", Blocked => "blocked",
     Unknown => "unknown", Offline => "offline", Stale => "stale",
 });
-str_enum!(JobState {
-    Queued => "queued", Claimed => "claimed", Succeeded => "succeeded",
-    Failed => "failed", Unknown => "unknown", Cancelled => "cancelled",
-});
-
-impl RunState {
-    pub fn is_active(self) -> bool {
-        matches!(self, Self::Assigned | Self::Running | Self::Blocked)
-    }
-}
 
 /// Task lifecycle event (docs/04 §4.2). Guards needing data stay with the caller.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -276,28 +264,47 @@ pub fn day_bounds(day: NaiveDate, tz: Tz) -> (DateTime<Utc>, DateTime<Utc>) {
     (start(day), start(day.succ_opt().unwrap_or(day)))
 }
 
+/// What `redact` looks for in one line. The groups of each rule are kept; what is between or after
+/// them is the secret. `[REDACTED]` is itself a value, so that redacting twice changes nothing.
+static SECRETS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
+    const NAME: &str = "(?:password|passwd|passphrase|sandi|secret|token|authorization|(?:api|access|private|secret)[_-]?key)";
+    // The rest of the word before its sign: `password_prod`, `"password"`, `env['TOKEN']`.
+    const REST: &str = r"[^\s=:/?&,;]*";
+    const CLOSE: &str = r#"[\\"'`\]]*"#;
+    // `b"…"`, `f'…'`: some languages put letters before a string.
+    const QUOTED: &str = r#"(?:\[REDACTED\]|[bfru]{0,2}(?:\\"[^"]+"?|"(?:\\.|[^"\\])+"?|'(?:\\.|[^'\\])+'?|`[^`]+`?))"#;
+    const SCHEME: &str = r"(?:(?:bearer|basic|digest|token)\s+)?";
+    [
+        // Typed: `let password: String = "…"`. The type goes too: it may be the value of `password:`.
+        format!(r#"(?i)({NAME}{REST}\s*:)[^=,;(){{}}"`]*=+\s*{QUOTED}"#),
+        // Typed without a colon, as in Go: `const token string = "…"`.
+        format!(r"(?i)({NAME}{REST}\s+[\w.*]+\s+=\s+){QUOTED}"),
+        // Quoted, up to its closing quote: `"db_password": "…"`, `token = '…'`.
+        format!(r"(?i)({NAME}{REST}\s*(?:[!:]?=+>?|:)\s*){QUOTED}"),
+        // Bare, up to the next space. Spaces around the sign only right after the name:
+        // `token_count = 5` is no secret. Neither is code: `token = random()` stays readable.
+        format!(
+            r#"(?i)({NAME}{CLOSE}\s*(?::=|=>|=)\s*){SCHEME}(?:\[REDACTED\]|(?:[^\s"'`=(\w.:&]\S*|[\w.:&]+(?:[^\w.:&(\s]\S*)?)(\s|$))"#
+        ),
+        format!(r#"(?i)({NAME}{REST}=){SCHEME}(?:\[REDACTED\]|[^\s"'`=]\S*)"#),
+        // The same with `:`, but not `token::path` or the `token.rs:12` of a search result.
+        format!(
+            r#"(?i)({NAME}(?:{CLOSE}\s*:\s*|[^\s=:/?&,;.]*:)){SCHEME}(?:\[REDACTED\]|[^\s"'`:=]\S*)"#
+        ),
+        r#"(?i)(\bbearer\s+)[^\s"'`]+"#.into(),
+        // `scheme://user:password@host`
+        r#"(://[^\s/@:"'`]*:)[^\s/"'`]+(@)"#.into(),
+        // Keys known by their shape. `\b`: the `sk-` in `task-list-widget` is not one.
+        r"()(?:\b|_)(?:sk-|ghp_|gho_|github_pat_|xoxb-|xoxp-|AKIA|AIza|eyJ)[\w.+/=-]{12,}".into(),
+    ]
+    .iter()
+    .map(|rule| Regex::new(rule).expect("a constant rule"))
+    .collect()
+});
+
 /// Mask credential-shaped strings before text leaves the machine or enters diagnostics.
+/// Works line by line, so line numbers do not move.
 pub fn redact(text: &str) -> String {
-    const PREFIXES: &[&str] = &[
-        "sk-",
-        "ghp_",
-        "gho_",
-        "github_pat_",
-        "xoxb-",
-        "xoxp-",
-        "AKIA",
-        "AIza",
-        "eyJ",
-    ];
-    const ASSIGN: &[&str] = &[
-        "password",
-        "passwd",
-        "secret",
-        "token",
-        "api_key",
-        "apikey",
-        "authorization",
-    ];
     let mut private_key = false;
     text.split('\n')
         .map(|line| {
@@ -308,34 +315,9 @@ pub fn redact(text: &str) -> String {
                 private_key = !(line.contains("-----END") && line.contains("PRIVATE KEY"));
                 return "[REDACTED]".to_string();
             }
-            let mut hide_next = false;
-            line.split(' ')
-                .map(|word| {
-                    let lower = word.to_lowercase();
-                    let secret_shaped = PREFIXES
-                        .iter()
-                        .any(|p| word.find(p).is_some_and(|i| word.len() - i >= 16));
-                    let assignment = ASSIGN.iter().any(|k| {
-                        lower
-                            .split_once(['=', ':'])
-                            .is_some_and(|(l, r)| l.contains(k) && !r.is_empty())
-                    });
-                    let hide = secret_shaped || assignment || (hide_next && !word.is_empty());
-                    if !word.is_empty() {
-                        hide_next = lower == "bearer"
-                            || ASSIGN.iter().any(|k| {
-                                lower.ends_with(&format!("{k}:"))
-                                    || lower.ends_with(&format!("{k}="))
-                            });
-                    }
-                    if hide {
-                        "[REDACTED]".to_string()
-                    } else {
-                        word.to_string()
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join(" ")
+            SECRETS.iter().fold(line.to_string(), |line, rule| {
+                rule.replace_all(&line, "${1}[REDACTED]${2}").into_owned()
+            })
         })
         .collect::<Vec<_>>()
         .join("\n")

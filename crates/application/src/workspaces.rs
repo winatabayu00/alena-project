@@ -49,7 +49,12 @@ struct Id {
 
 fn path(value: &str) -> Result<String> {
     let v = domain::bounded("local_path", value, 1024)?;
-    if !v.is_empty() && !(v.starts_with('/') || v.starts_with("~/")) {
+    // Stored in full: nothing that uses the folder later knows what `~` means.
+    let v = match (v.strip_prefix("~/"), std::env::var("HOME")) {
+        (Some(rest), Ok(home)) => format!("{home}/{rest}"),
+        _ => v,
+    };
+    if !v.is_empty() && !v.starts_with('/') {
         return Err(AppError::bad("local_path must be absolute"));
     }
     Ok(v)

@@ -1,6 +1,13 @@
 # Changelog
 
 ## 0.1.0 (unreleased)
+- Fixed: the hourly clean-up no longer deletes the credential of an agent that is still working, and old PM credentials are removed.
+- Fixed: the built-in assistant gets the tasks you include, sees every file of a big project or is told the list was cut, and can open names such as `task-list.tsx`. A long conversation shows its newest messages.
+- Safer: passwords and keys in code, JSON and URLs are hidden before text goes to a model. Git views no longer run programs chosen by the repository, and uncommitted changes in a Claude chat need a trusted folder.
+- Safer: risky words in Indonesian, and short flags such as `push -f` and `clean -xdf`, also make a request high risk, so it is answered in the terminal.
+- Fixed: a slow runtime no longer holds up chats, approvals and automation, and a passing database problem no longer switches a rule off.
+- Fixed: erasing data keeps the app working and says so when a file cannot be removed. Copies of MCP settings are removed after a week, and a restore leaves no extra copy behind.
+- Fixed: ChatGPT sign-in no longer waits on a silent browser connection, notes and time blocks can move to another workspace, and a folder given as `~/…` works. The iPhone should now read answers to the end (not tried on a device yet).
 - An iPhone app (`apps/ios`) that works with your Mac over Tailscale, off until you turn it on in Settings.
 - MCP hub in Tools: the servers of Claude Code and Codex, added or removed after a preview and a backup.
 - Profiles (developer, marketing, design), five themes and a wallpaper from your own picture, in Settings.

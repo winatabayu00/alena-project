@@ -193,41 +193,45 @@ impl ChatGpt {
         }
         let me = self.clone();
         let task = tokio::spawn(async move {
-            let serve = async {
-                loop {
-                    let accepted = match listeners.as_slice() {
-                        [a, b] => tokio::select! { x = a.accept() => x, x = b.accept() => x },
-                        [a] => a.accept().await,
-                        _ => return,
-                    };
-                    let Ok((mut stream, _)) = accepted else {
-                        return;
-                    };
-                    let mut buffer = vec![0; 8192];
-                    let Ok(read) = stream.read(&mut buffer).await else {
-                        continue;
-                    };
-                    let head = String::from_utf8_lossy(&buffer[..read]).into_owned();
-                    let target = head.split_whitespace().nth(1).unwrap_or_default();
-                    let (status, text, done) = me.callback(target, &state, &verifier).await;
-                    let page = format!(
-                        "<!doctype html><meta charset=utf-8><title>Alena</title><p>{text}</p>"
-                    );
-                    let reply = format!(
-                        "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
-                        page.len()
-                    );
-                    let _ = stream.write_all(reply.as_bytes()).await;
-                    let _ = stream.shutdown().await;
-                    if done {
-                        return;
-                    }
-                }
-            };
-            let _ = tokio::time::timeout(LOGIN_WINDOW, serve).await;
+            let _ =
+                tokio::time::timeout(LOGIN_WINDOW, me.answer(listeners, &state, &verifier)).await;
         });
         *self.listener.lock().unwrap() = Some(task.abort_handle());
         Ok(url)
+    }
+
+    /// Serves the loopback port until the sign-in ends.
+    async fn answer(&self, listeners: Vec<TcpListener>, state: &str, verifier: &str) {
+        loop {
+            let accepted = match listeners.as_slice() {
+                [a, b] => tokio::select! { x = a.accept() => x, x = b.accept() => x },
+                [a] => a.accept().await,
+                _ => return,
+            };
+            let Ok((mut stream, _)) = accepted else {
+                return;
+            };
+            let mut buffer = vec![0; 8192];
+            // Browsers open spare connections and may never use them.
+            let wait = Duration::from_secs(2);
+            let Ok(Ok(read)) = tokio::time::timeout(wait, stream.read(&mut buffer)).await else {
+                continue;
+            };
+            let head = String::from_utf8_lossy(&buffer[..read]).into_owned();
+            let target = head.split_whitespace().nth(1).unwrap_or_default();
+            let (status, text, done) = self.callback(target, state, verifier).await;
+            let page =
+                format!("<!doctype html><meta charset=utf-8><title>Alena</title><p>{text}</p>");
+            let reply = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
+                page.len()
+            );
+            let _ = stream.write_all(reply.as_bytes()).await;
+            let _ = stream.shutdown().await;
+            if done {
+                return;
+            }
+        }
     }
 
     /// (HTTP status, page text, stop listening).
@@ -704,6 +708,32 @@ mod tests {
         assert_eq!(real.0, "200 OK");
         assert_eq!(gpt.account().as_deref(), Some("o@example.test"));
         assert!(seen.lock().unwrap()[0].contains("code_verifier=v"));
+    }
+
+    /// Browsers open spare connections and may never use them.
+    #[tokio::test]
+    async fn a_silent_connection_does_not_block_the_sign_in() {
+        let id = jwt(json!({ "email": "o@example.test",
+            "https://api.openai.com/auth": { "chatgpt_account_id": "acc-9" } }));
+        let token =
+            json!({ "access_token": "a", "refresh_token": "r", "id_token": id }).to_string();
+        let (auth, _) = server(vec![token]).await;
+        let gpt = ChatGpt::new(Arc::<Memory>::default(), auth, "http://unused".into());
+        let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = socket.local_addr().unwrap();
+        tokio::spawn(async move { gpt.answer(vec![socket], "mine", "v").await });
+
+        let _silent = tokio::net::TcpStream::connect(address).await.unwrap();
+        let mut real = tokio::net::TcpStream::connect(address).await.unwrap();
+        real.write_all(b"GET /auth/callback?code=x&state=mine HTTP/1.1\r\n\r\n")
+            .await
+            .unwrap();
+        let mut page = String::new();
+        tokio::time::timeout(Duration::from_secs(6), real.read_to_string(&mut page))
+            .await
+            .expect("the silent connection blocked the real one")
+            .unwrap();
+        assert!(page.starts_with("HTTP/1.1 200"), "{page}");
     }
 
     #[test]

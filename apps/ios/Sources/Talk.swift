@@ -63,7 +63,7 @@ struct TalkView: View {
     @State private var conversation: String?
     @State private var lines: [String] = []
     @State private var waiting = false
-    private let voice = AVSpeechSynthesizer()
+    @State private var voice = AVSpeechSynthesizer()
 
     var body: some View {
         NavigationStack {

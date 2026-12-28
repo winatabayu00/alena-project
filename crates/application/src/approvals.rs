@@ -115,17 +115,42 @@ fn risk(question: &str, details: &Value) -> &'static str {
         "sudo",
         "chmod",
         "force push",
+        "force-push",
         "--force",
         "payment",
         "transfer",
         "merge",
+        "reset --hard",
+        // Indonesian. Not `izin` (permission): every polite request says it.
+        "hapus",
+        "produksi",
+        "kredensial",
+        "rahasia",
+        "kata sandi",
+        "kunci api",
+        "hak akses",
+        "paksa",
+        "bayar",
     ];
     let text = format!("{question} {details}").to_lowercase();
-    if HIGH.iter().any(|w| text.contains(w)) {
+    if HIGH.iter().any(|w| text.contains(w)) || forced(&text) {
         "R3"
     } else {
         "R2"
     }
+}
+
+/// `--force` in short: a flag with `f` (`-f`, `-uf`, `-xdf`) after the word `push` or `clean`, or a
+/// `+branch` to push.
+fn forced(text: &str) -> bool {
+    text.split(|c: char| !(c.is_alphanumeric() || "+-".contains(c)))
+        .skip_while(|word| !["push", "clean"].contains(word))
+        .any(|word| {
+            let flags = word.strip_prefix('-').unwrap_or_default();
+            let branch = word.strip_prefix('+').unwrap_or_default();
+            flags.contains('f') && flags.chars().all(char::is_alphabetic)
+                || branch.starts_with(char::is_alphabetic)
+        })
 }
 
 async fn finish(ctx: &mut Ctx<'_>, a: &Value, status: &str) -> Result<()> {

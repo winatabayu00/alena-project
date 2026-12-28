@@ -244,9 +244,7 @@ async fn ai08_a_proposal_sends_nothing() {
     let pm = ai(ActorKind::ExternalPm, &w);
     let out = h.call(&pm, "runs.propose_dispatch", json!({ "task_id": task, "target_session_id": target["id"], "prompt": "go", "expected_version": version })).await.unwrap();
     assert!(out.to_string().contains("requires_owner_confirmation"));
-    for _ in 0..5 {
-        h.app.tick().await.unwrap();
-    }
+    beat(&h.app, 5).await;
     assert!(h.runtime.lock().unwrap().sent.is_empty());
 }
 
@@ -256,9 +254,7 @@ async fn ai10_done_without_a_report_completes_nothing() {
     let w = h.workspace("Idle").await;
     let (task, _, _) = h.dispatch(&w).await;
     h.runtime.lock().unwrap().agents[0].state = RuntimeState::Done;
-    for _ in 0..5 {
-        h.app.tick().await.unwrap();
-    }
+    beat(&h.app, 5).await;
     assert_ne!(h.get_task(&task).await["status"], "completed");
 }
 
@@ -306,7 +302,7 @@ async fn ai18_nothing_reaches_a_model_while_the_assistant_is_off() {
         )
         .await;
     assert_eq!(code, Code::RequiresUserAction);
-    h.app.tick().await.unwrap();
+    beat(&h.app, 2).await;
     assert!(h.model.lock().unwrap().prompts.is_empty());
     // AI27: the daily report needs no model.
     assert!(h
@@ -382,9 +378,7 @@ async fn ai14_29_unknown_provider_outcomes_are_not_retried() {
         .steps
         .push_back(Err(ProviderError::Unknown("timeout".into())));
     let conversation = internal(&h, &w, "hello").await;
-    for _ in 0..5 {
-        h.app.tick().await.unwrap();
-    }
+    beat(&h.app, 5).await;
     assert_eq!(h.model.lock().unwrap().prompts.len(), 1);
     assert!(
         conversation.to_string().contains("unknown"),
@@ -660,4 +654,186 @@ async fn repo_tools_need_consent_stay_in_the_project_and_report_each_step() {
         steps[0],
         json!({ "tool": "repo_search", "target": "needle" })
     );
+}
+
+async fn answered(h: &Harness) -> Value {
+    let id = h.ok("conversations.list", json!({})).await["items"][0]["id"].clone();
+    h.tick_until("conversations.get", json!({ "conversation_id": id }), |v| {
+        v["messages"]
+            .as_array()
+            .is_some_and(|m| m.iter().any(|m| m["sender_kind"] == "assistant"))
+    })
+    .await
+}
+
+/// What the owner saw in the preview is what the model gets.
+#[tokio::test]
+async fn the_model_is_given_the_tasks_the_owner_included() {
+    let h = Harness::new().await;
+    let w = h.workspace("Today").await;
+    let list = h
+        .ok(
+            "tasks.list",
+            json!({ "workspace_id": w, "view": "today", "timezone": "Asia/Jakarta" }),
+        )
+        .await;
+    h.ok(
+        "tasks.create",
+        json!({ "workspace_id": w, "title": "ZEBRA-TASK", "kind": "manual", "plan_date": list["local_date"] }),
+    )
+    .await;
+    h.ok(
+        "settings.update",
+        json!({ "key": "assistant_mode", "value": "internal" }),
+    )
+    .await;
+    h.ok(
+        "assistant.message",
+        json!({ "workspace_id": w, "message": "hai", "include_today": true }),
+    )
+    .await;
+    answered(&h).await;
+    let prompt = h.model.lock().unwrap().prompts[0].1.clone();
+    assert!(prompt.contains("ZEBRA-TASK"), "{prompt}");
+}
+
+fn commit_all(root: &std::path::Path) {
+    for args in [
+        &["init", "-q"][..],
+        &["add", "."],
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.test",
+            "commit",
+            "-qm",
+            "all",
+        ],
+    ] {
+        assert!(std::process::Command::new("git")
+            .args(args)
+            .current_dir(root)
+            .status()
+            .unwrap()
+            .success());
+    }
+}
+
+/// A project whose files the owner lets the assistant read.
+async fn readable(h: &Harness, root: &std::path::Path) -> String {
+    let project = json!({ "name": "Audit", "mode": "project", "local_path": root });
+    let w = h.ok("workspaces.create", project).await["id"].clone();
+    let stored = h.ok("workspaces.get", json!({ "workspace_id": w })).await["local_path"].clone();
+    let w = w.as_str().unwrap().to_string();
+    h.ok(
+        "settings.update",
+        json!({ "key": "assistant_repo", "value": { (w.as_str()): stored } }),
+    )
+    .await;
+    w
+}
+
+#[tokio::test]
+async fn a_big_project_is_listed_and_read_whole() {
+    let h = Harness::new().await;
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    std::fs::create_dir(root.join("a")).unwrap();
+    std::fs::write(root.join("a/task-list-widget.tsx"), "widget").unwrap();
+    std::fs::write(root.join("a/big.txt"), "old\n").unwrap();
+    for n in 0..1000 {
+        std::fs::write(
+            root.join(format!("module-{n:03}-with-a-long-name.txt")),
+            "x",
+        )
+        .unwrap();
+    }
+    std::fs::write(root.join("zz-last.txt"), "the last file").unwrap();
+    commit_all(root);
+    std::fs::write(root.join("a/big.txt"), "new line\n".repeat(5_000)).unwrap();
+    let w = readable(&h, root).await;
+    for (name, input) in [
+        ("repo_list", json!({})),
+        ("repo_read", json!({ "path": "a/task-list-widget.tsx" })),
+        ("repo_read", json!({ "path": "zz-last.txt" })),
+        ("repo_git", json!({ "what": "diff" })),
+    ] {
+        h.model.lock().unwrap().steps.push_back(tool(name, input));
+    }
+    internal(&h, &w, "audit").await;
+    answered(&h).await;
+    let results = h.model.lock().unwrap().results.clone();
+    assert!(
+        results[0].1.contains("a/task-list-widget.tsx"),
+        "{}",
+        results[0].1
+    );
+    assert!(
+        results[0].1.contains("[cut:"),
+        "a list that is cut must say so"
+    );
+    assert!(results[1].1.contains("widget"), "{:?}", results[1]);
+    assert!(results[2].1.contains("the last file"), "{:?}", results[2]);
+    assert!(
+        results[3].1.contains("[cut:"),
+        "a diff that is cut must say so"
+    );
+}
+
+/// The owner allowed one folder, not the repository around it.
+#[tokio::test]
+async fn git_tools_show_the_project_folder_and_nothing_around_it() {
+    let h = Harness::new().await;
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    let files = ["app/inside.txt", "other/outside.txt"];
+    for file in files {
+        std::fs::create_dir(root.join(file).parent().unwrap()).unwrap();
+        std::fs::write(root.join(file), "old\n").unwrap();
+    }
+    commit_all(root);
+    for file in files {
+        std::fs::write(root.join(file), "new\n").unwrap();
+    }
+    let w = readable(&h, &root.join("app")).await;
+    for what in ["status", "diff"] {
+        let step = tool("repo_git", json!({ "what": what }));
+        h.model.lock().unwrap().steps.push_back(step);
+    }
+    internal(&h, &w, "audit").await;
+    answered(&h).await;
+    let results = h.model.lock().unwrap().results.clone();
+    assert_eq!(results.len(), 2);
+    for (_, shown) in results {
+        assert!(shown.contains("inside.txt"), "{shown}");
+        assert!(!shown.contains("outside.txt"), "{shown}");
+    }
+}
+
+#[tokio::test]
+async fn a_long_conversation_shows_its_newest_messages() {
+    let h = Harness::new().await;
+    let w = h.workspace("Long").await;
+    internal(&h, &w, "start").await;
+    let id = answered(&h).await["id"].clone();
+    let fill = format!(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<600) \
+         INSERT INTO messages(id,conversation_id,sender_kind,content,correlation_id,status,created_at,updated_at) \
+         SELECT 'm'||i,'{}','owner','line '||i,'c','sent','2999-01-01T00:00:00.000Z','2999-01-01T00:00:00.000Z' FROM n",
+        id.as_str().unwrap()
+    );
+    assert!(std::process::Command::new("sqlite3")
+        .arg(h.dir.path().join("alena.db"))
+        .arg(fill)
+        .status()
+        .unwrap()
+        .success());
+    let shown = h
+        .ok("conversations.get", json!({ "conversation_id": id }))
+        .await;
+    let messages = shown["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 500);
+    assert_eq!(messages[0]["content"], "line 101");
+    assert_eq!(messages[499]["content"], "line 600");
 }

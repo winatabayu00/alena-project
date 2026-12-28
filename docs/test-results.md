@@ -142,3 +142,20 @@ Apple M1, 16 GB, macOS 27.3. The Mac was in ordinary use and swapping (11.7 of 1
 VoxCPM2: `mlx-audio` 0.6.13, `mlx` 0.33.0, `mlx-community/VoxCPM2-4bit` at `dc9e5c1` (SHA-256 `25bddc99…8acee`) and `-8bit` at `d527258` (`c07c59ac…4a72f`), voice design prompt, 10 steps. Scripts, lock file and 16 audition WAVs are in `.voice-lab/` (not committed). Nobody has listened to them.
 
 Smart Turn v3.2: the Swift features match `WhisperFeatureExtractor(chunk_length=8)` within 0.002 on sampled points, and the probability matches the Python runtime within 0.02 on one synthetic signal. One analysis took 93 ms in a release build (169 ms debug). Not measured: accuracy on Indonesian speech.
+
+## Audit fixes (28 December 2026)
+
+Branch `fix/audit-findings`, Apple M1, macOS 27.3, Rust 1.100.1, Swift 6.4.4, Herdr 0.9.5, Git 2.56.1. The Mac was busy with other builds (load 20 to 30).
+
+| Check | Result |
+|---|---|
+| `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --offline --locked -- -D warnings` | clean |
+| `cargo test --workspace --offline --locked --no-fail-fast` | 163 passed, 1 ignored (`the_pinned_voice_installs_and_speaks`, which downloads 70 MB) |
+| `swift test --package-path apps/macos` | 31 passed, none skipped |
+| `python3 -I scripts/smoke.py` (real Herdr, stand-in agent process) | passed |
+| `agents`, `ai`, `chat`, `review` and `phone` tests, six more runs, because sends now happen in the background | 79 passed each time |
+| iPhone app sources against the iOS simulator SDK | type-check only |
+
+Every fix has a test that fails without it, except the iPhone voice, the limit of 1000 files in one `repo_git` diff, the model file that left Git, and the removal of unused types. Redaction compared with the old version on this repository (2.5 MB): about five times faster, 16 lines readable again and 53 more lines hidden, none of the 16 a secret.
+
+Not run: the UI tests (`ALENA_UI_TESTS=1`), the app on an iPhone, a real ChatGPT sign-in, and a real slow Herdr.

@@ -271,16 +271,16 @@ async fn qa14_22_an_unknown_send_is_never_repeated() {
     let (_, params) = dispatch_params(&h, &w).await;
     h.runtime.lock().unwrap().delivery = Some(Delivery::Unknown("timeout".into()));
     let run = h.ok("runs.dispatch", params).await["run_id"].clone();
-    for _ in 0..10 {
-        h.app.tick().await.unwrap();
-    }
+    h.tick_until("runs.get", json!({ "run_id": run }), |v| {
+        v.to_string().contains("unknown")
+    })
+    .await;
+    beat(&h.app, 5).await;
     assert_eq!(h.runtime.lock().unwrap().sent.len(), 1);
     drop(h.app);
     let app = open(h.dir.path(), &h.runtime, &h.model).await;
     app.recover().await.unwrap();
-    for _ in 0..10 {
-        app.tick().await.unwrap();
-    }
+    beat(&app, 5).await;
     assert_eq!(h.runtime.lock().unwrap().sent.len(), 1);
     let got = app
         .execute(&h.ui, "runs.get", json!({ "run_id": run }))
@@ -457,9 +457,7 @@ async fn qa23_reject_needs_no_signature_and_is_delivered_once() {
     let (_, detail) = pending(&h).await;
     h.ok("approvals.decide", decide(&detail, "reject", None))
         .await;
-    for _ in 0..10 {
-        h.app.tick().await.unwrap();
-    }
+    beat(&h.app, 10).await;
     // Structured bridge delivery: nothing is typed into the pane.
     assert_eq!(
         h.runtime.lock().unwrap().sent.len(),
@@ -826,4 +824,121 @@ async fn expired_and_orphaned_credential_files_are_swept() {
         !std::path::Path::new(&config).exists(),
         "expired access leaves no file"
     );
+}
+
+/// The file is the agent's only credential: losing it strands an agent that is still working.
+#[tokio::test]
+async fn a_running_agent_keeps_its_credential_file_until_the_run_ends() {
+    let h = Harness::new().await;
+    let w = h.workspace("Keep").await;
+    let (_, run, _) = h.dispatch(&w).await;
+    let file = h.dir.path().join("grants").join(format!("{run}.token"));
+    h.app.maintain().await.unwrap();
+    assert!(file.exists());
+    let version = h.ok("runs.get", json!({ "run_id": run })).await["version"].clone();
+    h.ok(
+        "runs.cancel_local",
+        json!({ "run_id": run, "expected_version": version, "reason": "enough" }),
+    )
+    .await;
+    h.app.maintain().await.unwrap();
+    assert!(!file.exists());
+}
+
+async fn tell_pm(h: &Harness, w: &str, target: &Value, text: &str, reply_hint: bool) -> Value {
+    h.ok(
+        "settings.update",
+        json!({ "key": "assistant_mode", "value": "external_pm" }),
+    )
+    .await;
+    h.ok(
+        "assistant.message",
+        json!({ "workspace_id": w, "message": text, "reply_hint": reply_hint,
+            "target_session_id": target["id"], "target_fingerprint": target["target_fingerprint"] }),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_pm_credential_file_goes_with_its_conversation() {
+    let h = Harness::new().await;
+    let w = h.workspace("PM").await;
+    let target = h.connect(&w).await;
+    let conversation = tell_pm(&h, &w, &target, "hello", true).await["conversation_id"].clone();
+    let name = format!("pm-{}.token", conversation.as_str().unwrap());
+    let file = h.dir.path().join("grants").join(name);
+    h.app.maintain().await.unwrap();
+    assert!(file.exists());
+    h.ok(
+        "conversations.delete",
+        json!({ "conversation_id": conversation }),
+    )
+    .await;
+    h.app.maintain().await.unwrap();
+    assert!(!file.exists());
+}
+
+#[tokio::test]
+async fn a_slow_runtime_holds_up_only_its_own_sends() {
+    let h = Harness::new().await;
+    let w = h.workspace("Slow").await;
+    let target = h.connect(&w).await;
+    for text in ["first", "second"] {
+        tell_pm(&h, &w, &target, text, false).await;
+    }
+    h.runtime.lock().unwrap().probe_delay_ms = 1000;
+    for _ in 0..3 {
+        let started = std::time::Instant::now();
+        h.app.tick().await.unwrap();
+        assert!(
+            started.elapsed() < std::time::Duration::from_millis(500),
+            "approvals, chats and automation waited for the runtime"
+        );
+    }
+    for _ in 0..200 {
+        if h.runtime.lock().unwrap().sent.len() == 2 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        h.app.tick().await.unwrap();
+    }
+    let sent = h.runtime.lock().unwrap().sent.clone();
+    let texts: Vec<&str> = sent.iter().map(|(_, text)| text.as_str()).collect();
+    assert_eq!(texts, ["first", "second"], "once each, in order");
+}
+
+#[tokio::test]
+async fn destructive_words_in_indonesian_and_short_git_flags_are_high_risk() {
+    let h = Harness::new().await;
+    let w = h.workspace("Risk").await;
+    let (_, run, bridge) = h.dispatch(&w).await;
+    let fingerprint =
+        h.ok("runs.get", json!({ "run_id": run })).await["target_fingerprint"].clone();
+    for (n, (command, direct)) in [
+        ("hapus semua data pelanggan", false),
+        ("tampilkan kunci API", false),
+        ("push paksa ke main", false),
+        ("force-push the branch", false),
+        ("git push origin +main", false),
+        (r#"["git","push","origin","-uf"]"#, false),
+        ("git clean -xdf", false),
+        ("jalankan migrasi di produksi", false),
+        ("bayar tagihan server", false),
+        ("git push -f", false),
+        ("git push origin main -f", false),
+        ("git reset --hard origin/main", false),
+        ("git clean -fd", false),
+        ("tail -f app.log", true),
+        ("cargo test push-notification", true),
+        ("git push origin main (+120 -30)", true),
+        ("cargo test", true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut asked = request(&run, &fingerprint, &format!("risk-{n}"));
+        asked["action_details"] = json!({ "command": command });
+        let out = h.call(&bridge, "approvals.request", asked).await.unwrap();
+        assert_eq!(out["can_direct_respond"], direct, "{command}");
+    }
 }

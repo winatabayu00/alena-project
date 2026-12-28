@@ -1,7 +1,7 @@
 //! Read-only look into a project folder for the internal assistant's audits.
 //! Only files Git would list (never ignored ones), minus files that usually hold credentials.
 
-use crate::productivity::git;
+use crate::productivity::Git;
 use crate::provider::ToolSpec;
 use alena_domain::{redact, AppError, Result};
 use serde_json::{json, Value};
@@ -83,17 +83,16 @@ fn secret(path: &str) -> bool {
 }
 
 async fn files(folder: &str, under: Option<&str>) -> Result<Vec<String>> {
-    let listed = git(
-        folder,
-        &[
+    let listed = Git::open(folder)
+        .await?
+        .text(&[
             "ls-files",
             "-z",
             "--cached",
             "--others",
             "--exclude-standard",
-        ],
-    )
-    .await?;
+        ])
+        .await?;
     let under = under
         .map(|u| u.trim_matches('/'))
         .filter(|u| !u.is_empty() && *u != ".");
@@ -185,56 +184,64 @@ pub(crate) async fn call(folder: &str, name: &str, args: &Value) -> Result<Strin
                 .collect::<Vec<_>>()
                 .join("\n")
         }
-        "repo_git" => match arg("what") {
-            Some("status") => {
-                git(
-                    folder,
-                    &["status", "--short", "--branch", "--ignore-submodules=all"],
-                )
-                .await?
-            }
-            Some("log") => {
-                git(
-                    folder,
-                    &["log", "-n", "30", "--no-decorate", "--format=%h %aI %an %s"],
-                )
-                .await?
-            }
-            Some("diff") => {
-                let changed = git(
-                    folder,
-                    &[
-                        "diff",
-                        "--name-only",
-                        "-z",
-                        "--no-renames",
+        "repo_git" => {
+            let git = Git::open(folder).await?;
+            let text = match arg("what") {
+                Some("status") => {
+                    git.text(&[
+                        "status",
+                        "--short",
+                        "--branch",
                         "--ignore-submodules=all",
-                        "HEAD",
-                    ],
-                )
-                .await?;
-                let paths: Vec<String> = changed
-                    .split('\0')
-                    .filter(|f| !f.is_empty() && !secret(f))
-                    .map(|f| format!(":(literal){f}"))
-                    .collect();
-                if paths.is_empty() {
-                    String::new()
-                } else {
-                    let mut args = vec![
-                        "diff",
-                        "--no-ext-diff",
-                        "--no-textconv",
-                        "--no-renames",
-                        "HEAD",
                         "--",
-                    ];
-                    args.extend(paths.iter().map(String::as_str));
-                    redact(&git(folder, &args).await?)
+                        ".",
+                    ])
+                    .await?
                 }
-            }
-            _ => return Err(AppError::bad("what")),
-        },
+                Some("log") => {
+                    git.text(&["log", "-n", "30", "--no-decorate", "--format=%h %aI %an %s"])
+                        .await?
+                }
+                Some("diff") => {
+                    // `--relative`: the project may be a folder inside a bigger repository.
+                    let changed = git
+                        .text(&[
+                            "diff",
+                            "--relative",
+                            "--name-only",
+                            "-z",
+                            "--no-renames",
+                            "--ignore-submodules=all",
+                            "HEAD",
+                        ])
+                        .await?;
+                    let paths: Vec<String> = changed
+                        .split('\0')
+                        .filter(|f| !f.is_empty() && !secret(f))
+                        // More than `clip` lets through, and less than a command line can hold.
+                        .take(1000)
+                        .map(|f| format!(":(literal){f}"))
+                        .collect();
+                    if paths.is_empty() {
+                        String::new()
+                    } else {
+                        let mut args = vec![
+                            "diff",
+                            "--relative",
+                            "--no-ext-diff",
+                            "--no-textconv",
+                            "--no-renames",
+                            "HEAD",
+                            "--",
+                        ];
+                        args.extend(paths.iter().map(String::as_str));
+                        git.text(&args).await?
+                    }
+                }
+                _ => return Err(AppError::bad("what")),
+            };
+            redact(&text)
+        }
         _ => return Err(AppError::forbidden("tool is not available")),
     };
     Ok(if out.is_empty() {
