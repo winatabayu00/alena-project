@@ -2,9 +2,10 @@
 //! this may drop markup and spell out figures, never change a fact, a status or a negation.
 //! Anything it cannot read for certain is left as written.
 
-/// Longest piece handed to the voice in one go.
-pub const MAX_SEGMENT: usize = 240;
-const MIN_SEGMENT: usize = 25;
+/// Pieces handed to the voice are about one or two sentences: long enough to sound natural, short
+/// enough to start soon and stop fast.
+pub const MAX_SEGMENT: usize = 180;
+const MIN_SEGMENT: usize = 60;
 const ON_SCREEN: &str = "Detailnya ada di layar.";
 
 /// Markdown to plain sentences. Code and tables are not read.
@@ -229,7 +230,8 @@ fn normalize(text: &str) -> String {
     out.join(" ")
 }
 
-/// Sentences, joined when tiny and cut at a clause or word when long.
+/// Sentences, joined when short and cut at a clause or word when long. A segment depends only on the
+/// text before its end, so the segments of a reply still being written do not change as it grows.
 pub fn segments(text: &str) -> Vec<String> {
     let mut sentences: Vec<String> = Vec::new();
     let mut current = String::new();
