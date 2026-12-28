@@ -46,6 +46,7 @@ Blueprint: [voice-engine/](voice-engine/). Decisions: [12-decisions-and-referenc
 | G12 | Talk-over needs sustained sound plus words, and a built-in, USB or Bluetooth output | Route rule tested; echo and false triggers not |
 | G13 | Third-party list updated; public distribution still blocked (GPL) | Open |
 | G14 | ChatGPT adapter unchanged, recorded in ADR VOICE-V2-08 | Owner decision |
+| G15 | VoxCPM2 4-bit and 8-bit measured | NO-GO: too slow and too large for this Mac |
 | G17 | Latency and listening on the real app | NOT RUN |
 
 ## For the owner to check (BLOCKED until tried)

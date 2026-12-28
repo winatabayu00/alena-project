@@ -38,18 +38,20 @@ Catatan tugas 9: paket Swift resmi ONNX Runtime sudah tidak ada di GitHub (404).
 ## M3: suara ekspresif
 
 - [x] 14. Antarmuka provider TTS berbasis kemampuan di `crates/voice`; Nina tetap default.
-- [ ] 15. Uji VoxCPM2 + MLX Audio di `.voice-lab/` (di-gitignore). Kalau layak: helper dengan protokol yang sama seperti `alena-voice-worker`, flag mati. Kalau tidak: catat NO-GO (G15, G17).
+- [x] 15. Uji VoxCPM2 + MLX Audio di `.voice-lab/` (di-gitignore). Kalau layak: helper dengan protokol yang sama seperti `alena-voice-worker`, flag mati. Kalau tidak: catat NO-GO (G15, G17).
 
 Catatan tugas 14: antarmukanya adalah protokol proses `alena-voice-worker` (satu program per model) plus `Capabilities` per model di `crates/voice/src/store.rs`; `voice.capabilities` hanya melaporkan kemampuan model terpilih. Tidak ada trait Rust dengan satu implementasi.
 
+Hasil tugas 15: NO-GO untuk 4-bit dan 8-bit (RTF ~1,4; 3 s per kalimat pendek; >6 GB; tanpa streaming). Helper tidak dibuat.
+
 ## M4: rilis
 
-- [ ] 16. Daftar lisensi (`scripts/third-party.py`), ADR VOICE-V2-01..08 di `docs/12-decisions-and-references.md`, `docs/voice-status.md`, `docs/user-guide.md` (G13).
+- [x] 16. Daftar lisensi (`scripts/third-party.py`), ADR VOICE-V2-01..08 di `docs/12-decisions-and-references.md`, `docs/voice-status.md`, `docs/user-guide.md` (G13).
 
 ## Testing (setelah tugas 1–16)
 
-- [ ] Tes dari matriks `voice-engine-v2/10-roadmap-acceptance.md` (unit, worker, Swift, paket, keamanan, regresi).
-- [ ] `scripts/test.sh` lulus. UI test layar tidak dijalankan kecuali diminta.
-- [ ] Parity Smart Turn terhadap analyzer resmi.
-- [ ] Benchmark Nina dan kandidat, hasil dicatat di `docs/test-results.md`.
-- [ ] NOT RUN untuk pemilik: mikrofon, speaker, headphone, Bluetooth, sleep/lock, penilaian suara.
+- [x] Tes dari matriks `voice-engine-v2/10-roadmap-acceptance.md`: unit dan worker Rust, aturan giliran/antrean/rute Swift, migrasi setting. NOT RUN: tes sesi Swift dengan STT/renderer palsu (sesi terikat `AVAudioEngine` dan `DictationTranscriber`), instalasi/upgrade paket.
+- [x] `scripts/test.sh` lulus. UI test layar tidak dijalankan.
+- [x] Parity Smart Turn terhadap extractor dan runtime resmi.
+- [x] Benchmark Nina dan VoxCPM2 di `docs/test-results.md`.
+- NOT RUN (untuk pemilik): mikrofon, speaker, headphone, Bluetooth, sleep/lock, penilaian suara. Daftar di `docs/voice-status.md`.

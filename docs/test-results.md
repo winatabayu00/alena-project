@@ -124,3 +124,21 @@ Same Mac and model, release worker, through `Engine` (`crates/voice/tests/real.r
 | Real-time factor | 0.064 |
 
 Target p95 ≤ 0.5 s met for synthesis. Not measured: delay until the speaker actually plays, and stop latency (needs the app and a listener).
+
+## Voice v2: Nina against VoxCPM2, and Smart Turn (28 December 2026)
+
+Apple M1, 16 GB, macOS 27.3. The Mac was in ordinary use and swapping (11.7 of 12 GB swap in use after the runs), so figures may be worse than on an idle Mac. One run each.
+
+| Measure | Nina v3 (sherpa-onnx 1.13.8) | VoxCPM2 4-bit | VoxCPM2 8-bit |
+|---|---|---|---|
+| Load | with first segment | 4.4 s | 1.6 s (files cached) |
+| First segment | 1.46 s from cold | 5.7 s after load | 2.4 s after load |
+| Short sentence, warm p50 / p95 | 0.11 / 0.15 s (24 sentences) | 2.89 / 4.91 s (20 runs) | 3.04 / 4.16 s |
+| Medium sentence, p50 / p95 | not separate | 6.71 / 10.54 s | 7.68 / 8.83 s |
+| Real-time factor | 0.049 | 1.36 to 1.41 | 1.41 to 1.48 |
+| Peak memory | 298 MB (27 December) | 6.2 GB (MLX) | 6.5 GB (MLX) |
+| Sound before the segment is finished | no | no | no |
+
+VoxCPM2: `mlx-audio` 0.6.13, `mlx` 0.33.0, `mlx-community/VoxCPM2-4bit` at `dc9e5c1` (SHA-256 `25bddc99…8acee`) and `-8bit` at `d527258` (`c07c59ac…4a72f`), voice design prompt, 10 steps. Scripts, lock file and 16 audition WAVs are in `.voice-lab/` (not committed). Nobody has listened to them.
+
+Smart Turn v3.2: the Swift features match `WhisperFeatureExtractor(chunk_length=8)` within 0.002 on sampled points, and the probability matches the Python runtime within 0.02 on one synthetic signal. One analysis took 93 ms in a release build (169 ms debug). Not measured: accuracy on Indonesian speech.
