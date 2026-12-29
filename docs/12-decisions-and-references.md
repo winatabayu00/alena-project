@@ -114,5 +114,5 @@ Evidence and open checks: [voice-v2.1-progress.md](voice-v2.1-progress.md).
 | VOICE-V21-03 | A reply being written is spoken only in pieces that later text cannot change, and all answers are read by one path in the app | Two paths could read an answer twice |
 | VOICE-V21-04 | The end of a turn has no single confidence threshold: the needed quiet slides between two pauses with the analyzer's probability, the last words and the speaker's own pauses. Defaults are uncalibrated | One threshold cannot fit both "iya" and a thinking pause; calibration needs consented recordings |
 | VOICE-V21-05 | The voice preset goes to the assistant as one word, `voice_style`; what it means stands in the reviewed prompt | No instructions from settings, and no second model request to rewrite speech |
-| VOICE-V21-06 | Nina stays. Supertonic 3 is the first candidate to measure, after the owner allows the download | Lists Indonesian and runs in the pinned sherpa-onnx; not heard or measured yet |
+| VOICE-V21-06 | Nina stays. Supertonic 3 was measured and is not added until the owner has listened | Runs in the pinned sherpa-onnx and faster than real time, but takes about 2.7 to 4.5 times as long as Nina per sentence on a busy M1 |
 

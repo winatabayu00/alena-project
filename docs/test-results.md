@@ -162,7 +162,7 @@ Not run: the UI tests (`ALENA_UI_TESTS=1`), the app on an iPhone, a real ChatGPT
 
 ## Voice v2.1 (29 December 2026)
 
-Apple M1, macOS 27.3, branch `feat/voice-v2.1`. No microphone, speaker, real voice model or real assistant account was used.
+Apple M1, macOS 27.3, branch `feat/voice-v2.1`. No microphone, speaker or real assistant account was used.
 
 | Command | Result |
 |---|---|
@@ -170,4 +170,6 @@ Apple M1, macOS 27.3, branch `feat/voice-v2.1`. No microphone, speaker, real voi
 | `python3 -I scripts/check-package.py target/debug` | Clean start and upgrade of version 1 voice settings passed; the signed app was not checked |
 | `ALENA_TURN_FIXTURES=… swift test --filter testLabelledRecordings` | Runs on one synthetic tone; says nothing about speech |
 
-Not run: UI tests (`ALENA_UI_TESTS=1`), a release build and package, synthesis with Nina through the changed worker protocol.
+Not run: UI tests (`ALENA_UI_TESTS=1`), a release build and package.
+
+With Nina and the release `alena-voice-worker`, by a lab program outside the repository: a 7.4 s sentence was cancelled after 1, 20, 60, 120 and 200 ms, in two rounds. The next request got its own audio 10 of 10 times, with no failures. On the busy Mac one round killed 3 workers and the next audio took up to 4.5 s; the other killed none and took at most 0.83 s.
