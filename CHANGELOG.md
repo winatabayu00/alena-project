@@ -1,6 +1,10 @@
 # Changelog
 
 ## 0.1.0 (unreleased)
+- Voice: spoken answers start while they are being written, stopping also stops the voice engine, and pauses follow the punctuation. Dates, amounts, ranges and tick boxes are read correctly more often.
+- Voice: hands-free waits longer after "eee" or "dan", keeps turns that sound unfinished in the message box, and is not fooled by its own voice as easily (not tried on a device yet).
+- Voice: Style now also changes the assistant's wording, and Settings shows what the voice can do and can check and repair a model.
+- Fixed: push to talk no longer throws your words away after a long pause, and a spoken message that cannot be sent waits in the message box.
 - Fixed: the hourly clean-up no longer deletes the credential of an agent that is still working, and old PM credentials are removed.
 - Fixed: the built-in assistant gets the tasks you include, sees every file of a big project or is told the list was cut, and can open names such as `task-list.tsx`. A long conversation shows its newest messages.
 - Safer: passwords and keys in code, JSON and URLs are hidden before text goes to a model. Git views no longer run programs chosen by the repository, and uncommitted changes in a Claude chat need a trusted folder.

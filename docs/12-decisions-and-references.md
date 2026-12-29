@@ -103,3 +103,16 @@ The design is in [voice-engine-v2/](voice-engine-v2/); progress and evidence in 
 | VOICE-V2-06 | Voice stays local: no cloud speech, no audio stored, diagnostics hold event names and milliseconds only | |
 | VOICE-V2-08 | Public distribution stays blocked (GPL espeak-ng, no Developer ID). The ChatGPT adapter is unchanged: the owner decided on 27 December 2026 (AGENTS.md) to use their subscription the way the Codex CLI signs in. It is unofficial and can stop working or get the account restricted; there is no retry and no fallback provider | Voice work does not depend on it and was tested with fake models |
 
+## Voice engine v2.1 ADRs (29 December 2026)
+
+Evidence and open checks: [voice-v2.1-progress.md](voice-v2.1-progress.md).
+
+| ID | Decision | Why |
+|---|---|---|
+| VOICE-V21-01 | Two owner-only methods are added: `voice.cancel` (by request or utterance) and `voice.warm`. `voice.synthesize` takes optional `request_id` and `utterance_id`; `voice.speak` also returns `pauses`. Older callers are unaffected. Both are denied to the CLI and AI and excluded from the Tool Registry | Closing the connection did not stop synthesis. Cancelling speech never cancels the assistant or anything it did |
+| VOICE-V21-02 | A cancelled piece may finish for up to 0.7 s and is thrown away; only then is the worker killed | Nina needs about 0.2 s for a piece and 0.9 s to load again. The answer carries the request id, so the next request cannot read it |
+| VOICE-V21-03 | A reply being written is spoken only in pieces that later text cannot change, and all answers are read by one path in the app | Two paths could read an answer twice |
+| VOICE-V21-04 | The end of a turn has no single confidence threshold: the needed quiet slides between two pauses with the analyzer's probability, the last words and the speaker's own pauses. Defaults are uncalibrated | One threshold cannot fit both "iya" and a thinking pause; calibration needs consented recordings |
+| VOICE-V21-05 | The voice preset goes to the assistant as one word, `voice_style`; what it means stands in the reviewed prompt | No instructions from settings, and no second model request to rewrite speech |
+| VOICE-V21-06 | Nina stays. Supertonic 3 is the first candidate to measure, after the owner allows the download | Lists Indonesian and runs in the pinned sherpa-onnx; not heard or measured yet |
+

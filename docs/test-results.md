@@ -159,3 +159,15 @@ Branch `fix/audit-findings`, Apple M1, macOS 27.3, Rust 1.100.1, Swift 6.4.4, He
 Every fix has a test that fails without it, except the iPhone voice, the limit of 1000 files in one `repo_git` diff, the model file that left Git, and the removal of unused types. Redaction compared with the old version on this repository (2.5 MB): about five times faster, 16 lines readable again and 53 more lines hidden, none of the 16 a secret.
 
 Not run: the UI tests (`ALENA_UI_TESTS=1`), the app on an iPhone, a real ChatGPT sign-in, and a real slow Herdr.
+
+## Voice v2.1 (29 December 2026)
+
+Apple M1, macOS 27.3, branch `feat/voice-v2.1`. No microphone, speaker, real voice model or real assistant account was used.
+
+| Command | Result |
+|---|---|
+| `scripts/test.sh` | Exit 0: Rust 170 passed, 1 ignored (`the_pinned_voice_installs_and_speaks`, which downloads 70 MB); Swift 49 run, 1 skipped (`testLabelledRecordings`, needs recordings), 0 failed; `SMOKE OK` |
+| `python3 -I scripts/check-package.py target/debug` | Clean start and upgrade of version 1 voice settings passed; the signed app was not checked |
+| `ALENA_TURN_FIXTURES=… swift test --filter testLabelledRecordings` | Runs on one synthetic tone; says nothing about speech |
+
+Not run: UI tests (`ALENA_UI_TESTS=1`), a release build and package, synthesis with Nina through the changed worker protocol.

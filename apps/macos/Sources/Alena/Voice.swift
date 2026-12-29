@@ -163,7 +163,7 @@ final class VoiceSession: ObservableObject {
         case .sound(let speech, let seconds):
             voiced = speech ? voiced + seconds : 0
             // Long enough to be a person, not a click or a leak of the speaker.
-            if voiced >= route().sustained { sustainedAt = now() }
+            if reader.audible, voiced >= route().sustained { sustainedAt = now() }
             if speech, !reader.audible { endpointer.sound(at: now()) }
         case .heard(let text, let final, let until):
             hear(text, final: final, until: until)
@@ -275,8 +275,6 @@ final class VoiceSession: ObservableObject {
         VoiceTrace.note("stt_finalized", since: began)
         let sentence = transcript.take()
         (heard, turnStarted, lastWords) = ("", nil, now())
-        // A new count, so an answer about the old turn cannot match a pause of the new one.
-        analyzing = false
         endpointer = endpointer.next()
         microphone.forget()
         let lost = microphone.lostAudio()

@@ -63,11 +63,13 @@ On the Assistant screen (Mode *Internal*, macOS 26 or later), click **Talk** or 
 
 - **Push to talk** (default): speak, press **Done**, correct the text in the message box, press **Send**. One turn lasts at most 30 seconds.
 - **Review first**: a pause ends the turn by itself; the text appears in the message box for you to send.
-- **Hands-free**: a pause sends the turn, the answer is read aloud, and it listens again. A turn cut at the 30 second limit, or one where audio was lost, waits in the message box instead.
+- **Hands-free**: a pause sends the turn, the answer is read aloud, and it listens again. A turn that was cut at the 30 second limit, lost audio or stops on a word like "dan" or "karena" waits in the message box instead.
 
-A pause of 1.5 seconds ends a turn. **Judge pauses with Smart Turn (experimental)** instead listens for whether you have finished (install its 9 MB model first): it can end sooner, and waits up to 3 seconds when you sound unfinished.
+A pause of about 1.5 seconds ends a turn: sooner after a plain "iya", later after "eee" or "dan", or if you paused longer before in the same turn; never more than 3 seconds. **Judge pauses with Smart Turn (experimental)** also listens for whether you have finished (install its 9 MB model first).
 
-Without **Talk over the voice to stop it** (Hands-free only), the microphone is shut while a reply plays; press **Interrupt** (⌘.) to stop it. Talking over works only with built-in, USB or Bluetooth sound output. The microphone also turns off after 8 seconds without a word (5 minutes in hands-free).
+Without **Talk over the voice to stop it** (Hands-free only), the microphone is shut while a reply plays; press **Interrupt** (⌘.) to stop it. Talking over works only with built-in, USB or Bluetooth sound output; say "stop" or at least two words of your own, "iya" does not interrupt. It stops the voice, not the assistant. The microphone also turns off after 8 seconds without a word (5 minutes in hands-free).
+
+**Style** changes how the assistant words its answers as well as speed and pauses. **Check and repair** beside a model checks its files and downloads them again only if they are damaged.
 
 **Read the answer aloud as it arrives** reads answers to typed messages too. Only one voice plays at a time: a newer answer or the speaker button replaces what is playing. If the local voice fails you see a message; the Apple voice takes over only if you turned on **If the local voice fails, read with the Apple voice**. For a more natural Apple voice, download the Enhanced Indonesian voice in System Settings → Accessibility → Spoken Content → System voice → Manage voices; Alena uses the best one installed. **Diagnostics** in Settings > Voice lists timings only, never what was said.
 
