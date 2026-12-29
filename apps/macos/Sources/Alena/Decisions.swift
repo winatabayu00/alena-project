@@ -55,7 +55,7 @@ struct DecisionsScreen: View {
                     Text(verbatim: a.question).lineLimit(2)
                     Text(verbatim: [a.workspaceName, a.agentName, a.taskTitle].compactMap { $0 }.joined(separator: " · "))
                         .font(.caption).foregroundStyle(.secondary)
-                    Text(verbatim: [a.risk, decisionLabel(a.status, a.decision), deliveryLabel(a.deliveryState), a.status == "pending" ? "\(L("expires", "kedaluwarsa")) \(a.expiresAt)" : nil].compactMap { $0 }.joined(separator: " · "))
+                    Text(verbatim: [codeText(a.risk), decisionLabel(a.status, a.decision), deliveryLabel(a.deliveryState), a.status == "pending" ? "\(L("expires", "kedaluwarsa")) \(when(a.expiresAt))" : nil].compactMap { $0 }.joined(separator: " · "))
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -96,15 +96,15 @@ struct DecisionSheet: View {
         VStack(alignment: .leading, spacing: 10) {
             if let a = approval.v {
                 Text(verbatim: a.question).font(.title3).textSelection(.enabled)
-                Text(verbatim: "\(a.kind) · \(a.risk) · \(a.source)").font(.caption)
+                Text(verbatim: "\(codeText(a.risk)) · \(codeText(a.source))").font(.caption)
                 Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 3) {
                     fact(L("Project", "Project"), a.workspaceName)
                     fact(L("Agent", "Agent"), a.agentName)
                     fact(L("Task", "Tugas"), a.taskTitle)
                     fact(L("Run", "Run"), a.runId)
                     fact(L("Terminal", "Terminal"), a.externalPaneId)
-                    fact(L("Asked", "Diminta"), a.createdAt)
-                    fact(L("Expires", "Kedaluwarsa"), a.expiresAt)
+                    fact(L("Asked", "Diminta"), a.createdAt.map(when))
+                    fact(L("Expires", "Kedaluwarsa"), when(a.expiresAt))
                     fact(L("Decision", "Keputusan"), [decisionLabel(a.status, a.decision?.decision), a.decision?.optionId].compactMap { $0 }.joined(separator: " · "))
                     fact(L("Delivery", "Pengiriman"), deliveryLabel(a.decision?.deliveryState))
                 }

@@ -1,6 +1,14 @@
 # Changelog
 
 ## 0.1.0 (unreleased)
+- iPhone: hands-free talk. Tap once, then just speak: a pause sends the sentence, the answer is read while it is being written, and the microphone listens again. It shows which microphone is used and why an answer failed. Needs iOS 26.
+- iPhone: answers start sooner, you can talk over them, and with a switch on the Mac (off at first) the assistant can read allowed projects when you ask from the phone.
+- ChatGPT: the default model is now `gpt-6-luna`; OpenAI no longer offers `gpt-5.6-terra` to every account.
+- Voice: spoken answers start while they are being written, stopping also stops the voice engine, and pauses follow the punctuation. Dates, amounts, ranges and tick boxes are read correctly more often.
+- Voice: hands-free waits longer after "eee" or "dan", keeps turns that sound unfinished in the message box, and is not fooled by its own voice as easily (not tried on a device yet).
+- Voice: one list to change the voice, with Supertonic 3 as a new optional download: 5 female and 5 male voices, slower than Nina.
+- Voice: Style now also changes the assistant's wording, and Settings shows what the voice can do and can check and repair a model.
+- Fixed: push to talk no longer throws your words away after a long pause, and a spoken message that cannot be sent waits in the message box.
 - Fixed: the hourly clean-up no longer deletes the credential of an agent that is still working, and old PM credentials are removed.
 - Fixed: the built-in assistant gets the tasks you include, sees every file of a big project or is told the list was cut, and can open names such as `task-list.tsx`. A long conversation shows its newest messages.
 - Safer: passwords and keys in code, JSON and URLs are hidden before text goes to a model. Git views no longer run programs chosen by the repository, and uncommitted changes in a Claude chat need a trusted folder.
@@ -8,6 +16,8 @@
 - Fixed: a slow runtime no longer holds up chats, approvals and automation, and a passing database problem no longer switches a rule off.
 - Fixed: erasing data keeps the app working and says so when a file cannot be removed. Copies of MCP settings are removed after a week, and a restore leaves no extra copy behind.
 - Fixed: ChatGPT sign-in no longer waits on a silent browser connection, notes and time blocks can move to another workspace, and a folder given as `~/…` works. The iPhone should now read answers to the end (not tried on a device yet).
+- Settings has eight groups instead of one long page; dates and quiet hours use pickers; Alena tells you when a Claude chat waits for permission; sending text to a terminal no longer turns the built-in assistant off; restoring a backup no longer brings back permissions you withdrew.
+- Fixed: `gh` and `tmux` are found when Alena is opened from Finder, a run cancelled just before sending is not sent, and the project tools also refuse `.git-credentials`, more SSH keys and service-account files.
 - An iPhone app (`apps/ios`) that works with your Mac over Tailscale, off until you turn it on in Settings.
 - MCP hub in Tools: the servers of Claude Code and Codex, added or removed after a preview and a backup.
 - Profiles (developer, marketing, design), five themes and a wallpaper from your own picture, in Settings.

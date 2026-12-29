@@ -21,12 +21,21 @@ struct PhoneSettings: View {
             Toggle(L("Allow my iPhone to connect through Tailscale", "Izinkan iPhone saya tersambung lewat Tailscale"),
                    isOn: Binding(get: { status.v?.enabled ?? false }, set: { on in
                        Task {
-                           await store.send("settings.update", ["key": "phone", "value": ["enabled": on]])
+                           await store.send("settings.update", ["key": "phone", "value": ["enabled": on, "repo": status.v?.repo == true]])
                            offer.v = nil
                            await load()
                        }
                    }))
+            Text(L("The phone reaches this Mac only over your own Tailscale network, and only after you pair it here. It cannot approve anything or change settings.", "HP hanya bisa menjangkau Mac ini lewat jaringan Tailscale kamu, dan hanya setelah dipasangkan di sini. HP tidak bisa menyetujui apa pun atau mengubah pengaturan.")).font(.caption).foregroundStyle(.secondary)
             if let s = status.v, s.enabled {
+                Toggle(L("The phone may ask about project files", "HP boleh bertanya soal file proyek"),
+                       isOn: Binding(get: { s.repo == true }, set: { on in
+                           Task {
+                               await store.send("settings.update", ["key": "phone", "value": ["enabled": true, "repo": on]])
+                               await load()
+                           }
+                       }))
+                Text(L("Read only, and only projects you allowed on the Assistant screen. Whoever holds the unlocked phone can ask; what is read goes to the model provider.", "Hanya membaca, dan hanya proyek yang kamu izinkan di layar Asisten. Siapa pun yang memegang HP yang terbuka bisa bertanya; isi yang dibaca dikirim ke penyedia model.")).font(.caption).foregroundStyle(.secondary)
                 if s.addresses.isEmpty {
                     Text(L("Tailscale is not connected on this Mac, so nothing is listening.", "Tailscale belum tersambung di Mac ini, jadi belum ada yang menerima sambungan.")).foregroundStyle(.secondary)
                 } else {
@@ -44,7 +53,7 @@ struct PhoneSettings: View {
                     HStack {
                         VStack(alignment: .leading) {
                             Text(verbatim: device.name)
-                            Text(verbatim: L("Last used: ", "Terakhir dipakai: ") + (device.lastSeenAt ?? L("never", "belum pernah"))).font(.caption).foregroundStyle(.secondary)
+                            Text(verbatim: L("Last used: ", "Terakhir dipakai: ") + (device.lastSeenAt.map(when) ?? L("never", "belum pernah"))).font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
                         Button(L("Remove", "Cabut"), role: .destructive) {

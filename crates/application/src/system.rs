@@ -30,7 +30,14 @@ fn check_setting(key: &str, v: &Value) -> Result<()> {
         | "brainstorm_consent" => v.is_boolean(),
         "widgets_all_spaces" => v.is_boolean(),
         // Off unless the owner turns it on; the only setting that opens a network listener.
-        "phone" => v.as_object().is_some_and(|o| o.len() == 1) && v["enabled"].is_boolean(),
+        // `repo`: questions from the phone may also read the project files the owner allowed.
+        "phone" => {
+            v["enabled"].is_boolean()
+                && v.as_object().is_some_and(|o| {
+                    o.iter()
+                        .all(|(k, v)| matches!(k.as_str(), "enabled" | "repo") && v.is_boolean())
+                })
+        }
         "profile" => matches!(v.as_str(), Some("developer" | "marketing" | "design")),
         "theme" => matches!(
             v.as_str(),
@@ -301,7 +308,7 @@ impl App {
                     let mut c = db.pool.acquire().await.map_err(db_err)?;
                     all(
                         &mut c,
-                        "SELECT key, value_json, version, updated_at FROM settings WHERE key IN ('owner_key','direct_approval','phone')",
+                        "SELECT key, value_json, version, updated_at FROM settings WHERE key IN ('owner_key','direct_approval','phone','assistant_repo','assistant_allow_writes','brainstorm_consent')",
                         &[],
                     )
                     .await?
@@ -465,10 +472,12 @@ async fn prepare_restore(
     let now = json!(fmt_instant(Utc::now()));
     exec(
         &mut c,
-        "DELETE FROM settings WHERE key IN ('owner_key','direct_approval','phone')",
+        "DELETE FROM settings WHERE key IN ('owner_key','direct_approval','phone','assistant_repo','assistant_allow_writes','brainstorm_consent')",
         &[],
     )
     .await?;
+    // A folder trusted back then may not be trusted now; the chat screen asks again.
+    exec(&mut c, "DELETE FROM chat_trust", &[]).await?;
     for row in trust {
         exec(
             &mut c,

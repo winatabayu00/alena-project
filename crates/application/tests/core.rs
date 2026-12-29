@@ -202,6 +202,8 @@ async fn qa30_backup_restore_brings_back_the_old_state() {
     let h = Harness::new().await;
     let w = h.workspace("Backup").await;
     h.task(&w, "Before", "manual").await;
+    let writes = |on: bool| json!({ "key": "assistant_allow_writes", "value": on });
+    h.ok("settings.update", writes(true)).await;
     let backup = h.ok("backup.create", json!({})).await;
     let path = backup["path"].as_str().unwrap().to_string();
     h.task(&w, "After", "manual").await;
@@ -226,6 +228,7 @@ async fn qa30_backup_restore_brings_back_the_old_state() {
         .await,
         Code::Forbidden
     );
+    h.ok("settings.update", writes(false)).await;
     let epoch = h.app.epoch().await;
     h.ok(
         "backup.restore_confirm",
@@ -234,6 +237,11 @@ async fn qa30_backup_restore_brings_back_the_old_state() {
     .await;
     let list = h.ok("tasks.list", json!({ "workspace_id": w })).await;
     assert_eq!(items(&list).len(), 1);
+    assert_eq!(
+        h.ok("settings.get", json!({})).await["values"]["assistant_allow_writes"],
+        json!(false),
+        "a consent taken back stays taken back"
+    );
     assert_ne!(epoch, h.app.epoch().await, "clients must resync");
 }
 

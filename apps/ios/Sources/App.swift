@@ -88,20 +88,20 @@ struct AlenaPhoneApp: App {
 
     var body: some Scene {
         WindowGroup {
-            if mac.client == nil {
-                PairingView().environmentObject(mac)
-            } else {
+            if let client = mac.client {
                 TabView {
                     TasksView().tabItem { Label("Tasks", systemImage: "checklist") }
                     CalendarView().tabItem { Label("Calendar", systemImage: "calendar") }
                     ReportView().tabItem { Label("Report", systemImage: "chart.bar") }
-                    TalkView().tabItem { Label("Talk", systemImage: "waveform") }
+                    TalkView(client: client).tabItem { Label("Talk", systemImage: "waveform") }
                 }
                 .environmentObject(mac)
                 .safeAreaInset(edge: .top) {
                     if let error = mac.error { Text(error).font(.footnote).padding(8).frame(maxWidth: .infinity).background(.yellow.opacity(0.3)) }
                 }
                 .task { await mac.loadWorkspaces() }
+            } else {
+                PairingView().environmentObject(mac)
             }
         }
     }

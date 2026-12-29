@@ -21,7 +21,7 @@ const ORIGINATOR: &str = "codex_cli_rs";
 const USER_AGENT: &str = "codex_cli_rs/0.136.0";
 const REDIRECT: &str = "http://localhost:1455/auth/callback";
 const SCOPE: &str = "openid profile email offline_access";
-pub const DEFAULT_MODEL: &str = "gpt-5.6-terra";
+pub const DEFAULT_MODEL: &str = "gpt-6-luna";
 const LOGIN_WINDOW: Duration = Duration::from_secs(300);
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -84,6 +84,8 @@ pub struct ChatGpt {
     api: String,
     /// Refresh tokens rotate, so only one refresh may run at a time.
     refreshing: Arc<tokio::sync::Mutex<()>>,
+    /// Signing out and keeping a refreshed token never interleave.
+    storing: Arc<std::sync::Mutex<()>>,
     listener: Arc<std::sync::Mutex<Option<tokio::task::AbortHandle>>>,
 }
 
@@ -132,6 +134,7 @@ impl ChatGpt {
             auth,
             api,
             refreshing: Arc::default(),
+            storing: Arc::default(),
             listener: Arc::default(),
         }
     }
@@ -142,6 +145,7 @@ impl ChatGpt {
 
     pub fn logout(&self) -> Result<()> {
         self.stop_listening();
+        let _one = self.storing.lock().unwrap();
         self.store.save(None)
     }
 
@@ -321,6 +325,11 @@ impl ChatGpt {
                 .unwrap_or_else(|| "ChatGPT".into()),
             expires_at: now() + body["expires_in"].as_u64().unwrap_or(3600),
         };
+        let _one = self.storing.lock().unwrap();
+        // Signed out, or signed in again, while this refresh was on its way: that choice stands.
+        if old.is_some_and(|o| self.store.load().is_none_or(|t| t.refresh != o.refresh)) {
+            return Err(failed("the sign-in changed meanwhile"));
+        }
         self.store
             .save(Some(&tokens))
             .map_err(|e| ProviderError::Failed(e.message))?;
@@ -332,7 +341,7 @@ impl ChatGpt {
         let tokens = self
             .store
             .load()
-            .ok_or_else(|| ProviderError::Failed("Sign in to ChatGPT in Settings first.".into()))?;
+            .ok_or_else(|| ProviderError::Failed("The ChatGPT sign-in could not be read. On the Mac, choose Always Allow when the Keychain asks, or sign in again in Settings.".into()))?;
         if tokens.expires_at > now() + 60 {
             return Ok(tokens);
         }
@@ -482,16 +491,7 @@ impl Session for Turn {
         }
         let text = String::from_utf8_lossy(&body);
         if !status.is_success() {
-            let what = match status.as_u16() {
-                401 | 403 => "ChatGPT refused the sign-in. Sign in again in Settings.",
-                429 => "Your ChatGPT usage limit is reached. Try again later.",
-                _ => "ChatGPT returned an error.",
-            };
-            let detail: String = text.chars().take(300).collect();
-            return Err(ProviderError::Failed(format!(
-                "{what} ({} {detail})",
-                status.as_u16()
-            )));
+            return Err(ProviderError::Failed(refusal(status.as_u16(), &text)));
         }
         let mut output = items(&text)?;
         let mut calls = vec![];
@@ -532,6 +532,21 @@ impl Session for Turn {
             .extend(output);
         Ok(Step::Tools(calls))
     }
+}
+
+/// What the owner can do about it, then the answer itself in brackets.
+fn refusal(status: u16, text: &str) -> String {
+    let what = match status {
+        401 | 403 => "ChatGPT refused the sign-in. Sign in again in Settings.",
+        429 => "Your ChatGPT usage limit is reached. Try again later.",
+        // OpenAI retires models of this sign-in without notice.
+        _ if text.contains("model_not_found") => {
+            "This ChatGPT account cannot use the chosen model. Change the model name in Settings."
+        }
+        _ => "ChatGPT returned an error.",
+    };
+    let detail: String = text.chars().take(300).collect();
+    format!("{what} ({status} {detail})")
 }
 
 #[cfg(test)]
@@ -686,6 +701,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn signing_out_during_a_refresh_stays_signed_out() {
+        let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let auth = format!("http://{}", socket.local_addr().unwrap());
+        let store = signed_in(0);
+        let gpt = ChatGpt::new(store.clone(), auth, "http://unused".into());
+        let refresh = tokio::spawn({
+            let gpt = gpt.clone();
+            async move { gpt.check("m".into()).await }
+        });
+        let (mut stream, _) = socket.accept().await.unwrap();
+        gpt.logout().unwrap();
+        let body = json!({ "access_token": "new", "expires_in": 3600 }).to_string();
+        let out = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let mut asked = [0; 4096];
+        let _ = stream.read(&mut asked).await.unwrap();
+        stream.write_all(out.as_bytes()).await.unwrap();
+        assert!(refresh.await.unwrap().is_err());
+        assert!(store.load().is_none());
+    }
+
+    #[tokio::test]
     async fn only_the_callback_with_our_state_signs_in() {
         let id = jwt(json!({ "email": "o@example.test",
             "https://api.openai.com/auth": { "chatgpt_account_id": "acc-9" } }));
@@ -746,5 +785,13 @@ mod tests {
             challenge("abc"),
             "ungWv48Bz-pBQUDeXa4iI7ADYaOWF3qctBD_YfIAFa0"
         );
+    }
+
+    #[test]
+    fn a_retired_model_is_named_as_the_cause() {
+        let body = r#"{"error":{"code":"model_not_found"}}"#;
+        assert!(refusal(400, body).starts_with("This ChatGPT account cannot use the chosen model."));
+        assert!(refusal(400, "{}").starts_with("ChatGPT returned an error. (400"));
+        assert!(refusal(401, "").starts_with("ChatGPT refused the sign-in."));
     }
 }

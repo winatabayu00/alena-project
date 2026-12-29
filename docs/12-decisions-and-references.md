@@ -49,9 +49,18 @@ Owner decision: a paired iPhone may reach the daemon over the owner's Tailscale 
 - **Bound only to this Mac's Tailscale addresses** (100.64.0.0/10 on `utun*`), port 47821; never `0.0.0.0` or a LAN address, and peers outside that range are dropped. No TLS of our own: WireGuard (Tailscale) encrypts and authenticates the network.
 - **Pairing** by a QR code holding a one-time code (5 minutes, 5 tries). The phone's P-256 key stays in its Secure Enclave; the Mac keeps the public half and can revoke it.
 - **Every request is signed** over device, time, nonce, method and parameters; old, repeated and altered requests are refused.
-- **Actor `phone_remote`** gets a fixed list of methods and parameters: tasks (list, read, add manual, complete manual, tick steps of manual tasks), calendar, daily report, and messages to the built-in assistant. No approvals, Claude chats, settings, secrets, MCP, export or deletion. A message from the phone never gets the repository tools, and the phone reads only conversations it started.
+- **Actor `phone_remote`** gets a fixed list of methods and parameters: tasks (list, read, add manual, complete manual, tick steps of manual tasks), calendar, daily report, and messages to the built-in assistant. No approvals, Claude chats, settings, secrets, MCP, export or deletion. A message from the phone gets the read-only repository tools only with the switch `phone.repo` (owner decision, 29 Dec 2026; off by default) and only for projects allowed on the Mac; the phone reads only conversations it started. If the Mac continues such a conversation, the model answering the phone sees only what that phone wrote and the replies to it (28 Dec 2026), because the Mac part may quote repository files.
 - Restoring a backup revokes every paired phone and keeps this Mac's setting.
+- **Hands-free talk (29 Dec 2026, owner request):** the app compiles the Mac's voice session (`Voice.swift`, `Microphone.swift`, `TurnTaking.swift`, `LocalVoice.swift`) instead of a second one, so it needs iOS 26. Speech becomes text on the phone, and the phone's Apple voice reads the answer; `voice.*` stays closed to it. `phone.reply` also returns the answer so far (already redacted) and the pieces to read, only for messages of that phone. No new method and no background audio: the signing key works only while the phone is unlocked, so locking ends the talk. To feel like a conversation, the phone ends a turn after 0.8 s of quiet (1.8 s after "dan" or "eee"), sends unfinished sentences and allows talking over the answer; the Mac keeps its stricter rules. Prompt version 4 tells the assistant the words were spoken (`channel: phone_talk`).
 - Limits: anyone holding the unlocked phone can use these methods (no extra Face ID step); responses are protected by Tailscale but not separately signed.
+
+## ADR A21 — Findings of the flow audit (28 Dec 2026)
+- **Restore keeps this Mac's consents.** Besides the owner key, `direct_approval` and `phone`, a restore keeps the present values of `assistant_repo`, `assistant_allow_writes` and `brainstorm_consent`, and clears `chat_trust`. An old backup must not bring back a permission the owner has withdrawn.
+- **`assistant.message` to a named session** (`target_session_id` with `reply_hint: false`, owner window only) goes to that terminal whatever `assistant_mode` is. The app used to switch the mode to `external_pm` to send it, which silently turned the internal assistant off. No other actor gains anything.
+- **A chat's `claude` runs in its own process group**, ended with the chat (SIGTERM, then SIGKILL after 3 seconds), so stopping a chat also stops the commands it started.
+- **Signing out of ChatGPT wins** over a token refresh that is still on its way.
+- **IPC connections have no idle limit** after the handshake; the 10-second handshake limit stays. An idle close made the next write end as "outcome unknown".
+- Tool Registry: no tool added or changed; the above alters owner-only paths and process handling.
 
 ## 12.3 Technical references (accessed 26 Dec 2026 unless noted)
 | Source | What it supports |
@@ -102,4 +111,17 @@ The design is in [voice-engine-v2/](voice-engine-v2/); progress and evidence in 
 | VOICE-V2-05 | The Apple voice replaces a failing local voice only when the owner turned that on, and only for a whole utterance; a failure midway stops with a message | Never two voices in one sentence |
 | VOICE-V2-06 | Voice stays local: no cloud speech, no audio stored, diagnostics hold event names and milliseconds only | |
 | VOICE-V2-08 | Public distribution stays blocked (GPL espeak-ng, no Developer ID). The ChatGPT adapter is unchanged: the owner decided on 27 December 2026 (AGENTS.md) to use their subscription the way the Codex CLI signs in. It is unofficial and can stop working or get the account restricted; there is no retry and no fallback provider | Voice work does not depend on it and was tested with fake models |
+
+## Voice engine v2.1 ADRs (29 December 2026)
+
+Evidence and open checks: [voice-v2.1-progress.md](voice-v2.1-progress.md).
+
+| ID | Decision | Why |
+|---|---|---|
+| VOICE-V21-01 | Two owner-only methods are added: `voice.cancel` (by request or utterance) and `voice.warm`. `voice.synthesize` takes optional `request_id` and `utterance_id`; `voice.speak` also returns `pauses`. Older callers are unaffected. Both are denied to the CLI and AI and excluded from the Tool Registry | Closing the connection did not stop synthesis. Cancelling speech never cancels the assistant or anything it did |
+| VOICE-V21-02 | A cancelled piece may finish for up to 0.7 s and is thrown away; only then is the worker killed | Nina needs about 0.2 s for a piece and 0.9 s to load again. The answer carries the request id, so the next request cannot read it |
+| VOICE-V21-03 | A reply being written is spoken only in pieces that later text cannot change, and all answers are read by one path in the app | Two paths could read an answer twice |
+| VOICE-V21-04 | The end of a turn has no single confidence threshold: the needed quiet slides between two pauses with the analyzer's probability, the last words and the speaker's own pauses. Defaults are uncalibrated | One threshold cannot fit both "iya" and a thinking pause; calibration needs consented recordings |
+| VOICE-V21-05 | The voice preset goes to the assistant as one word, `voice_style`; what it means stands in the reviewed prompt | No instructions from settings, and no second model request to rewrite speech |
+| VOICE-V21-06 | Nina stays. Supertonic 3 is an optional second voice (owner decision, 29 December 2026). The speaker is the optional setting `profile.tts_speaker`, a position in the model's `speakers`; the engine uses the first one when the model has fewer. The worker gets one folder for it and is told speaker and language with each request, so changing speaker loads nothing | Runs in the pinned sherpa-onnx and faster than real time, but takes about 2.7 to 4.5 times as long as Nina per sentence on a busy M1 |
 

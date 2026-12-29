@@ -159,3 +159,40 @@ Branch `fix/audit-findings`, Apple M1, macOS 27.3, Rust 1.100.1, Swift 6.4.4, He
 Every fix has a test that fails without it, except the iPhone voice, the limit of 1000 files in one `repo_git` diff, the model file that left Git, and the removal of unused types. Redaction compared with the old version on this repository (2.5 MB): about five times faster, 16 lines readable again and 53 more lines hidden, none of the 16 a secret.
 
 Not run: the UI tests (`ALENA_UI_TESTS=1`), the app on an iPhone, a real ChatGPT sign-in, and a real slow Herdr.
+
+## Voice v2.1 (29 December 2026)
+
+Apple M1, macOS 27.3, branch `feat/voice-v2.1`. No microphone, speaker or real assistant account was used.
+
+| Command | Result |
+|---|---|
+| `scripts/test.sh` | Exit 0: Rust 170 passed, 1 ignored (`the_pinned_voice_installs_and_speaks`, which downloads 70 MB); Swift 49 run, 1 skipped (`testLabelledRecordings`, needs recordings), 0 failed; `SMOKE OK` |
+| `python3 -I scripts/check-package.py target/debug` | Clean start and upgrade of version 1 voice settings passed; the signed app was not checked |
+| `ALENA_TURN_FIXTURES=… swift test --filter testLabelledRecordings` | Runs on one synthetic tone; says nothing about speech |
+
+Not run: UI tests (`ALENA_UI_TESTS=1`), a release build and package.
+
+With Nina and the release `alena-voice-worker`, by a lab program outside the repository: a 7.4 s sentence was cancelled after 1, 20, 60, 120 and 200 ms, in two rounds. The next request got its own audio 10 of 10 times, with no failures. On the busy Mac one round killed 3 workers and the next audio took up to 4.5 s; the other killed none and took at most 0.83 s.
+
+## iPhone hands-free talk (29 December 2026)
+
+Apple M1, macOS 27.3, Xcode 27.3, branch `feat/iphone-hands-free`. No iPhone, microphone, speaker or real assistant account was used.
+
+| Check | Result |
+|---|---|
+| `scripts/test.sh` (format, clippy, Rust and Swift tests, iPhone build, smoke test with real Herdr) | passed: 171 Rust tests, 1 ignored (voice model download); 54 Swift tests, 1 skipped (needs labelled recordings or a model) |
+| iPhone app compiled and linked for a real device (`iphoneos` 27.3, unsigned) | passed, now part of `scripts/test.sh` |
+| New tests: `a_phone_hears_its_answer_while_it_is_being_written`, `PhoneTalkTests` (5: growing answer, lost connection, order, unconfirmed message, refusal, change of project) | passed |
+
+Not run: the app on an iPhone (microphone, echo, Bluetooth, Tailscale, dictation download), the UI tests (`ALENA_UI_TESTS=1`).
+
+## Choice of voice, Supertonic 3 (29 December 2026)
+
+Apple M1, macOS 27.3, branch `feat/voice-choice` (on top of `feat/iphone-hands-free`).
+
+| Check | Result |
+|---|---|
+| `scripts/test.sh` | Exit 0: 172 Rust tests passed, 2 ignored (they need voice models); 55 Swift tests, 2 skipped (recordings and the Smart Turn model); iPhone build; `SMOKE OK` |
+| `supertonic_installs_and_changes_speaker` with the release worker and the pinned archive | Passed: installed, two speakers gave different audio without a new worker start, and a cancelled request left nothing behind. First sentence 2.9 s with loading, the next 0.5 s, on a busy Mac |
+
+Not run: the picker on screen, the UI tests (`ALENA_UI_TESTS=1`), the download from GitHub inside the app, and any judgement of the sound.

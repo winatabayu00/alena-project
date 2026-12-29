@@ -85,6 +85,7 @@ final class FlowTests: XCTestCase {
         main.staticTexts["Settings"].firstMatch.click()
 
         // Rename needs a workspace of its own.
+        main.buttons["settings-workspaces"].click()
         let name = main.textFields["New workspace name"]
         XCTAssertTrue(name.waitForExistence(timeout: 10))
         name.click()
@@ -97,7 +98,8 @@ final class FlowTests: XCTestCase {
         app.typeText("After\n")
         XCTAssertTrue(main.outlines.staticTexts["After"].waitForExistence(timeout: 10), "sidebar shows the new name")
 
-        let token = main.buttons["Create a token for the workspace chosen above"]
+        main.buttons["settings-agents"].click()
+        let token = main.buttons["Create a token for this workspace"]
         scroll(main, to: token)
         token.click()
         let command = main.staticTexts.matching(NSPredicate(format: "value BEGINSWITH 'claude mcp add alena'")).firstMatch
@@ -223,6 +225,7 @@ final class FlowTests: XCTestCase {
         onboard(app)
         let main = mainWindow(app)
         main.staticTexts["Settings"].firstMatch.click()
+        main.buttons["settings-assistant"].click()
         // The picker has no label of its own; its value names it.
         let mode = main.popUpButtons.matching(NSPredicate(format: "value == 'Off'")).firstMatch
         XCTAssertTrue(mode.waitForExistence(timeout: 10))

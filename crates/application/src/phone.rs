@@ -3,7 +3,7 @@
 
 use crate::sql::{all, exec, opt, Get};
 use crate::{new_id, params, policy::ActorKind, Actor, App};
-use alena_domain::{self as domain, fmt_instant, AppError, Code, Result};
+use alena_domain::{self as domain, fmt_instant, redact, AppError, Code, Result};
 use chrono::Utc;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -158,8 +158,13 @@ impl App {
                 let devices = self
                     .query("SELECT id, name, created_at, last_seen_at FROM phone_devices WHERE revoked_at IS NULL ORDER BY created_at", &[])
                     .await?;
+                let repo = self
+                    .query("SELECT value_json FROM settings WHERE key='phone'", &[])
+                    .await?
+                    .first()
+                    .is_some_and(|r| r["value"]["repo"] == json!(true));
                 Ok(json!({
-                    "enabled": self.phone_enabled().await, "port": PORT,
+                    "enabled": self.phone_enabled().await, "repo": repo, "port": PORT,
                     "addresses": addresses(), "devices": devices,
                 }))
             }
@@ -392,12 +397,20 @@ impl App {
         Box::pin(self.execute(&actor, method, p)).await
     }
 
+    /// The answer to a message of this phone, also while it is being written, with the pieces to read
+    /// aloud.
     async fn phone_reply(&self, device: &str, message_id: &str) -> Result<Value> {
+        let config = self.voice_config(&Actor::owner(ActorKind::OwnerUi)).await?;
+        // Taken before the reply is looked up: it is removed only once the reply is stored.
+        let partial = self.partials.get(message_id);
         let db = self.db.read().await;
         let mut tx = db.pool.begin().await.map_err(alena_storage::db_err)?;
         let sent = opt(
             &mut tx,
-            "SELECT status, conversation_id FROM messages WHERE id=? AND phone_device=?",
+            "SELECT m.status, m.conversation_id, json_extract(m.steps_json,'$[#-1].tool') AS tool, \
+             json_extract(m.steps_json,'$[#-1].target') AS target, (SELECT json_extract(j.outcome_json,'$.detail') FROM jobs j \
+             WHERE j.message_id=m.id AND j.state IN ('failed','unknown') ORDER BY j.updated_at DESC LIMIT 1) AS error \
+             FROM messages m WHERE m.id=? AND m.phone_device=?",
             &[json!(message_id), json!(device)],
         )
         .await?
@@ -408,9 +421,25 @@ impl App {
             &[json!(message_id)],
         )
         .await?;
-        Ok(json!({
-            "status": sent["status"], "conversation_id": sent["conversation_id"],
-            "reply": replies.first().map(|r| r["content"].clone()),
-        }))
+        let reply = replies.first().map(|r| r.s("content"));
+        let written = match reply {
+            Some(_) => None,
+            None => partial.as_deref().or(Some("")),
+        };
+        let mut out = crate::voice::spoken(&config, written, reply.unwrap_or_default());
+        out["status"] = sent["status"].clone();
+        out["conversation_id"] = sent["conversation_id"].clone();
+        out["reply"] = json!(reply);
+        // The sentence for the owner; the raw answer of the provider in brackets stays on the Mac.
+        out["error"] = json!(sent
+            .so("error")
+            .map(|e| redact(e.split(" (").next().unwrap_or_default())));
+        // What the assistant is doing now, so that waiting is not silence.
+        out["step"] = match sent.so("tool") {
+            Some(tool) => json!({ "tool": tool, "target": sent.so("target").unwrap_or_default() }),
+            None => Value::Null,
+        };
+        out["partial"] = json!(partial.filter(|_| reply.is_none()));
+        Ok(out)
     }
 }

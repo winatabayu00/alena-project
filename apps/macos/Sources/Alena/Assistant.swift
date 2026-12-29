@@ -15,6 +15,7 @@ struct AssistantScreen: View {
     @StateObject private var text = Box("")
     @StateObject private var include = Box(true)
     @StateObject private var preview = Box<String?>(nil)
+    @StateObject private var deleting = Box(false)
     /// What the voice should say about a plan that went to Claude.
     @StateObject private var report = Box("")
     @ObservedObject private var reader = ReadAloud.shared
@@ -24,23 +25,31 @@ struct AssistantScreen: View {
         VStack(alignment: .leading) {
             if mode == "off" {
                 EmptyHint(text: L("The assistant is off. Choose External PM or Internal in Settings. Everything else works without it.", "Asisten mati. Pilih PM eksternal atau Internal di Pengaturan. Fitur lain tetap berjalan tanpanya."))
+                Button(L("Open assistant settings", "Buka pengaturan asisten")) { AppModel.shared.showSettings(.assistant) }.frame(maxWidth: .infinity)
             } else {
                 HStack {
                     Picker(L("Scope", "Cakupan"), selection: $workspace.v) {
                         ForEach(store.workspaces) { Text(verbatim: $0.name).tag($0.id) }
                     }
+                    Picker(L("Conversation", "Percakapan"), selection: $conversation.v) {
+                        Text(L("New conversation", "Percakapan baru")).tag("")
+                        ForEach(conversations.v.filter { $0.workspaceId == workspace.v && $0.mode == mode }) { Text(verbatim: $0.title).tag($0.id) }
+                    }
                     if !compact {
-                        Picker(L("Conversation", "Percakapan"), selection: $conversation.v) {
-                            Text(L("New", "Baru")).tag("")
-                            ForEach(conversations.v.filter { $0.workspaceId == workspace.v && $0.mode == mode }) { Text(verbatim: $0.title).tag($0.id) }
-                        }
-                        Button(L("Delete", "Hapus"), role: .destructive) {
-                            Task {
-                                if await store.send("conversations.delete", ["conversation_id": conversation.v]) { conversation.v = "" }
-                            }
-                        }.disabled(conversation.v.isEmpty)
+                        Button(L("Delete…", "Hapus…"), role: .destructive) { deleting.v = true }.disabled(conversation.v.isEmpty)
                     }
                 }
+                .labelsHidden()
+                .confirmationDialog(L("Delete this conversation?", "Hapus percakapan ini?"), isPresented: $deleting.v) {
+                    Button(L("Delete", "Hapus"), role: .destructive) {
+                        Task {
+                            if await store.send("conversations.delete", ["conversation_id": conversation.v]) { conversation.v = "" }
+                        }
+                    }
+                }
+                // A conversation belongs to one workspace; the daemon refuses it from another.
+                .onChange(of: workspace.v) { old, _ in if !old.isEmpty { conversation.v = "" } }
+                .onChange(of: mode) { conversation.v = "" }
                 let vendor = ((store.settings["assistant_provider"] as? [String: Any])?["model"] as? String)?.hasPrefix("gpt-") == true ? "OpenAI" : "Anthropic"
                 Label(mode == "internal"
                       ? L("Your message and selected task titles are sent to \(vendor).", "Pesan dan judul tugas terpilih dikirim ke \(vendor).")
@@ -50,7 +59,7 @@ struct AssistantScreen: View {
                     ForEach(messages.v) { m in
                         VStack(alignment: .leading) {
                             HStack {
-                                Text(verbatim: "\(m.senderKind) · \(m.status)").font(.caption).foregroundStyle(.secondary)
+                                Text(verbatim: [senderText(m.senderKind), ["received", "sent", "succeeded"].contains(m.status) ? nil : codeText(m.status)].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
                                 if m.senderKind != "owner" || reader.playing == m.id {
                                     SpeakButton(conversation: conversation.v, message: m.id)
                                 }
@@ -98,6 +107,7 @@ struct AssistantScreen: View {
                                send: { send($0) },
                                draft: { text.v = text.v.isEmpty ? $0 : text.v + " " + $0 })
                 }
+                if compact, let error = store.errorMessage { Text(verbatim: error).font(.caption).foregroundStyle(Theme.errorText) }
                 HStack {
                     TextField(L("Ask Alena…", "Tanya Alena…"), text: $text.v, axis: .vertical).lineLimit(1...5).onSubmit { send() }
                     Button(L("Preview", "Pratinjau")) {
@@ -125,6 +135,7 @@ struct AssistantScreen: View {
                 await load()
             }
         }
+        .onChange(of: conversation.v) { reader.left(conversation.v) }
         .onDisappear { reader.stop() }
     }
 
@@ -139,7 +150,10 @@ struct AssistantScreen: View {
         if conversation.v.isEmpty {
             messages.v = []
         } else {
-            messages.v = await store.fetch(ConversationDetail.self, "conversations.get", ["conversation_id": conversation.v])?.messages ?? []
+            let asked = conversation.v
+            let found = await store.fetch(ConversationDetail.self, "conversations.get", ["conversation_id": asked])?.messages ?? []
+            // Another conversation was opened meanwhile.
+            if asked == conversation.v { messages.v = found }
         }
     }
 
@@ -155,16 +169,25 @@ struct AssistantScreen: View {
             params["target_session_id"] = pin["agent_session_id"]
             params["target_fingerprint"] = pin["fingerprint"]
         }
+        let from = conversation.v
         Task {
-            if let out = await store.raw("assistant.message", params) {
-                if spoken == nil { text.v = "" }
-                conversation.v = out["conversation_id"] as? String ?? conversation.v
-                await store.refresh()
-                // Voice mode reads its own answers; this is for typed or checked text.
-                if spoken == nil, let question = out["id"] as? String, await VoiceSettings.load(store)?.autoRead == true {
-                    reader.follow(store, conversation: conversation.v, question: question)
-                }
+            guard let out = await store.raw("assistant.message", params) else {
+                // What was said is not lost: it waits in the message box.
+                if let spoken { text.v = text.v.isEmpty ? spoken : text.v + " " + spoken }
+                return
             }
+            VoiceTrace.note("message_submitted")
+            if spoken == nil { text.v = "" }
+            // Another conversation was opened meanwhile: stay there, and do not read this answer.
+            guard conversation.v == from else { return }
+            conversation.v = out["conversation_id"] as? String ?? from
+            await store.refresh()
+            guard let question = out["id"] as? String, conversation.v == out["conversation_id"] as? String else { return }
+            // One reader for every way of asking. A spoken question is answered aloud while voice mode
+            // is on; a typed or checked one when the owner chose that.
+            let listening = reader.host != nil
+            let wanted = spoken != nil ? listening : await VoiceSettings.load(store)?.autoRead == true
+            if wanted { reader.follow(store, conversation: conversation.v, question: question, announcing: listening) }
         }
     }
 }

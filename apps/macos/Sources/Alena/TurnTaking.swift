@@ -1,5 +1,7 @@
+import AVFoundation
+#if os(macOS)
 import CoreAudio
-import Foundation
+#endif
 
 /// Judges whether the last pause ended the owner's turn. It runs inside the app: the microphone
 /// never leaves this process.
@@ -9,40 +11,119 @@ protocol TurnAnalyzer: Sendable {
     func completion(_ samples: [Float]) async -> Float?
 }
 
-/// When a turn ends. Time is in seconds on any steady clock, so tests can drive it.
-struct Endpointer {
-    /// Without an analyzer, this much quiet ends the turn.
-    static let silence = 1.5
+/// Calibration of the end of a turn, in seconds. The defaults are proposals: nobody has measured them
+/// on Indonesian speech yet. `interaction.turn_tuning` in the voice settings overrides them, and
+/// `TurnEvaluationTests` compares choices on labelled recordings.
+struct TurnTuning: Equatable {
     /// A pause this long is worth asking the analyzer about.
-    static let candidate = 0.4
-    /// "Not finished yet" holds the turn open for at most this much quiet.
-    static let grace = 3.0
+    var candidate = 0.4
+    /// Without an answer from an analyzer, this much quiet ends the turn.
+    var silence = 1.5
+    /// However unfinished it sounds, this much quiet ends the turn.
+    var grace = 3.0
 
+    init() {}
+
+    init(_ config: [String: Any]?) {
+        func seconds(_ key: String) -> Double? { (config?[key] as? Int).map { Double($0) / 1000 } }
+        candidate = seconds("candidate_ms") ?? candidate
+        silence = max(candidate, seconds("silence_ms") ?? silence)
+        grace = max(silence, seconds("grace_ms") ?? grace)
+    }
+}
+
+/// What the words so far say about whether more is coming.
+enum TurnCue: Equatable {
+    case open
+    /// A whole answer in a word: "iya", "oke".
+    case short
+    /// Ends on a filler or a joining word: "eee", "dan", "karena".
+    case dangling
+}
+
+private func words(_ text: String) -> [String] {
+    text.lowercased().split { !$0.isLetter && !$0.isNumber && $0 != "-" }.map(String.init)
+}
+
+private func isFiller(_ word: String) -> Bool {
+    word == "anu" || word.wholeMatch(of: #/e+h*|e+m+|a+h*m+|h+m+|u+h*m*/#) != nil
+}
+
+private let affirmations: Set<String> = [
+    "iya", "ya", "yap", "oke", "ok", "okay", "sip", "betul", "benar", "baik", "boleh", "lanjut", "setuju",
+    "tidak", "nggak", "enggak", "gak", "jangan", "belum", "sudah", "yes", "no", "yeah", "right",
+]
+private let joiners: Set<String> = [
+    "dan", "atau", "terus", "lalu", "kemudian", "tapi", "tetapi", "karena", "kalau", "supaya", "sehingga", "yang",
+    "untuk", "dengan", "ke", "di", "dari", "pada", "bahwa", "seperti", "misalnya",
+    "and", "or", "but", "because", "if", "the", "a", "to", "with", "of", "for",
+]
+
+func turnCue(_ text: String) -> TurnCue {
+    let all = words(text)
+    guard let last = all.last else { return .open }
+    if isFiller(last) || joiners.contains(last) { return .dangling }
+    return all.count <= 2 && all.allSatisfy(affirmations.contains) ? .short : .open
+}
+
+/// When a turn ends. Time is in seconds on any steady clock, so tests can drive it. How much quiet it
+/// takes is not one threshold: it follows the analyzer's confidence, the last words, and how long
+/// this speaker has paused earlier in the same turn.
+struct Endpointer {
     enum Action: Equatable { case wait, analyze(pause: Int), end }
+    private enum Answer: Equatable { case none, unknown, probability(Double) }
 
+    var tuning = TurnTuning()
     private(set) var pause = 0
-    private var lastSound = 0.0
+    private(set) var lastSound = 0.0
     private var hasWords = false
     private var asked = false
-    private var complete: Bool?
+    private var answer = Answer.none
+    /// The longest pause after which this turn went on.
+    private var longest = 0.0
+
+    init(_ tuning: TurnTuning = TurnTuning()) { self.tuning = tuning }
 
     /// Speech heard by the detector or new words from the recogniser.
     mutating func sound(at time: Double, words: Bool = false) {
+        // Words arrive late, so only the detector says when a pause was broken.
+        if hasWords, !words, time - lastSound >= tuning.candidate { longest = max(longest, time - lastSound) }
         lastSound = time
         hasWords = hasWords || words
-        (asked, complete) = (false, nil)
+        (asked, answer) = (false, .none)
         pause += 1
     }
 
-    mutating func tick(at time: Double, analyzing: Bool) -> Action {
+    /// For the next turn. The count goes on, so a late answer about this turn matches nothing.
+    func next() -> Endpointer {
+        var fresh = Endpointer(tuning)
+        fresh.pause = pause + 1
+        return fresh
+    }
+
+    /// The quiet that ends the turn now.
+    func needed(analyzing: Bool, cue: TurnCue) -> Double {
+        var need: Double
+        switch answer {
+        case .probability(let p): need = tuning.grace - (tuning.grace - tuning.candidate) * p
+        case .none where analyzing: need = tuning.grace
+        case .none, .unknown: need = tuning.silence
+        }
+        need = max(need, longest * 1.3)
+        switch cue {
+        case .dangling: need = tuning.grace
+        case .short: need = min(need, max(tuning.candidate, tuning.silence / 2))
+        case .open: break
+        }
+        return min(need, tuning.grace)
+    }
+
+    mutating func tick(at time: Double, analyzing: Bool, cue: TurnCue = .open) -> Action {
         // Noise without a transcript never ends a turn: nothing would be sent.
         guard hasWords else { return .wait }
         let quiet = time - lastSound
-        guard analyzing else { return quiet >= Self.silence ? .end : .wait }
-        if quiet >= Self.grace { return .end }
-        guard quiet >= Self.candidate else { return .wait }
-        if complete == true { return .end }
-        guard !asked else { return .wait }
+        if quiet >= needed(analyzing: analyzing, cue: cue) { return .end }
+        guard analyzing, !asked, quiet >= tuning.candidate else { return .wait }
         asked = true
         return .analyze(pause: pause)
     }
@@ -50,21 +131,69 @@ struct Endpointer {
     /// An answer about a pause that sound has since ended is ignored. No answer falls back to silence.
     mutating func verdict(_ probability: Float?, pause answered: Int) {
         guard answered == pause else { return }
-        if let probability { complete = probability >= 0.5 } else { complete = nil }
+        answer = probability.map { .probability(Double(min(max($0, 0), 1))) } ?? .unknown
     }
+}
+
+/// The words of one turn, and which part of the recording has already been handed over.
+struct Transcript {
+    private var finals = ""
+    private var partial = ""
+    private var submitted = 0.0
+    private var heardUntil = 0.0
+
+    var text: String { (finals + partial).trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// False for a late result about audio that was already handed over.
+    mutating func hear(_ text: String, final: Bool, until: Double) -> Bool {
+        guard until > submitted else { return false }
+        heardUntil = max(heardUntil, until)
+        if final {
+            finals += text
+            partial = ""
+        } else {
+            partial = text
+        }
+        return true
+    }
+
+    /// Keeps only what this result says: what came before it was the reply itself.
+    mutating func restart(with text: String, final: Bool) {
+        (finals, partial) = final ? (text, "") : ("", text)
+    }
+
+    /// Hands the text over once; the same audio is never heard again.
+    mutating func take() -> String {
+        defer { (finals, partial, submitted) = ("", "", heardUntil) }
+        return text
+    }
+}
+
+/// Is this the owner talking over a reply? Not when it is mostly the reply coming back through the
+/// microphone, and not when it is only "iya" or "hmm".
+func interrupts(_ heard: String, over spoken: String) -> Bool {
+    let said = Set(words(spoken))
+    let new = words(heard)
+    let own = new.filter { !said.contains($0) }
+    if own.contains(where: ["stop", "berhenti", "tunggu", "sebentar", "cukup", "diam", "wait"].contains) { return true }
+    let meant = new.filter { !isFiller($0) && !affirmations.contains($0) }
+    return meant.count >= 2 && Double(own.count) > Double(new.count) * 0.4
 }
 
 /// Is someone making a sound: energy well above the room's own noise. Not a speech recogniser,
 /// which is why words are still needed before anything is sent.
 struct VoiceActivity {
     private var floor: Float = 0.005
+    private var speaking = false
 
     mutating func speech(_ samples: UnsafeBufferPointer<Float>) -> Bool {
         guard !samples.isEmpty else { return false }
         let level = (samples.reduce(0) { $0 + $1 * $1 } / Float(samples.count)).squareRoot()
         // The floor follows quiet at once and noise slowly.
         floor = level < floor ? level : floor * 1.01 + 0.000_01
-        return level > max(floor * 3, 0.01)
+        // Easier to stay in speech than to enter it, so a soft syllable does not look like a pause.
+        speaking = level > (speaking ? max(floor * 2, 0.007) : max(floor * 3, 0.01))
+        return speaking
     }
 }
 
@@ -96,21 +225,53 @@ final class AudioRing: @unchecked Sendable {
     }
 }
 
-/// Talking over a reply is only safe where the speaker output can be cancelled out of the
-/// microphone. HDMI, AirPlay, virtual and unknown outputs keep the button only.
-func routeAllowsBargeIn(_ transport: UInt32) -> Bool {
-    [kAudioDeviceTransportTypeBuiltIn, kAudioDeviceTransportTypeUSB,
-     kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE].contains(transport)
-}
+#if os(iOS)
+/// Where the sound comes out, as far as the audio session says.
+struct AudioRoute: Equatable {
+    var headphones = false
+    /// The phone's own speaker or something worn; AirPlay, HDMI and car speakers keep the button only.
+    var allowsBargeIn = false
 
-func outputTransport() -> UInt32 {
-    var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice,
-                                             mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
-    var device = AudioDeviceID(0)
-    var size = UInt32(MemoryLayout<AudioDeviceID>.size)
-    guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device) == noErr else { return 0 }
-    address.mSelector = kAudioDevicePropertyTransportType
-    var transport = UInt32(0)
-    size = UInt32(MemoryLayout<UInt32>.size)
-    return AudioObjectGetPropertyData(device, &address, 0, nil, &size, &transport) == noErr ? transport : 0
+    /// Seconds of unbroken sound that count as a person: longer where the reply may leak back in.
+    var sustained: Double { headphones ? 0.2 : 0.3 }
+
+    static func current() -> AudioRoute {
+        let ports = AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portType)
+        // Bluetooth does not say whether it is a headset or a speaker.
+        let known: [AVAudioSession.Port] = [.headphones, .builtInSpeaker, .builtInReceiver, .bluetoothHFP, .bluetoothLE]
+        return AudioRoute(headphones: ports == [.headphones], allowsBargeIn: !ports.isEmpty && ports.allSatisfy(known.contains))
+    }
 }
+#else
+/// Where the sound comes out, as far as Core Audio says.
+struct AudioRoute: Equatable {
+    var transport: UInt32
+    /// Known to be headphones. Bluetooth does not say whether it is a headset or a speaker.
+    var headphones = false
+
+    /// Talking over a reply is only tried where the output can be cancelled out of the microphone.
+    /// HDMI, AirPlay, virtual and unknown outputs keep the button only.
+    var allowsBargeIn: Bool {
+        [kAudioDeviceTransportTypeBuiltIn, kAudioDeviceTransportTypeUSB,
+         kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE].contains(transport)
+    }
+
+    /// Seconds of unbroken sound that count as a person: longer where the reply may leak back in.
+    var sustained: Double { headphones ? 0.2 : 0.3 }
+
+    static func current() -> AudioRoute {
+        func read(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope) -> UInt32? {
+            var address = AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+            var value = UInt32(0)
+            var size = UInt32(MemoryLayout<UInt32>.size)
+            return AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value) == noErr ? value : nil
+        }
+        guard let device = read(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal) else {
+            return AudioRoute(transport: 0)
+        }
+        // 'hdpn': the headphone jack of a built-in output.
+        return AudioRoute(transport: read(device, kAudioDevicePropertyTransportType, kAudioObjectPropertyScopeGlobal) ?? 0,
+                          headphones: read(device, kAudioDevicePropertyDataSource, kAudioDevicePropertyScopeOutput) == 0x6864_706E)
+    }
+}
+#endif

@@ -13,28 +13,24 @@ struct NotesScreen: View {
     @StateObject private var idea = Box(false)
     @StateObject private var query = Box("")
     @StateObject private var templateName = Box("")
+    /// Title and text as last opened or saved.
+    @StateObject private var saved = Box(["", ""])
+    @StateObject private var leaving = Box<(() -> Void)?>(nil)
 
     var body: some View {
         HSplitView {
             List {
-                TextField(L("Search notes", "Cari catatan"), text: $query.v)
+                TextField(L("Search notes", "Cari catatan"), text: $query.v).textFieldStyle(.roundedBorder)
                 ForEach(notes.v) { note in
                     HStack {
-                        Button {
-                            editing.v = note.id
-                            version.v = note.version
-                            workspace.v = note.workspaceId
-                            title.v = note.title
-                            body_.v = note.body
-                            idea.v = note.kind == "idea"
-                        } label: {
+                        Button { leave { open(note) } } label: {
                             Label(note.title, systemImage: note.kind == "idea" ? "lightbulb" : "note.text")
                         }.buttonStyle(.plain)
                         Spacer()
                         if note.convertedTaskId == nil {
                             Button(L("To task", "Jadi tugas")) { Task { await store.send("notes.convert", ["id": note.id]) } }
                         }
-                        Button(role: .destructive) { Task { await store.send("notes.archive", ["id": note.id]) } } label: { Image(systemName: "archivebox") }
+                        Button(role: .destructive) { Task { if await store.send("notes.archive", ["id": note.id]), editing.v == note.id { blank() } } } label: { Image(systemName: "archivebox") }
                             .accessibilityLabel(L("Archive note", "Arsipkan catatan"))
                     }
                 }
@@ -48,7 +44,7 @@ struct NotesScreen: View {
                                 .accessibilityLabel(L("Delete template", "Hapus template"))
                         }
                     }
-                    TextField(L("New template name (uses title and lines below as checklist)", "Nama template baru (judul dan baris di kanan jadi checklist)"), text: $templateName.v)
+                    TextField(L("Save the open note as a template named…", "Simpan catatan yang terbuka sebagai template bernama…"), text: $templateName.v).textFieldStyle(.roundedBorder)
                         .onSubmit {
                             let steps = body_.v.split(separator: "\n").map(String.init).prefix(30)
                             Task {
@@ -67,11 +63,16 @@ struct NotesScreen: View {
                 Toggle(L("This is an idea", "Ini sebuah ide"), isOn: $idea.v)
                 HStack {
                     Button(L("Save", "Simpan"), action: save).keyboardShortcut("s").disabled(title.v.isEmpty || !store.writable)
-                    Button(L("New note", "Catatan baru")) { editing.v = ""; title.v = ""; body_.v = "" }
+                    Button(L("New note", "Catatan baru")) { leave(blank) }
                 }
             }
             .formStyle(.grouped)
+            .textFieldStyle(.roundedBorder)
             .frame(minWidth: 320)
+        }
+        .confirmationDialog(L("Discard the unsaved changes to this note?", "Buang perubahan catatan yang belum disimpan?"),
+                            isPresented: Binding(get: { leaving.v != nil }, set: { if !$0 { leaving.v = nil } })) {
+            Button(L("Discard", "Buang"), role: .destructive) { leaving.v?() }
         }
         .task(id: "\(store.revision)-\(query.v)") {
             if workspace.v.isEmpty { workspace.v = store.inbox?.id ?? "" }
@@ -82,7 +83,24 @@ struct NotesScreen: View {
         }
     }
 
+    private func open(_ note: Note) {
+        (editing.v, version.v, workspace.v) = (note.id, note.version, note.workspaceId)
+        (title.v, body_.v, idea.v) = (note.title, note.body, note.kind == "idea")
+        saved.v = [title.v, body_.v]
+    }
+
+    private func blank() {
+        (editing.v, title.v, body_.v, idea.v) = ("", "", "", false)
+        saved.v = ["", ""]
+    }
+
+    /// Unsaved writing is never dropped without a question.
+    private func leave(_ next: @escaping () -> Void) {
+        if [title.v, body_.v] == saved.v { next() } else { leaving.v = next }
+    }
+
     private func save() {
+        let written = [title.v, body_.v]
         var params: [String: Any] = ["workspace_id": workspace.v, "title": title.v, "body": body_.v, "kind": idea.v ? "idea" : "note"]
         if !editing.v.isEmpty {
             params["id"] = editing.v
@@ -92,6 +110,7 @@ struct NotesScreen: View {
             if let out = await store.raw("notes.save", params) {
                 editing.v = out["id"] as? String ?? ""
                 version.v = out["version"] as? Int ?? 0
+                saved.v = written
                 await store.refresh()
             }
         }
@@ -149,13 +168,14 @@ struct ScheduleScreen: View {
                 Button(L("Add block", "Tambah blok"), action: add).disabled(title.v.isEmpty || !store.writable)
             }
             .formStyle(.grouped)
+            .textFieldStyle(.roundedBorder)
             List {
                 if blocks.v.isEmpty { EmptyHint(text: L("No time blocks.", "Belum ada blok waktu.")) }
                 ForEach(blocks.v) { block in
                     HStack {
                         VStack(alignment: .leading) {
                             Text(verbatim: block.title)
-                            Text(verbatim: "\(local(block.startAt)) – \(local(block.endAt))").font(.caption)
+                            Text(verbatim: "\(when(block.startAt)) – \(when(block.endAt))").font(.caption)
                         }
                         Spacer()
                         Button(role: .destructive) { Task { await store.send("schedule.delete", ["id": block.id]) } } label: { Image(systemName: "trash") }
@@ -168,12 +188,6 @@ struct ScheduleScreen: View {
             if workspace.v.isEmpty { workspace.v = store.inbox?.id ?? "" }
             blocks.v = await store.fetch(Page<TimeBlock>.self, "schedule.list", ["from": ISO8601DateFormatter().string(from: Calendar.current.startOfDay(for: Date()))])?.items ?? []
         }
-    }
-
-    private func local(_ instant: String) -> String {
-        let parser = ISO8601DateFormatter()
-        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return parser.date(from: instant)?.formatted(date: .abbreviated, time: .shortened) ?? instant
     }
 
     private func add() {

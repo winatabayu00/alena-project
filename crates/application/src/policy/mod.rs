@@ -154,6 +154,8 @@ const CLI_DENIED: &[&str] = &[
     "voice.models.remove",
     "voice.speak",
     "voice.synthesize",
+    "voice.cancel",
+    "voice.warm",
 ];
 
 pub fn authorize(actor: &Actor, method: &str) -> Result<()> {

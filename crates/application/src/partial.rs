@@ -28,10 +28,10 @@ impl Partials {
         })
     }
 
-    /// Only whole sentences, redacted: half a secret would not be recognised.
+    /// Only whole phrases, redacted: half a secret would not be recognised.
     pub fn get(&self, id: &str) -> Option<String> {
         let all = self.0.lock().unwrap();
-        let text = sentences(all.get(id)?);
+        let text = finished(all.get(id)?);
         (!text.is_empty()).then(|| alena_domain::redact(text))
     }
 
@@ -40,12 +40,13 @@ impl Partials {
     }
 }
 
-fn sentences(raw: &str) -> &str {
+/// Up to the last sentence, line or comma that is followed by something.
+pub(crate) fn finished(raw: &str) -> &str {
     let mut end = 0;
     let mut chars = raw.char_indices().peekable();
     while let Some((i, c)) = chars.next() {
         let spaced = chars.peek().is_some_and(|(_, next)| next.is_whitespace());
-        if c == '\n' || (matches!(c, '.' | '!' | '?') && spaced) {
+        if c == '\n' || (matches!(c, '.' | '!' | '?' | ',' | ';') && spaced) {
             end = i + 1;
         }
     }
@@ -55,11 +56,13 @@ fn sentences(raw: &str) -> &str {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn only_finished_sentences_are_shown() {
-        use super::sentences;
-        assert_eq!(sentences("Versi 1.2 sudah"), "");
-        assert_eq!(sentences("Selesai. Berikut"), "Selesai.");
-        assert_eq!(sentences("token=abc"), "");
-        assert_eq!(sentences("- satu\n- du"), "- satu\n");
+    fn only_finished_phrases_are_shown() {
+        use super::finished;
+        assert_eq!(finished("Versi 1.2 sudah"), "");
+        assert_eq!(finished("Selesai. Berikut"), "Selesai.");
+        assert_eq!(finished("token=abc"), "");
+        assert_eq!(finished("- satu\n- du"), "- satu\n");
+        assert_eq!(finished("Oke, saya cek"), "Oke,");
+        assert_eq!(finished("Rp1,5 juta"), "");
     }
 }

@@ -127,6 +127,19 @@ public struct Agent: Decodable, Identifiable, Hashable, Sendable {
     public let workspaceId: String?
     public let fresh: Bool
     public let targetFingerprint: String
+    public let connectionId: String?
+    public struct Capabilities: Decodable, Hashable, Sendable { public let externalWorkspaceId: String? }
+    public let capabilities: Capabilities?
+}
+
+/// A Claude chat that stopped to ask the owner; it is refused after 10 minutes without an answer.
+public struct WaitingChat: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let workspaceId: String
+    public let updatedAt: String
+    public init(id: String, workspaceId: String, updatedAt: String) {
+        (self.id, self.workspaceId, self.updatedAt) = (id, workspaceId, updatedAt)
+    }
 }
 
 public struct Runtime: Decodable, Identifiable, Sendable {
@@ -400,6 +413,15 @@ public struct PhoneReply: Decodable, Sendable {
     public let status: String
     public let conversationId: String
     public let reply: String?
+    /// Why there is no answer, in one sentence.
+    public let error: String?
+    /// The last thing the assistant looked at.
+    public let step: AssistantStep?
+    /// The answer so far, while it is being written.
+    public let partial: String?
+    /// What to read aloud, and the quiet after each piece in milliseconds. Absent on an older Mac.
+    public let segments: [String]?
+    public let pauses: [Int]?
 }
 
 public struct PhoneStatus: Decodable, Sendable {
@@ -410,6 +432,8 @@ public struct PhoneStatus: Decodable, Sendable {
         public let lastSeenAt: String?
     }
     public let enabled: Bool
+    /// Questions from the phone may read the project files the owner allowed.
+    public let repo: Bool?
     public let port: Int
     public let addresses: [String]
     public let devices: [Device]

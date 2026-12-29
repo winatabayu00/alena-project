@@ -81,6 +81,7 @@ pub struct App {
     /// Workspaces with a brainstorm turn in flight.
     brainstorming: std::sync::Mutex<std::collections::HashSet<String>>,
     voice_engine: std::sync::OnceLock<std::sync::Arc<dyn voice::VoiceEngine>>,
+    voice_requests: voice::Requests,
     partials: partial::Partials,
     chat_engine: std::sync::OnceLock<std::sync::Arc<dyn chat::ChatEngine>>,
     mcp_host: std::sync::OnceLock<mcp::McpHost>,
@@ -245,6 +246,7 @@ impl App {
             brainstormer: Default::default(),
             brainstorming: Default::default(),
             voice_engine: Default::default(),
+            voice_requests: Default::default(),
             partials: Default::default(),
             chat_engine: Default::default(),
             mcp_host: Default::default(),
@@ -456,7 +458,11 @@ impl App {
         // Downloads and synthesis take seconds, so they never hold the write lock.
         if matches!(
             method,
-            "voice.capabilities" | "voice.speak" | "voice.synthesize"
+            "voice.capabilities"
+                | "voice.speak"
+                | "voice.synthesize"
+                | "voice.cancel"
+                | "voice.warm"
         ) || method.starts_with("voice.models.")
         {
             if let Some(o) = params.as_object_mut() {

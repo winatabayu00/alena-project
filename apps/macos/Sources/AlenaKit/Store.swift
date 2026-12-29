@@ -17,6 +17,7 @@ public final class AppStore: ObservableObject {
     @Published public private(set) var approvals: [ApprovalSummary] = []
     @Published public private(set) var runs: [Run] = []
     @Published public private(set) var proposals: [Proposal] = []
+    @Published public private(set) var waitingChats: [WaitingChat] = []
     @Published public private(set) var widgets: [WidgetInstance] = []
     @Published public private(set) var focus: FocusSession?
     @Published public private(set) var focusObserved = Date()
@@ -116,9 +117,16 @@ public final class AppStore: ObservableObject {
         return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     }
 
+    /// The reply as it came, for one too big to read on the main thread. The caller shows the error.
+    public func data(_ method: String, _ params: [String: Any]) async throws -> Data {
+        try await rpc.call(method, params)
+    }
+
     /// Returns true only after the daemon acknowledged the write.
     @discardableResult
     public func send(_ method: String, _ params: [String: Any] = [:]) async -> Bool {
+        // An old failure must not look like the result of this write.
+        errorMessage = nil
         let ok = await raw(method, params) != nil
         await refresh()
         return ok
@@ -144,6 +152,7 @@ public final class AppStore: ObservableObject {
             approvals = try await load(Page<ApprovalSummary>.self, "approvals.list", ["limit": 100]).items
             runs = try await load(Page<Run>.self, "runs.list", ["limit": 100]).items
             proposals = try await load(Page<Proposal>.self, "runs.proposals.list").items
+            waitingChats = await chatsWaiting()
             widgets = try await load(Page<WidgetInstance>.self, "widgets.list").items
             struct Focus: Decodable { let session: FocusSession? }
             focus = try await load(Focus.self, "focus.get").session
@@ -155,6 +164,18 @@ public final class AppStore: ObservableObject {
         } catch {
             report(error)
         }
+    }
+
+    /// shortcut: one call per project folder; ask the daemon for all chats at once if projects reach dozens.
+    private func chatsWaiting() async -> [WaitingChat] {
+        var found: [WaitingChat] = []
+        for w in workspaces where w.localPath?.isEmpty == false {
+            let chats = await peek("chat.list", ["workspace_id": w.id])?["items"] as? [[String: Any]] ?? []
+            found += chats.filter { $0["waiting"] as? Bool == true }.compactMap { chat in
+                (chat["id"] as? String).map { WaitingChat(id: $0, workspaceId: w.id, updatedAt: chat["updated_at"] as? String ?? "") }
+            }
+        }
+        return found
     }
 
     // MARK: Actions

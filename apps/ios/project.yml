@@ -2,7 +2,7 @@ name: AlenaPhone
 options:
   bundleIdPrefix: app.alena
   deploymentTarget:
-    iOS: "17.0"
+    iOS: "26.0"
 packages:
   Alena:
     path: ../macos
@@ -10,7 +10,12 @@ targets:
   AlenaPhone:
     type: application
     platform: iOS
-    sources: [Sources]
+    sources:
+      - Sources
+      # The voice session of the Mac app; these files use nothing that is only on a Mac.
+      - path: ../macos/Sources/Alena
+        name: Shared
+        includes: [Basics.swift, Markdown.swift, TurnTaking.swift, Microphone.swift, LocalVoice.swift, Voice.swift, VoiceTrace.swift]
     dependencies:
       - package: Alena
         product: AlenaKit

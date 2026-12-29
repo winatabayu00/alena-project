@@ -3,7 +3,7 @@
 mod common;
 
 use alena_application::phone::tailnet;
-use alena_application::provider::Step;
+use alena_application::provider::{ProviderError, Step};
 use alena_domain::Code;
 use common::*;
 use p256::ecdsa::{signature::Signer, Signature, SigningKey};
@@ -307,7 +307,92 @@ async fn a_phone_message_gets_no_repository_tools_and_reads_only_its_own_replies
     }
     let tools = h.model.lock().unwrap().prompts.last().unwrap().2.clone();
     assert!(!tools.iter().any(|t| t.starts_with("repo_")), "{tools:?}");
+    let system = h.model.lock().unwrap().prompts.last().unwrap().0.clone();
+    assert!(system.contains("\n- channel: phone_talk"));
     assert_eq!(reply["reply"], json!("hello phone"), "{reply}");
+
+    // The Mac goes on in the phone's conversation, with the files; the phone gets none of it.
+    let steps = |text: &str| {
+        h.model
+            .lock()
+            .unwrap()
+            .steps
+            .push_back(Ok(Step::Reply(text.into())))
+    };
+    steps("SECRET-FILE-LINE");
+    let shared = sent["conversation_id"].clone();
+    h.ok(
+        "assistant.message",
+        json!({ "workspace_id": w, "message": "read it", "conversation_id": shared }),
+    )
+    .await;
+    h.tick_until(
+        "conversations.get",
+        json!({ "conversation_id": shared }),
+        |v| v.to_string().contains("SECRET-FILE-LINE"),
+    )
+    .await;
+    steps("nothing to add");
+    let asked = json!({ "workspace_id": w, "message": "repeat that", "conversation_id": shared });
+    phone.call(&h, "assistant.message", asked).await.unwrap();
+    h.tick_until(
+        "conversations.get",
+        json!({ "conversation_id": shared }),
+        |v| v.to_string().contains("nothing to add"),
+    )
+    .await;
+    let history = h.model.lock().unwrap().prompts.last().unwrap().1.clone();
+    assert!(history.contains("hello phone"), "{history}");
+    assert!(!history.contains("SECRET-FILE-LINE"), "{history}");
+
+    // The owner's switch opens the same read-only tools the Mac has, and the phone sees each step.
+    h.ok(
+        "settings.update",
+        json!({ "key": "phone", "value": { "enabled": true, "repo": true } }),
+    )
+    .await;
+    {
+        let mut model = h.model.lock().unwrap();
+        model.steps.push_back(Ok(Step::Tools(vec![
+            alena_application::provider::ToolCall {
+                id: "1".into(),
+                name: "repo_list".into(),
+                input: json!({ "path": "" }),
+            },
+        ])));
+        model.steps.push_back(Ok(Step::Reply("empty".into())));
+    }
+    let sent = phone
+        .call(
+            &h,
+            "assistant.message",
+            json!({ "workspace_id": w, "message": "look" }),
+        )
+        .await
+        .unwrap();
+    for _ in 0..200 {
+        h.app.tick().await.unwrap();
+        reply = phone
+            .call(&h, "phone.reply", json!({ "message_id": sent["id"] }))
+            .await
+            .unwrap();
+        if reply["reply"].is_string() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let tools = h.model.lock().unwrap().prompts.last().unwrap().2.clone();
+    assert!(tools.iter().any(|t| t == "repo_read"), "{tools:?}");
+    assert_eq!(reply["step"]["tool"], "repo_list", "{reply}");
+    assert_eq!(
+        h.err(
+            &h.ui,
+            "settings.update",
+            json!({ "key": "phone", "value": { "enabled": true, "shell": true } })
+        )
+        .await,
+        Code::BadInput
+    );
 
     let mac = h
         .ok(
@@ -328,4 +413,99 @@ async fn a_phone_message_gets_no_repository_tools_and_reads_only_its_own_replies
             .unwrap_err(),
         Code::NotFound
     );
+}
+
+#[tokio::test]
+async fn a_phone_hears_its_answer_while_it_is_being_written() {
+    let (h, phone, w) = paired().await;
+    h.ok(
+        "settings.update",
+        json!({ "key": "assistant_mode", "value": "internal" }),
+    )
+    .await;
+    let go = std::sync::Arc::new(tokio::sync::Notify::new());
+    {
+        let mut model = h.model.lock().unwrap();
+        model.stream = Some((
+            "Tugas sudah dicatat. token=ghp_abcdefghijklmnop1234 aman. Sisanya belum".into(),
+            go.clone(),
+        ));
+        model
+            .steps
+            .push_back(Ok(Step::Reply("Tugas sudah dicatat. Selesai.".into())));
+    }
+    let sent = phone
+        .call(
+            &h,
+            "assistant.message",
+            json!({ "workspace_id": w, "message": "hi" }),
+        )
+        .await
+        .unwrap();
+    let ask = json!({ "message_id": sent["id"] });
+    let mut early = Value::Null;
+    for _ in 0..200 {
+        h.app.tick().await.unwrap();
+        early = phone.call(&h, "phone.reply", ask.clone()).await.unwrap();
+        if early["partial"].is_string() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(early["final"], false);
+    assert!(early["reply"].is_null());
+    assert!(!early["segments"].as_array().unwrap().is_empty(), "{early}");
+    assert!(!early.to_string().contains("ghp_abc"), "{early}");
+
+    go.notify_one();
+    let mut late = Value::Null;
+    for _ in 0..200 {
+        late = phone.call(&h, "phone.reply", ask.clone()).await.unwrap();
+        if late["reply"].is_string() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(late["final"], true, "{late}");
+    assert!(late["partial"].is_null());
+    assert_eq!(
+        late["segments"].as_array().unwrap().len(),
+        late["pauses"].as_array().unwrap().len()
+    );
+}
+
+#[tokio::test]
+async fn a_phone_is_told_why_there_is_no_answer() {
+    let (h, phone, w) = paired().await;
+    h.ok(
+        "settings.update",
+        json!({ "key": "assistant_mode", "value": "internal" }),
+    )
+    .await;
+    h.model
+        .lock()
+        .unwrap()
+        .steps
+        .push_back(Err(ProviderError::Failed(
+            "Sign in again in Settings. (401 {\"raw\":1})".into(),
+        )));
+    let sent = phone
+        .call(
+            &h,
+            "assistant.message",
+            json!({ "workspace_id": w, "message": "hi" }),
+        )
+        .await
+        .unwrap();
+    let mut reply = Value::Null;
+    for _ in 0..100 {
+        h.app.tick().await.unwrap();
+        let ask = json!({ "message_id": sent["id"] });
+        reply = phone.call(&h, "phone.reply", ask).await.unwrap();
+        if reply["status"] == "failed" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(reply["error"], "Sign in again in Settings.", "{reply}");
 }

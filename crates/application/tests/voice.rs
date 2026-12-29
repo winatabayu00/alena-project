@@ -2,7 +2,7 @@
 
 mod common;
 
-use alena_application::voice::VoiceEngine;
+use alena_application::voice::{Delivery, VoiceEngine};
 use alena_application::{Actor, ActorKind};
 use alena_domain::{Code, Result};
 use async_trait::async_trait;
@@ -17,6 +17,75 @@ use std::sync::Arc;
 
 struct Engine;
 
+/// Never answers, so only a cancellation ends a request.
+struct Silent;
+
+#[async_trait]
+impl VoiceEngine for Silent {
+    async fn models(&self) -> Vec<Value> {
+        vec![]
+    }
+    async fn prepare(&self, _: &str, _: Option<&str>) -> Result<()> {
+        Ok(())
+    }
+    async fn remove(&self, _: &str) -> Result<()> {
+        Ok(())
+    }
+    async fn synthesize(&self, _: &str, _: &str, _: &Delivery) -> Result<(u32, Vec<u8>)> {
+        std::future::pending().await
+    }
+}
+
+#[tokio::test]
+async fn speech_is_cancelled_by_request_or_utterance_even_before_it_arrives() {
+    let h = Harness::new().await;
+    h.app.set_voice_engine(Arc::new(Silent));
+    let (mut c, _) = config(&h).await;
+    c["enabled"] = json!(true);
+    c["profile"]["tts_model_id"] = json!("nina-v3");
+    ui(
+        &h,
+        "voice.settings.update",
+        json!({ "expected_revision": 0, "config": c }),
+    )
+    .await
+    .unwrap();
+    let say = |request: &str, utterance: &str| json!({ "text": "Halo", "request_id": request, "utterance_id": utterance });
+    let stop = |params: Value| {
+        let h = &h;
+        async move {
+            loop {
+                let out = ui(h, "voice.cancel", params.clone()).await.unwrap();
+                if out["stopped"] == 1 {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }
+    };
+    // `stop` runs only once the request is waiting, which `join` guarantees by polling it first.
+    let (out, ()) = tokio::join!(ui(&h, "voice.synthesize", say("r1", "u1")), async {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        stop(json!({ "request_id": "r1" })).await;
+    });
+    assert!(out.unwrap_err().message.contains("VOICE_CANCELLED"));
+    let (out, ()) = tokio::join!(ui(&h, "voice.synthesize", say("r2", "u1")), async {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        stop(json!({ "utterance_id": "u1" })).await;
+    });
+    assert!(out.unwrap_err().message.contains("VOICE_CANCELLED"));
+    // The cancellation overtook the request.
+    let late = ui(&h, "voice.synthesize", say("r3", "u1")).await;
+    assert!(late.unwrap_err().message.contains("VOICE_CANCELLED"));
+    for bad in [
+        json!({}),
+        json!({ "request_id": "" }),
+        json!({ "request_id": "a/b" }),
+    ] {
+        assert!(ui(&h, "voice.cancel", bad).await.is_err());
+    }
+}
+
 #[async_trait]
 impl VoiceEngine for Engine {
     async fn models(&self) -> Vec<Value> {
@@ -28,8 +97,9 @@ impl VoiceEngine for Engine {
     async fn remove(&self, _: &str) -> Result<()> {
         Ok(())
     }
-    async fn synthesize(&self, _: &str, _: &str, _: f32) -> Result<(u32, Vec<u8>)> {
-        Ok((22050, vec![0, 0]))
+    async fn synthesize(&self, _: &str, _: &str, how: &Delivery) -> Result<(u32, Vec<u8>)> {
+        assert_eq!(how.language, "id");
+        Ok((22050, vec![how.speaker as u8, 0]))
     }
 }
 
@@ -67,7 +137,18 @@ async fn off_by_default_and_saved_with_a_revision() {
     let out = ui(&h, "voice.synthesize", json!({ "text": "Halo" }))
         .await
         .unwrap();
-    assert_eq!(out["sample_rate"], 22050);
+    assert_eq!(
+        (&out["sample_rate"], &out["pcm"]),
+        (&json!(22050), &json!("AAA="))
+    );
+    c["profile"]["tts_speaker"] = json!(6);
+    ui(&h, "voice.settings.update", update(&c, 1))
+        .await
+        .unwrap();
+    let out = ui(&h, "voice.synthesize", json!({ "text": "Halo" }))
+        .await
+        .unwrap();
+    assert_eq!(out["pcm"], "BgA=", "the seventh speaker");
     let long = "a".repeat(401);
     assert!(ui(&h, "voice.synthesize", json!({ "text": long }))
         .await
@@ -100,6 +181,8 @@ async fn only_the_owner_app_may_use_voice() {
             "voice.models.cancel",
             "voice.speak",
             "voice.synthesize",
+            "voice.cancel",
+            "voice.warm",
         ] {
             let e = h.app.execute(&Actor::owner(kind), method, json!({})).await;
             assert_eq!(e.unwrap_err().code, Code::Forbidden, "{kind:?} {method}");
@@ -148,7 +231,11 @@ async fn a_reply_can_be_read_while_it_is_being_written() {
     let speak = json!({ "conversation_id": sent["conversation_id"], "message_id": sent["id"] });
     let early = h.ok("voice.speak", speak.clone()).await;
     assert_eq!(early["final"], false);
-    assert!(!early["segments"].as_array().unwrap().is_empty());
+    let segments = early["segments"].as_array().unwrap();
+    assert!(!segments.is_empty() && segments.len() == early["pauses"].as_array().unwrap().len());
+    // The owner's style reaches the model as a word, never as instructions.
+    let system = h.model.lock().unwrap().prompts[0].0.clone();
+    assert!(system.contains("\n- voice_style: friendly"));
 
     go.notify_one();
     h.tick_until("conversations.get", ask, |v| {

@@ -496,6 +496,9 @@ async fn qa26_ai23_a_pm_reply_returns_to_its_own_conversation() {
     );
     let (conversation, correlation) = (after("--conversation "), after("--correlation "));
     h.runtime.lock().unwrap().sent.clear();
+    // Typed into a named terminal: it goes there while the assistant itself stays internal.
+    let mode = |m: &str| json!({ "key": "assistant_mode", "value": m });
+    h.ok("settings.update", mode("internal")).await;
     h.ok("assistant.message", json!({ "workspace_id": w, "message": "just this", "reply_hint": false, "target_session_id": target["id"], "target_fingerprint": target["target_fingerprint"] })).await;
     for _ in 0..50 {
         h.app.tick().await.unwrap();
@@ -517,6 +520,7 @@ async fn qa26_ai23_a_pm_reply_returns_to_its_own_conversation() {
         .sent
         .iter()
         .any(|s| s.1 == "just this"));
+    h.ok("settings.update", mode("external_pm")).await;
     h.ok("assistant.message", json!({ "workspace_id": other, "message": "switch", "target_session_id": target["id"], "target_fingerprint": target["target_fingerprint"] })).await;
 
     let token = std::fs::read_to_string(
@@ -570,6 +574,14 @@ async fn repo_tools_need_consent_stay_in_the_project_and_report_each_step() {
     for (name, text) in [
         ("app.rs", "fn needle() {}\nlet password=hunter2hunter2;\n"),
         (".env", "needle=in-env\n"),
+        (".git-credentials", "needle in-git-credentials\n"),
+        ("id_ecdsa", "needle in-ecdsa\n"),
+        ("prod-service_account.json", "{\"needle\": \"in-account\"}\n"),
+        ("service-account.md", "needle in-the-docs\n"),
+        (
+            "gcp.json",
+            "{\"private_key\": \"-----BEGIN PRIVATE KEY-----\\nneedle-in-key\\n-----END PRIVATE KEY-----\\n\"}\n",
+        ),
         ("ignored.txt", "needle ignored\n"),
         (".gitignore", "ignored.txt\n"),
     ] {
@@ -639,7 +651,16 @@ async fn repo_tools_need_consent_stay_in_the_project_and_report_each_step() {
     let model = h.model.lock().unwrap();
     let found = &model.results[0].1;
     assert!(found.contains("app.rs:1:"), "{found}");
-    for hidden in ["in-env", "ignored.txt", "outside"] {
+    assert!(found.contains("in-the-docs"), "{found}");
+    for hidden in [
+        "in-env",
+        "in-git-credentials",
+        "in-ecdsa",
+        "in-account",
+        "needle-in-key",
+        "ignored.txt",
+        "outside",
+    ] {
         assert!(!found.contains(hidden), "{found}");
     }
     assert!(!model.results[1].1.contains("hunter2"));

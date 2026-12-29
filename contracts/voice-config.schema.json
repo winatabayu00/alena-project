@@ -15,6 +15,7 @@
       "properties":{
         "preset":{"enum":["friendly","professional","calm","playful"]},
         "tts_model_id":{"type":["string","null"],"minLength":1,"maxLength":128,"pattern":"^[a-zA-Z0-9._-]+$"},
+        "tts_speaker":{"type":"integer","minimum":0,"maximum":31,"description":"Position in the chosen model's speakers. Optional; 0 when absent, ignored by a voice with one speaker."},
         "stt_model_id":{"type":["string","null"],"minLength":1,"maxLength":128,"pattern":"^[a-zA-Z0-9._-]+$"},
         "rate":{"type":"number","minimum":0.7,"maximum":1.3},
         "pause_ms":{"type":"integer","minimum":0,"maximum":1000},
@@ -30,7 +31,16 @@
         "mic_mode":{"enum":["off","push_to_talk","review","hands_free"]},
         "handsfree_auto_submit":{"type":"boolean"},
         "barge_in":{"type":"boolean"},
-        "smart_turn":{"type":"boolean"}
+        "smart_turn":{"type":"boolean"},
+        "turn_tuning":{
+          "type":"object","additionalProperties":false,
+          "description":"Calibration of the end of a turn. Optional and not in Settings; the app's defaults are proposals, not measured on Indonesian speech.",
+          "properties":{
+            "candidate_ms":{"type":"integer","minimum":200,"maximum":1000},
+            "silence_ms":{"type":"integer","minimum":500,"maximum":4000},
+            "grace_ms":{"type":"integer","minimum":1000,"maximum":8000}
+          }
+        }
       },
       "allOf":[{"if":{"properties":{"mic_mode":{"const":"hands_free"}},"required":["mic_mode"]},"else":{"properties":{"handsfree_auto_submit":{"const":false},"barge_in":{"const":false}}}}]
     },

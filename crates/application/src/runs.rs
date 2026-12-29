@@ -1008,6 +1008,18 @@ impl App {
                     agent.state.as_str()
                 )));
             }
+            // The checks above can take seconds; the owner may have cancelled the run meanwhile.
+            if job.s("kind") == "dispatch"
+                && self
+                    .query(
+                        "SELECT id FROM task_runs WHERE id=? AND state='assigned'",
+                        &[json!(job.s("run_id"))],
+                    )
+                    .await?
+                    .is_empty()
+            {
+                return Ok(Delivery::NotSent("run is no longer active".into()));
+            }
             let text = job["payload"]["prompt"].as_str().unwrap_or_default();
             Ok(adapter.prompt(&agent.pane_id, text).await)
         }

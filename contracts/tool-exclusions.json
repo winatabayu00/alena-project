@@ -13,7 +13,9 @@
         "voice.models.cancel",
         "voice.models.remove",
         "voice.speak",
-        "voice.synthesize"
+        "voice.synthesize",
+        "voice.cancel",
+        "voice.warm"
       ]
     },
     {

@@ -82,10 +82,12 @@ async fn connection(app: Arc<App>, stream: UnixStream) -> std::io::Result<()> {
     let mut read = BufReader::new(read);
     let mut session: Option<(Actor, String)> = None;
     loop {
-        let limit = if session.is_some() { 3600 } else { 10 };
-        let frame =
-            tokio::time::timeout(Duration::from_secs(limit), read_frame(&mut read, MAX_FRAME))
-                .await;
+        // Only the handshake is timed: closing an idle client would fail its next call as "unknown".
+        let frame = if session.is_some() {
+            Ok(read_frame(&mut read, MAX_FRAME).await)
+        } else {
+            tokio::time::timeout(Duration::from_secs(10), read_frame(&mut read, MAX_FRAME)).await
+        };
         let line = match frame {
             Ok(Ok(Some(line))) => line,
             Ok(Ok(None)) | Err(_) => return Ok(()),

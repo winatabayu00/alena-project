@@ -76,7 +76,7 @@ struct NavigationBar: View {
     /// Counted from what the daemon returned, nothing invented.
     private func badge(_ route: Route) -> Int {
         switch route {
-        case .approve: store.pendingApprovals.count
+        case .approve: store.pendingApprovals.count + store.proposals.count
         case .review: store.runsToReview.count
         default: 0
         }
