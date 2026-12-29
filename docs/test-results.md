@@ -196,3 +196,21 @@ Apple M1, macOS 27.3, branch `feat/voice-choice` (on top of `feat/iphone-hands-f
 | `supertonic_installs_and_changes_speaker` with the release worker and the pinned archive | Passed: installed, two speakers gave different audio without a new worker start, and a cancelled request left nothing behind. First sentence 2.9 s with loading, the next 0.5 s, on a busy Mac |
 
 Not run: the picker on screen, the UI tests (`ALENA_UI_TESTS=1`), the download from GitHub inside the app, and any judgement of the sound.
+
+## Phone calls: Whisper on the Mac, plans to Claude (29 December 2026)
+
+Apple M1, 16 GB, macOS 27.3, branch `feat/phone-call`, Mac under everyday load. The speech is synthetic (macOS voice Damayanti): 24 clean and noisy telephone-band recordings of 12 sentences and 8 recordings of others, 223 words. It says nothing certain about the owner's own voice.
+
+| Check | Result |
+|---|---|
+| `cargo fmt --check`, clippy, `cargo test --workspace --locked` | passed: 184 tests, 3 ignored (they need models) |
+| `swift test` | passed: 64 tests, 1 skipped (needs labelled recordings) |
+| iPhone app for a real device, unsigned | built |
+| `scripts/smoke.py` with real Herdr | `SMOKE OK` |
+| Pinned Whisper file through the real engine and release worker | installed, loaded in about 9 s, heard a sentence three times, returned nothing for silence |
+| Wrong words: Apple dictation / Whisper q5, window 768 | 30 / 17 of 223 |
+| Time per sentence, Whisper worker | median 1.03 s, 90 % within 1.05 s, longest 3.71 s; 16.5 s of speech in 1.91 s. The target of 0.7 s is missed |
+| Shorter windows (512, or the length of the speech + 256) | 0.5 to 0.6 s, but up to 6 of 32 sentences repeated themselves |
+| Mean word probability | at least 0.66 for spoken words, down to "Ya."; at most 0.50 for noise. Hence the limit 0.58 |
+
+Not run: a call on a real iPhone (microphone, echo, Bluetooth, talking over an answer, delay over a mobile network), a plan sent to a real Claude from the phone, the Whisper download inside the app, and the UI tests (`ALENA_UI_TESTS=1`).

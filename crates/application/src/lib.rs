@@ -86,6 +86,8 @@ pub struct App {
     chat_engine: std::sync::OnceLock<std::sync::Arc<dyn chat::ChatEngine>>,
     mcp_host: std::sync::OnceLock<mcp::McpHost>,
     phone: std::sync::Mutex<phone::Phone>,
+    /// One plan from the phone at a time, so two taps start one Claude.
+    phone_starting: tokio::sync::Mutex<()>,
     chats: Mutex<std::collections::HashMap<String, chat::Live>>,
     /// Held by the one background task that sends to runtimes.
     sending: std::sync::Arc<Mutex<()>>,
@@ -251,6 +253,7 @@ impl App {
             chat_engine: Default::default(),
             mcp_host: Default::default(),
             phone: Default::default(),
+            phone_starting: Default::default(),
             chats: Default::default(),
             sending: Default::default(),
             chat_limits: Default::default(),

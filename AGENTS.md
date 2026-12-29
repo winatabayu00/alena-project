@@ -15,7 +15,7 @@ These instructions apply to every implementation, review, and new feature.
 - Use Cargo workspace, format/lint/test; Swift UI uses structured concurrency + @MainActor for view state; never block main thread with IPC or synchronous reads.
 - Keep adapters optional and capability-gated. App starts with no Herdr, no AI account and no network. Provider configuration in settings, not hardcoded.
 - Default local daemon per user; no root, no Internet listener, no broad shell execution tool.
-- Exception (owner decision, 27 December 2026, ADR A20): a paired iPhone may connect over Tailscale. Off by default, bound only to Tailscale addresses, every request signed, a fixed method list; never approvals, Claude chats, settings or secrets. Owner decision, 29 December 2026: the phone is a client of the assistant on the Mac, so its questions may use the read-only repository tools of projects the owner allowed, behind a separate switch in Settings > iPhone that is off by default.
+- Exception (owner decision, 27 December 2026, ADR A20): a paired iPhone may connect over Tailscale. Off by default, bound only to Tailscale addresses, every request signed, a fixed method list; never approvals, Claude chats, settings or secrets. Owner decision, 29 December 2026: the phone is a client of the assistant on the Mac, so its questions may use the read-only repository tools of projects the owner allowed, behind a separate switch in Settings > iPhone that is off by default. Owner decision, 29 December 2026 (phone call): the built-in assistant is the one voice the owner talks to, and Claude Code on the Mac does the work in the repository. With another switch that is off by default, and only for allowed projects, the phone may send a plan to Claude after the owner taps it (a spoken word is never enough), watch that chat and stop it. Permission requests of Claude are still answered only on the Mac.
 
 ## 3. Task and event contracts
 - All mutations via validated application commands. Use UUIDs, UTC timestamps; display dates in user timezone. Version checks and actor-scoped idempotency on writes.
@@ -48,7 +48,7 @@ Never allow tool approval, credential access, arbitrary command execution, arbit
 
 ## 5a. Voice (ADRs AV-ADR*, docs/voice-status.md)
 - Speech is input text, never authority: no spoken word approves, deletes, dispatches or changes a permission. `voice.*` is excluded from the Tool Registry and denied to the CLI.
-- Raw audio is never stored or sent through the daemon; only committed or visible reply text is synthesized.
+- Raw audio is never stored or sent to the Internet. Exception to "never through the daemon" (owner decision, 29 December 2026): during a phone call the sound goes from the paired phone to the Mac over Tailscale, is recognised there in memory, and is dropped. Otherwise only committed or visible reply text is synthesized.
 - The voice worker links GPL espeak-ng: own use only, no public distribution without a licence review.
 
 ## 6. Definition of done

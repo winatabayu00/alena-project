@@ -14,7 +14,10 @@ use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
 use tokio::task::JoinHandle;
 
-const MAX_REQUEST: usize = 64 * 1024;
+/// 30 seconds of speech as base64, and some room.
+const MAX_REQUEST: usize = 2 * 1024 * 1024;
+/// For one request or reply to cross a slow mobile network.
+const TRANSFER: Duration = Duration::from_secs(25);
 const MAX_CONNECTIONS: usize = 8;
 
 /// Follows the setting and the interfaces, so turning it off or leaving the tailnet closes it.
@@ -73,9 +76,7 @@ pub async fn accept(app: Arc<App>, listener: TcpListener, allow: fn(IpAddr) -> b
         tokio::spawn(async move {
             let (read, mut write) = stream.into_split();
             let mut read = BufReader::new(read);
-            let frame =
-                tokio::time::timeout(Duration::from_secs(10), read_frame(&mut read, MAX_REQUEST))
-                    .await;
+            let frame = tokio::time::timeout(TRANSFER, read_frame(&mut read, MAX_REQUEST)).await;
             if let Ok(Ok(Some(line))) = frame {
                 let reply: Value = match app.phone_request(&line).await {
                     Ok(result) => json!({ "result": result }),
@@ -83,7 +84,7 @@ pub async fn accept(app: Arc<App>, listener: TcpListener, allow: fn(IpAddr) -> b
                 };
                 let mut out = reply.to_string().into_bytes();
                 out.push(b'\n');
-                let _ = tokio::time::timeout(Duration::from_secs(10), write.write_all(&out)).await;
+                let _ = tokio::time::timeout(TRANSFER, write.write_all(&out)).await;
             }
             drop(slot);
         });

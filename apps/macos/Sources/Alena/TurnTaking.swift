@@ -94,6 +94,9 @@ struct Endpointer {
         pause += 1
     }
 
+    /// The recogniser that works in pauses has words. They are old by then, so they break no pause.
+    mutating func words() { hasWords = true }
+
     /// For the next turn. The count goes on, so a late answer about this turn matches nothing.
     func next() -> Endpointer {
         var fresh = Endpointer(tuning)
@@ -180,6 +183,13 @@ func interrupts(_ heard: String, over spoken: String) -> Bool {
     return meant.count >= 2 && Double(own.count) > Double(new.count) * 0.4
 }
 
+/// Mostly words that were just read aloud: the reply coming back, not an answer to it.
+func echoes(_ heard: String, of spoken: String) -> Bool {
+    let said = Set(words(spoken))
+    let new = words(heard)
+    return new.count >= 3 && Double(new.filter(said.contains).count) >= Double(new.count) * 0.8
+}
+
 /// Is someone making a sound: energy well above the room's own noise. Not a speech recogniser,
 /// which is why words are still needed before anything is sent.
 struct VoiceActivity {
@@ -223,6 +233,84 @@ final class AudioRing: @unchecked Sendable {
         defer { lock.unlock() }
         samples = []
     }
+}
+
+/// The turn being spoken at 16 kHz, for a recogniser that takes it whole and only in pauses. In memory
+/// only. Written by the audio thread, read by the session.
+final class TurnRecorder: @unchecked Sendable {
+    private static let rate = 16_000
+    /// Kept before the first sound, so that its first syllable is not cut.
+    private static let lead = rate * 2 / 5
+    /// A pause this long is worth recognising; most turns end in one.
+    private static let pause = rate / 4
+    /// Shorter sounds are clicks.
+    private static let least = rate / 5
+    private static let most = 30 * rate
+
+    private let lock = NSLock()
+    private var samples: [Float] = []
+    /// Positions in the whole recording, in samples.
+    private var start = 0
+    private var spokenUntil = 0
+    private var covered = 0
+    private var voiced = 0
+    private var voicedNew = 0
+
+    /// How long the turn already is; nothing before somebody speaks.
+    var seconds: Double { lock.withLock { voiced == 0 ? 0 : Double(samples.count) / Double(Self.rate) } }
+
+    func append(_ new: UnsafeBufferPointer<Float>, speech: Bool) {
+        lock.withLock {
+            samples.append(contentsOf: new)
+            if speech {
+                spokenUntil = start + samples.count
+                voiced += new.count
+                voicedNew += new.count
+            } else if voiced == 0 {
+                drop(samples.count - Self.lead)
+            }
+            // The session closes a turn long before this.
+            drop(samples.count - 2 * Self.most)
+        }
+    }
+
+    /// The turn so far, when it holds speech nobody has recognised yet: in a pause, at once when
+    /// `now`, and after half a second of voice when `soon`.
+    func due(now: Bool = false, soon: Bool = false) -> (samples: [Float], until: Double)? {
+        lock.withLock {
+            let end = start + samples.count
+            guard voiced >= Self.least, spokenUntil > covered,
+                  now || end - spokenUntil >= Self.pause || (soon && voicedNew >= Self.rate / 2) else { return nil }
+            let piece = Array(samples.prefix(min(Self.most, spokenUntil + Self.pause - start)))
+            (covered, voicedNew) = (start + piece.count, 0)
+            return (piece, Double(covered) / Double(Self.rate))
+        }
+    }
+
+    /// Drops what was recognised; speech after it begins the next turn. Or drops everything.
+    func forget(everything: Bool) {
+        lock.withLock {
+            let end = start + samples.count
+            drop((everything ? end : min(covered, end)) - start)
+            voiced = everything ? 0 : max(0, spokenUntil - covered)
+            voicedNew = voiced
+        }
+    }
+
+    private func drop(_ count: Int) {
+        guard count > 0 else { return }
+        samples.removeFirst(count)
+        start += count
+    }
+}
+
+/// Samples as the Mac takes them: 16-bit little-endian.
+func pcm16(_ samples: [Float]) -> Data {
+    var out = Data(capacity: samples.count * 2)
+    for sample in samples {
+        withUnsafeBytes(of: Int16(max(-1, min(1, sample)) * 32767).littleEndian) { out.append(contentsOf: $0) }
+    }
+    return out
 }
 
 #if os(iOS)

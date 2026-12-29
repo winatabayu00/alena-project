@@ -45,6 +45,7 @@ fn source(dir: &Path) -> Model {
         config: Some(asset(dir, "m.json")),
         espeak: Some(asset(dir, "e.tar.bz2")),
         archive: false,
+        hears: false,
         capabilities: Default::default(),
     }
 }
@@ -356,4 +357,40 @@ echo "{\"id\":$id,\"sample_rate\":44100,\"bytes\":2}"; printf '%02d' "$who"; don
         .await
         .unwrap_err();
     assert!(bad.message.contains("VOICE_MODEL_CORRUPT"), "{bad:?}");
+}
+
+#[tokio::test]
+async fn speech_becomes_text_in_a_worker_of_its_own() {
+    let mut s = setup();
+    s.model.config = None;
+    s.model.espeak = None;
+    s.model.hears = true;
+    // The order of the keys depends on how serde_json was built.
+    let body = r#"[ "$1" = --hear ] || exit 1
+while read -r line; do
+  id=${line#*\"id\":}; id=${id%%[,\}]*}; IFS= read -r pcm
+  echo "{\"id\":$id,\"text\":\"$pcm\"}"
+  [ "$pcm" = die ] && exit 1
+done; :"#;
+    let e = engine(&s, body);
+    let missing = e.hear(b"halo\n\n").await.unwrap_err();
+    assert!(
+        missing.message.contains("VOICE_MODEL_MISSING"),
+        "{missing:?}"
+    );
+    e.prepare("fake", Some(&s.from)).await.unwrap();
+    assert_eq!(e.models().await[0]["kind"], "hearing");
+    e.warm_hearing().await.unwrap();
+    // The fake reads one line as the recording.
+    assert_eq!(e.hear(b"halo2\n").await.unwrap(), "halo2");
+    assert_eq!(e.hear(b"iya\n").await.unwrap(), "iya");
+    assert_eq!(e.status()["starts"], 1);
+    for wrong in [&b""[..], b"odd", &vec![0; 960_002]] {
+        assert!(e.hear(wrong).await.is_err());
+    }
+    assert_eq!(e.hear(b"die\n").await.unwrap(), "die");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    // The ended worker is replaced.
+    assert_eq!(e.hear(b"iya\n").await.unwrap(), "iya");
+    assert_eq!(e.status()["starts"], 2);
 }

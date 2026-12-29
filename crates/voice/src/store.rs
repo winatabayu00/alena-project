@@ -53,6 +53,8 @@ pub struct Model {
     pub espeak: Option<Asset>,
     /// `model` is a `.tar.bz2` with everything the voice needs in one folder.
     pub archive: bool,
+    /// Turns speech into text instead.
+    pub hears: bool,
     pub capabilities: Capabilities,
 }
 
@@ -85,6 +87,36 @@ impl Model {
         self.assets().map(|a| a.bytes).sum()
     }
 
+    /// Whisper large-v3-turbo, 5-bit, for calls from the phone (AV-ADR02b).
+    pub fn whisper() -> Model {
+        const REVISION: &str = "5359861c739e955e79d9a303bcbc70fb988958b1";
+        const FILE: &str = "ggml-large-v3-turbo-q5_0.bin";
+        Model {
+            id: "whisper-turbo-q5".into(),
+            name: "Whisper large-v3-turbo (understands speech in phone calls)".into(),
+            revision: REVISION.into(),
+            locale: "multilingual".into(),
+            license: "MIT".into(),
+            model: Asset {
+                name: FILE.into(),
+                url: format!(
+                    "https://huggingface.co/ggerganov/whisper.cpp/resolve/{REVISION}/{FILE}"
+                ),
+                sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2".into(),
+                bytes: 574_041_195,
+            },
+            config: None,
+            espeak: None,
+            archive: false,
+            hears: true,
+            capabilities: Capabilities {
+                languages: &["id-ID"],
+                warm_up: true,
+                ..Capabilities::default()
+            },
+        }
+    }
+
     /// Smart Turn v3.2, CPU. It judges from 8 seconds of audio whether a pause ended the turn;
     /// the app runs it, so the microphone stays there.
     pub fn smart_turn() -> Model {
@@ -106,6 +138,7 @@ impl Model {
             config: None,
             espeak: None,
             archive: false,
+            hears: false,
             capabilities: Capabilities::default(),
         }
     }
@@ -132,6 +165,7 @@ impl Model {
             config: None,
             espeak: None,
             archive: true,
+            hears: false,
             capabilities: Capabilities {
                 languages: &["id-ID", "en-US"],
                 sample_rate: 44_100,
@@ -178,6 +212,7 @@ impl Model {
                 bytes: 7_252_012,
             }),
             archive: false,
+            hears: false,
             capabilities: Capabilities {
                 languages: &["id-ID", "en-US"],
                 sample_rate: 22_050,
@@ -525,7 +560,7 @@ async fn download(asset: &Asset, target: &Path, received: &AtomicU64) -> Result<
     };
     let client = reqwest::Client::builder()
         .https_only(true)
-        .timeout(std::time::Duration::from_secs(600))
+        .timeout(std::time::Duration::from_secs(1800))
         .build()
         .map_err(failed)?;
     let mut response = client
@@ -558,7 +593,12 @@ mod tests {
 
     #[test]
     fn the_pins_are_whole() {
-        for m in [Model::nina(), Model::supertonic(), Model::smart_turn()] {
+        for m in [
+            Model::nina(),
+            Model::supertonic(),
+            Model::smart_turn(),
+            Model::whisper(),
+        ] {
             for a in m.assets() {
                 assert_eq!(a.sha256.len(), 64, "{}", a.name);
                 assert!(a.url.starts_with("https://") && a.bytes > 0, "{}", a.name);

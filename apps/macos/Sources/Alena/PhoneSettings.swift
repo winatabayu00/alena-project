@@ -21,21 +21,30 @@ struct PhoneSettings: View {
             Toggle(L("Allow my iPhone to connect through Tailscale", "Izinkan iPhone saya tersambung lewat Tailscale"),
                    isOn: Binding(get: { status.v?.enabled ?? false }, set: { on in
                        Task {
-                           await store.send("settings.update", ["key": "phone", "value": ["enabled": on, "repo": status.v?.repo == true]])
+                           await store.send("settings.update", ["key": "phone", "value": ["enabled": on, "repo": status.v?.repo == true, "work": status.v?.work == true]])
                            offer.v = nil
                            await load()
                        }
                    }))
-            Text(L("The phone reaches this Mac only over your own Tailscale network, and only after you pair it here. It cannot approve anything or change settings.", "HP hanya bisa menjangkau Mac ini lewat jaringan Tailscale kamu, dan hanya setelah dipasangkan di sini. HP tidak bisa menyetujui apa pun atau mengubah pengaturan.")).font(.caption).foregroundStyle(.secondary)
+            Text(L("The phone reaches this Mac only over your own Tailscale network, and only after you pair it here. It cannot approve permissions or change settings.", "HP hanya bisa menjangkau Mac ini lewat jaringan Tailscale kamu, dan hanya setelah dipasangkan di sini. HP tidak bisa menyetujui izin atau mengubah pengaturan.")).font(.caption).foregroundStyle(.secondary)
             if let s = status.v, s.enabled {
                 Toggle(L("The phone may ask about project files", "HP boleh bertanya soal file proyek"),
                        isOn: Binding(get: { s.repo == true }, set: { on in
                            Task {
-                               await store.send("settings.update", ["key": "phone", "value": ["enabled": true, "repo": on]])
+                               await store.send("settings.update", ["key": "phone", "value": ["enabled": true, "repo": on, "work": s.work == true]])
                                await load()
                            }
                        }))
                 Text(L("Read only, and only projects you allowed on the Assistant screen. Whoever holds the unlocked phone can ask; what is read goes to the model provider.", "Hanya membaca, dan hanya proyek yang kamu izinkan di layar Asisten. Siapa pun yang memegang HP yang terbuka bisa bertanya; isi yang dibaca dikirim ke penyedia model.")).font(.caption).foregroundStyle(.secondary)
+                Toggle(L("The phone may send plans to Claude", "HP boleh mengirim rencana ke Claude"),
+                       isOn: Binding(get: { s.work == true }, set: { on in
+                           Task {
+                               await store.send("settings.update", ["key": "phone", "value": ["enabled": true, "repo": s.repo == true, "work": on]])
+                               await load()
+                           }
+                       }))
+                Text(L("Only the assistant's plan, only after a tap on the phone, and only in projects whose folder you trusted in Chat. Claude then changes files by itself; what it asks permission for waits for you on this Mac. Its reports go to the assistant's model provider. Whoever holds the unlocked phone can tap.", "Hanya rencana dari asisten, hanya setelah diketuk di HP, dan hanya di proyek yang foldernya sudah kamu percayai di Chat. Setelah itu Claude mengubah file sendiri; izin yang ia minta menunggu kamu di Mac ini. Laporannya dikirim ke penyedia model asisten. Siapa pun yang memegang HP yang terbuka bisa mengetuk.")).font(.caption).foregroundStyle(.secondary)
+                Text(L("For talking, install “Whisper” in the voice settings: the Mac then understands your speech better than the phone. The sound crosses only your Tailscale network and is not kept.", "Untuk ngobrol, pasang “Whisper” di pengaturan suara: Mac jadi lebih paham ucapanmu daripada HP. Suara hanya lewat jaringan Tailscale kamu dan tidak disimpan.")).font(.caption).foregroundStyle(.secondary)
                 if s.addresses.isEmpty {
                     Text(L("Tailscale is not connected on this Mac, so nothing is listening.", "Tailscale belum tersambung di Mac ini, jadi belum ada yang menerima sambungan.")).foregroundStyle(.secondary)
                 } else {

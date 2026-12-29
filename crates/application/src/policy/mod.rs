@@ -172,7 +172,7 @@ pub fn authorize(actor: &Actor, method: &str) -> Result<()> {
                     "runs.report" | "approvals.request" | "approvals.consume" | "assistant.reply"
                 )
         }
-        ActorKind::PhoneRemote => method != "phone.reply" && crate::phone::allows(method),
+        ActorKind::PhoneRemote => !method.starts_with("phone.") && crate::phone::allows(method),
         kind => {
             AI_ALLOWED.contains(&(kind, method.to_string()))
                 || (kind == ActorKind::AgentBridge && BRIDGE_EXTRA.contains(&method))

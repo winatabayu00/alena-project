@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.1.0 (unreleased)
+- iPhone calls: with the optional Whisper model the Mac understands your speech, and the phone answers in the voice you chose on the Mac. Talks go on where they ended.
+- iPhone calls: tap **Do it** to give the assistant's plan to Claude on the Mac, watch it, stop it, and hear the result. Off until you allow it in Settings.
 - iPhone: hands-free talk. Tap once, then just speak: a pause sends the sentence, the answer is read while it is being written, and the microphone listens again. It shows which microphone is used and why an answer failed. Needs iOS 26.
 - iPhone: answers start sooner, you can talk over them, and with a switch on the Mac (off at first) the assistant can read allowed projects when you ask from the phone.
 - ChatGPT: the default model is now `gpt-6-luna`; OpenAI no longer offers `gpt-5.6-terra` to every account.

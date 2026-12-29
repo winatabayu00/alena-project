@@ -422,6 +422,30 @@ public struct PhoneReply: Decodable, Sendable {
     /// What to read aloud, and the quiet after each piece in milliseconds. Absent on an older Mac.
     public let segments: [String]?
     public let pauses: [Int]?
+    /// What the assistant wrote for Claude, for the owner to send with a tap.
+    public let plan: String?
+}
+
+/// What a talk can use on the Mac.
+public struct PhoneCall: Decodable, Sendable {
+    public let hear: Bool
+    public let say: Bool
+    public let work: Bool
+}
+
+/// How far Claude is with a plan sent from the phone.
+public struct PhoneWork: Decodable, Equatable, Sendable {
+    /// `running`, `waiting` (for a permission on the Mac), `done`, `failed` or `stopped`.
+    public let state: String
+    public let error: String?
+    public let waitingFor: [String]
+    public let steps: [String]
+    /// Uncommitted changes of the project, as `git status` lists them.
+    public let files: [String]
+    public let filesTotal: Int
+    public let text: String?
+
+    public var active: Bool { ["running", "waiting"].contains(state) }
 }
 
 public struct PhoneStatus: Decodable, Sendable {
@@ -434,6 +458,8 @@ public struct PhoneStatus: Decodable, Sendable {
     public let enabled: Bool
     /// Questions from the phone may read the project files the owner allowed.
     public let repo: Bool?
+    /// A tap on the phone may send the assistant's plan to Claude.
+    public let work: Bool?
     public let port: Int
     public let addresses: [String]
     public let devices: [Device]
