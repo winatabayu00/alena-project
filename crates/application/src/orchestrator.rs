@@ -56,11 +56,23 @@ impl App {
             .as_str()
             .map(str::to_string);
 
+        // Asked from the phone: the history leaves out what was said on the Mac, which may quote
+        // project files (ADR A20).
+        let phone = self
+            .query(
+                "SELECT phone_device FROM messages WHERE id=?",
+                &[json!(message_id)],
+            )
+            .await
+            .map_err(fail)?
+            .first()
+            .map_or(Value::Null, |r| r["phone_device"].clone());
         let history: Vec<(bool, String)> = self
             .query(
-                "SELECT sender_kind, content FROM messages WHERE conversation_id=? AND id<>? AND status IN ('sent','received') \
+                "SELECT sender_kind, content FROM messages WHERE conversation_id=?1 AND id<>?2 AND status IN ('sent','received') \
+                 AND (?3 IS NULL OR ?3=COALESCE(phone_device, (SELECT o.phone_device FROM messages o WHERE o.id=messages.reply_to_id))) \
                  ORDER BY created_at DESC, rowid DESC LIMIT 20",
-                &[json!(conversation), json!(message_id)],
+                &[json!(conversation), json!(message_id), phone.clone()],
             )
             .await
             .map_err(fail)?
@@ -81,15 +93,7 @@ impl App {
             .and_then(|r| r.so("local_path").map(str::to_string))
             .filter(|f| setting("assistant_repo")[&workspace] == json!(f));
         // Asked from the phone: project files only with the owner's separate switch (ADR A20).
-        let from_phone = self
-            .query(
-                "SELECT phone_device FROM messages WHERE id=?",
-                &[json!(message_id)],
-            )
-            .await
-            .map_err(fail)?
-            .first()
-            .is_some_and(|r| r.so("phone_device").is_some());
+        let from_phone = !phone.is_null();
         let folder = folder.filter(|_| !from_phone || setting("phone")["repo"] == json!(true));
 
         let mut specs: Vec<ToolSpec> = tools::list_for(&actor)

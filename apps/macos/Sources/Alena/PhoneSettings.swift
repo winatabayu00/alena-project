@@ -26,6 +26,7 @@ struct PhoneSettings: View {
                            await load()
                        }
                    }))
+            Text(L("The phone reaches this Mac only over your own Tailscale network, and only after you pair it here. It cannot approve anything or change settings.", "HP hanya bisa menjangkau Mac ini lewat jaringan Tailscale kamu, dan hanya setelah dipasangkan di sini. HP tidak bisa menyetujui apa pun atau mengubah pengaturan.")).font(.caption).foregroundStyle(.secondary)
             if let s = status.v, s.enabled {
                 Toggle(L("The phone may ask about project files", "HP boleh bertanya soal file proyek"),
                        isOn: Binding(get: { s.repo == true }, set: { on in
@@ -52,7 +53,7 @@ struct PhoneSettings: View {
                     HStack {
                         VStack(alignment: .leading) {
                             Text(verbatim: device.name)
-                            Text(verbatim: L("Last used: ", "Terakhir dipakai: ") + (device.lastSeenAt ?? L("never", "belum pernah"))).font(.caption).foregroundStyle(.secondary)
+                            Text(verbatim: L("Last used: ", "Terakhir dipakai: ") + (device.lastSeenAt.map(when) ?? L("never", "belum pernah"))).font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
                         Button(L("Remove", "Cabut"), role: .destructive) {

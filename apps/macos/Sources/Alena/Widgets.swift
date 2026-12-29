@@ -64,7 +64,6 @@ struct WidgetHost: View {
                     Button(L("Talk", "Ngobrol"), systemImage: "mic") { (controller.askByVoice, controller.asking) = (true, true) }
                         .accessibilityIdentifier("voice-open")
                 }
-                trailing
                 if hovering.v {
                     Button(action: close) { Image(systemName: "xmark") }.buttonStyle(.plain)
                         .accessibilityLabel(L("Hide widget", "Sembunyikan widget"))
@@ -73,6 +72,8 @@ struct WidgetHost: View {
             .padding(.horizontal, 20).frame(height: 56)
             .background(DragHandle(locked: locked))
             Theme.separator.frame(height: 1)
+            // Without this a failed write in the widget would look like nothing happened.
+            ConnectionBanner()
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .foregroundStyle(Theme.text)
@@ -85,14 +86,6 @@ struct WidgetHost: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("widget-\(kind.rawValue)")
         .accessibilityLabel(kind.title)
-    }
-
-    @ViewBuilder private var trailing: some View {
-        if store.connection != .online {
-            Pill(text: L("Offline", "Terputus"), background: Theme.errorBackground, foreground: Theme.errorText)
-        } else if store.demo {
-            Pill(text: "Demo", background: Theme.successBackground, foreground: Theme.mint)
-        }
     }
 
     @ViewBuilder private var content: some View {
@@ -157,6 +150,8 @@ final class WidgetController: NSObject, ObservableObject, NSWindowDelegate {
             if project != oldValue { (brainstorming, chatFull) = (false, false) }
         }
     }
+    /// What the main window shows. Kept here so it can be set while that window is closed.
+    @Published var screen: SidebarItem? = .today
     /// The brainstorm screen covers the widget while this is on.
     @Published var brainstorming = false
     /// The chat fills the widget while this is on.

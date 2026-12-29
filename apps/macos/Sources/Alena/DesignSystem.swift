@@ -15,6 +15,62 @@ func statusText(_ status: String) -> String {
     }
 }
 
+/// Codes the daemon stores, in the owner's words. An unknown code is shown as it is.
+func codeText(_ code: String) -> String {
+    switch code {
+    case "project": L("Project", "Project")
+    case "personal": L("Personal", "Pribadi")
+    case "assigned": L("Sent to the agent", "Dikirim ke agent")
+    case "running", "claimed": L("Working", "Dikerjakan")
+    case "blocked": L("Blocked", "Terhambat")
+    case "reported": L("Report received", "Laporan diterima")
+    case "lost": L("Lost contact", "Hilang kontak")
+    case "success": L("Succeeded", "Berhasil")
+    case "partial": L("Partly done", "Sebagian selesai")
+    case "accepted": L("Accepted", "Diterima")
+    case "completed", "succeeded": L("Done", "Selesai")
+    case "failed": L("Failed", "Gagal")
+    case "cancelled": L("Cancelled", "Dibatalkan")
+    case "queued": L("Waiting to be sent", "Menunggu dikirim")
+    case "sent", "delivered": L("Sent", "Terkirim")
+    case "received": L("Received", "Diterima")
+    case "unknown": L("Outcome unknown", "Hasil tidak diketahui")
+    case "R0", "R1": L("Low risk", "Risiko rendah")
+    case "R2": L("Medium risk", "Risiko sedang")
+    case "R3": L("High risk", "Risiko tinggi")
+    case "progress": L("Progress", "Progres")
+    case "block": L("Blocked", "Terhambat")
+    case "completion": L("Finished", "Selesai")
+    case "failure": L("Failed", "Gagal")
+    case "task.created": L("A task is created", "Tugas dibuat")
+    case "review.submitted": L("A review is submitted", "Review dikirim")
+    case "report.submitted": L("An agent reports", "Agent mengirim laporan")
+    case "approval.requested": L("An agent asks for a decision", "Agent meminta keputusan")
+    default: code.replacingOccurrences(of: "_", with: " ")
+    }
+}
+
+func senderText(_ kind: String) -> String {
+    switch kind {
+    case "owner": L("You", "Anda")
+    case "assistant": "Alena"
+    case "agent": L("Agent", "Agent")
+    default: kind
+    }
+}
+
+func instant(_ text: String) -> Date? {
+    let parser = ISO8601DateFormatter()
+    parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    return parser.date(from: text) ?? ISO8601DateFormatter().date(from: text)
+}
+
+/// A stored UTC instant in the owner's clock and language.
+func when(_ text: String) -> String {
+    guard let date = instant(text) else { return text }
+    return date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: L("en", "id"))))
+}
+
 func priorityText(_ priority: String) -> String {
     switch priority {
     case "urgent": L("Urgent", "Mendesak")
@@ -65,7 +121,10 @@ struct ConnectionBanner: View {
     var body: some View {
         VStack(spacing: 4) {
             if store.demo {
-                Label(L("Demo data — nothing here touches your real tasks", "Data demo — tidak menyentuh tugas asli Anda"), systemImage: "theatermasks")
+                HStack {
+                    Label(L("Demo data — nothing here touches your real tasks", "Data demo — tidak menyentuh tugas asli Anda"), systemImage: "theatermasks")
+                    Button(L("Leave demo", "Keluar dari demo")) { store.setDemo(false) }
+                }
                     .padding(4).frame(maxWidth: .infinity).background(.yellow.opacity(0.25))
             }
             if case .offline(let why) = store.connection {
@@ -82,6 +141,7 @@ struct ConnectionBanner: View {
                     Button(L("Dismiss", "Tutup")) { store.errorMessage = nil }
                 }
                 .padding(4).background(.red.opacity(0.15))
+                .accessibilityIdentifier("error-banner")
             }
         }
     }

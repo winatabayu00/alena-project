@@ -46,8 +46,21 @@ struct RightColumn: View {
     @EnvironmentObject var store: AppStore
     @EnvironmentObject var widgets: WidgetController
 
+    private func open(_ notice: Notice) {
+        switch notice.screen {
+        case .decisions: widgets.open(.approve)
+        case .review: widgets.open(.review)
+        case .agents: widgets.open(.monitor)
+        case .chat:
+            guard let project = notice.project else { return }
+            ChatDrafts.shared.open[project] = notice.item
+            widgets.project = project
+            (widgets.brainstorming, widgets.chatFull) = (false, true)
+        }
+    }
+
     var body: some View {
-        let waiting = attentionNotices(approvals: store.pendingApprovals, runs: store.runs, agents: store.agents)
+        let waiting = attentionNotices(approvals: store.pendingApprovals, runs: store.runs, agents: store.agents, chats: store.waitingChats)
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
                 Heading(text: L("Agents", "Agent"))
@@ -61,7 +74,7 @@ struct RightColumn: View {
                 Heading(text: L("Needs you", "Perlu Anda"))
                 if waiting.isEmpty { Text(L("Nothing is waiting.", "Tidak ada yang menunggu.")).foregroundStyle(Theme.muted) }
                 ForEach(waiting, id: \.id) { notice in
-                    Button(notice.body) { widgets.route = notice.screen == .decisions ? .approve : .monitor }
+                    Button(notice.body) { open(notice) }
                         .buttonStyle(.link).multilineTextAlignment(.leading)
                 }
                 Heading(text: L("Recent runs", "Run terbaru"))
@@ -69,7 +82,7 @@ struct RightColumn: View {
                 ForEach(store.runs.prefix(8)) { run in
                     VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: run.taskTitle ?? run.id).lineLimit(1)
-                        Text(verbatim: [run.agentName, run.state].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(Theme.muted)
+                        Text(verbatim: [run.agentName, codeText(run.state)].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(Theme.muted)
                     }
                 }
             }

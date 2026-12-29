@@ -311,6 +311,40 @@ async fn a_phone_message_gets_no_repository_tools_and_reads_only_its_own_replies
     assert!(system.contains("\n- channel: phone_talk"));
     assert_eq!(reply["reply"], json!("hello phone"), "{reply}");
 
+    // The Mac goes on in the phone's conversation, with the files; the phone gets none of it.
+    let steps = |text: &str| {
+        h.model
+            .lock()
+            .unwrap()
+            .steps
+            .push_back(Ok(Step::Reply(text.into())))
+    };
+    steps("SECRET-FILE-LINE");
+    let shared = sent["conversation_id"].clone();
+    h.ok(
+        "assistant.message",
+        json!({ "workspace_id": w, "message": "read it", "conversation_id": shared }),
+    )
+    .await;
+    h.tick_until(
+        "conversations.get",
+        json!({ "conversation_id": shared }),
+        |v| v.to_string().contains("SECRET-FILE-LINE"),
+    )
+    .await;
+    steps("nothing to add");
+    let asked = json!({ "workspace_id": w, "message": "repeat that", "conversation_id": shared });
+    phone.call(&h, "assistant.message", asked).await.unwrap();
+    h.tick_until(
+        "conversations.get",
+        json!({ "conversation_id": shared }),
+        |v| v.to_string().contains("nothing to add"),
+    )
+    .await;
+    let history = h.model.lock().unwrap().prompts.last().unwrap().1.clone();
+    assert!(history.contains("hello phone"), "{history}");
+    assert!(!history.contains("SECRET-FILE-LINE"), "{history}");
+
     // The owner's switch opens the same read-only tools the Mac has, and the phone sees each step.
     h.ok(
         "settings.update",

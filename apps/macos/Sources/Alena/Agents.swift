@@ -28,6 +28,11 @@ struct DispatchSheet: View {
             Text(verbatim: task.title).font(.headline)
             if usable.isEmpty {
                 EmptyHint(text: L("No live agent is linked to this workspace.", "Tidak ada agent aktif yang tertaut ke workspace ini."))
+                if store.workspaces.first(where: { $0.id == task.workspaceId })?.localPath?.isEmpty == false {
+                    Button(L("Start Claude in this project", "Mulai Claude di project ini")) { Task { await store.startAgent(in: task.workspaceId) } }.disabled(!store.writable)
+                } else {
+                    Button(L("Link an agent in Settings…", "Tautkan agent di Pengaturan…")) { finish(); AppModel.shared.showSettings(.agents) }
+                }
             }
             Picker(L("Target", "Target"), selection: $target.v) {
                 Text(L("Choose…", "Pilih…")).tag("")
@@ -35,7 +40,7 @@ struct DispatchSheet: View {
             }
             if let agent {
                 AgentStateLabel(agent: agent)
-                LabeledContent(L("Observed", "Diamati"), value: agent.observedAt)
+                LabeledContent(L("Observed", "Diamati"), value: when(agent.observedAt))
             }
             TextField(L("Prompt sent to the agent", "Prompt yang dikirim ke agent"), text: $prompt.v, axis: .vertical).lineLimit(6...14)
             TextField(L("Acceptance criteria (optional)", "Kriteria penerimaan (opsional)"), text: $criteria.v, axis: .vertical).lineLimit(2...6)
@@ -46,6 +51,9 @@ struct DispatchSheet: View {
             }
             Text(L("This text is typed into the agent's terminal once. It is not retried if the outcome is unknown.", "Teks ini diketik ke terminal agent satu kali. Tidak diulang bila hasilnya tidak diketahui."))
                 .font(.caption).foregroundStyle(.secondary)
+            if let agent, !["idle", "done"].contains(agent.observedState) {
+                Text(L("This agent is busy. Sending opens when its turn ends.", "Agent ini sedang sibuk. Bisa dikirim setelah gilirannya selesai.")).font(.caption).foregroundStyle(.orange)
+            }
             HStack {
                 Spacer()
                 Button(L("Cancel", "Batal")) { finish() }.keyboardShortcut(.cancelAction)
@@ -82,12 +90,12 @@ struct RunRow: View {
         HStack {
             VStack(alignment: .leading) {
                 Text(verbatim: run.taskTitle ?? run.id)
-                Text(verbatim: "\(run.state) · \(L("delivery", "pengiriman")): \(run.deliveryState ?? "-") \(run.agentName ?? "")")
+                Text(verbatim: [codeText(run.state), run.deliveryState.map { "\(L("delivery", "pengiriman")): \(codeText($0))" }, run.agentName].compactMap { $0 }.joined(separator: " · "))
                     .font(.caption).foregroundStyle(.secondary)
                 if let why = run.failureReason { Text(verbatim: why).font(.caption).foregroundStyle(.orange) }
             }
             Spacer()
-            Button(L("Inspect", "Periksa")) { inspecting.v = true }
+            Button(run.taskStatus == "awaiting_review" ? L("Review…", "Tinjau…") : L("Details…", "Detail…")) { inspecting.v = true }
         }
         .sheet(isPresented: $inspecting.v) { RunInspector(run: run).environmentObject(store) }
     }
@@ -109,7 +117,7 @@ struct RunInspector: View {
                 if detail.v?.reports.isEmpty ?? true { EmptyHint(text: L("No report yet.", "Belum ada laporan.")) }
                 ForEach(detail.v?.reports ?? []) { report in
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(verbatim: "#\(report.seq) \(report.kind) \(report.outcome ?? "")").font(.headline)
+                        Text(verbatim: "#\(report.seq) " + [codeText(report.kind), report.outcome.map(codeText)].compactMap { $0 }.joined(separator: " · ")).font(.headline)
                         Text(verbatim: report.summary).textSelection(.enabled)
                         ForEach(Array((report.evidence.tests ?? []).enumerated()), id: \.offset) { _, test in
                             Label("\(test.name ?? test.command ?? "test"): \(test.status ?? "?") (\(L("agent-reported", "klaim agent")))", systemImage: "testtube.2").font(.caption)
@@ -125,7 +133,7 @@ struct RunInspector: View {
                     Section(L("Review history", "Riwayat review")) {
                         ForEach(Array(reviews.enumerated()), id: \.offset) { _, review in
                             VStack(alignment: .leading) {
-                                Text(verbatim: "\(review.decision == "accept" ? L("Accepted", "Diterima") : L("Changes requested", "Diminta revisi")) · \(review.reviewedAt)").font(.caption.bold())
+                                Text(verbatim: "\(review.decision == "accept" ? L("Accepted", "Diterima") : L("Changes requested", "Diminta revisi")) · \(when(review.reviewedAt))").font(.caption.bold())
                                 ForEach([review.notes, review.overrideReason].compactMap { $0 }, id: \.self) { Text(verbatim: $0).font(.caption).textSelection(.enabled) }
                             }
                         }
@@ -201,7 +209,7 @@ struct AgentsScreen: View {
         VStack(spacing: 0) {
             Picker("", selection: $tab) {
                 Text(L("Agents and runs", "Agent dan run")).tag("agents")
-                Text(L("Claude chat", "Chat Claude")).tag("chat")
+                Text(L("Claude chat", "Chat Claude") + (store.waitingChats.isEmpty ? "" : " (\(store.waitingChats.count))")).tag("chat")
             }
             .pickerStyle(.segmented).labelsHidden().fixedSize().padding(8)
             .accessibilityIdentifier("agents-tab")
@@ -211,13 +219,16 @@ struct AgentsScreen: View {
 
     private var overview: some View {
         List {
+            if !store.runsToReview.isEmpty {
+                Section(L("Waiting for your review", "Menunggu review Anda")) { ForEach(store.runsToReview) { RunRow(run: $0) } }
+            }
             Section(L("Agents", "Agent")) {
                 if store.agents.isEmpty { EmptyHint(text: L("No agents. Connect Herdr below, then link a workspace.", "Belum ada agent. Hubungkan Herdr di bawah, lalu tautkan workspace.")) }
                 ForEach(store.agents) { agent in
                     HStack {
                         VStack(alignment: .leading) {
                             Text(verbatim: agent.displayName)
-                            Text(verbatim: "\(agent.provider) · \(agent.connectionName) · \(agent.observedAt)").font(.caption).foregroundStyle(.secondary)
+                            Text(verbatim: "\(agent.provider) · \(agent.connectionName) · \(when(agent.observedAt))").font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
                         AgentStateLabel(agent: agent)
@@ -230,7 +241,7 @@ struct AgentsScreen: View {
             Section("Herdr") {
                 ForEach(runtimes.v) { runtime in
                     HStack {
-                        Text(verbatim: "\(runtime.name) — \(runtime.status) (protocol \(runtime.protocolVersion ?? "?"))")
+                        Text(verbatim: "\(runtime.name) — \(runtime.status == "online" ? L("connected", "tersambung") : runtime.status == "connecting" ? L("connecting…", "menyambung…") : L("not connected", "tidak tersambung"))")
                         Spacer()
                         Button(L("Disconnect", "Putuskan")) { Task { await store.send("runtimes.disconnect", ["connection_id": runtime.id]) } }
                     }
@@ -248,7 +259,10 @@ struct AgentsScreen: View {
                     }
                 }
             }
-            Section(L("Runs", "Run")) { ForEach(store.runs) { RunRow(run: $0) } }
+            Section(L("Runs", "Run")) {
+                if store.runs.isEmpty { EmptyHint(text: L("No runs yet. Send a task to an agent to start one.", "Belum ada run. Kirim tugas ke agent untuk memulainya.")) }
+                ForEach(store.runs.filter { run in !store.runsToReview.contains { $0.id == run.id } }) { RunRow(run: $0) }
+            }
         }
         .task(id: store.revision) { runtimes.v = await store.fetch(Page<Runtime>.self, "runtimes.list")?.items ?? [] }
     }

@@ -195,6 +195,31 @@ async fn dispatch_params(h: &Harness, workspace: &str) -> (String, Value) {
 }
 
 #[tokio::test]
+async fn a_run_cancelled_while_its_target_is_checked_is_not_sent() {
+    let h = Harness::new().await;
+    let w = h.workspace("Late cancel").await;
+    let (task, params) = dispatch_params(&h, &w).await;
+    let run = json!({ "run_id": h.ok("runs.dispatch", params).await["run_id"] });
+    h.runtime.lock().unwrap().probe_delay_ms = 1000;
+    h.tick_until("runs.get", run.clone(), |v| {
+        v["jobs"][0]["state"] == "claimed"
+    })
+    .await;
+    let version = h.get_task(&task).await["version"].clone();
+    h.ok(
+        "tasks.cancel",
+        json!({ "task_id": task, "expected_version": version }),
+    )
+    .await;
+    let ended = h
+        .tick_until("runs.get", run, |v| v["jobs"][0]["state"] != "claimed")
+        .await;
+    assert_eq!(ended["jobs"][0]["state"], "failed");
+    assert_eq!(ended["state"], "cancelled");
+    assert!(h.runtime.lock().unwrap().sent.is_empty());
+}
+
+#[tokio::test]
 async fn qa13_a_changed_target_receives_nothing() {
     let h = Harness::new().await;
     let w = h.workspace("Stale").await;
