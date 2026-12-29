@@ -400,6 +400,11 @@ public struct PhoneReply: Decodable, Sendable {
     public let status: String
     public let conversationId: String
     public let reply: String?
+    /// The answer so far, while it is being written.
+    public let partial: String?
+    /// What to read aloud, and the quiet after each piece in milliseconds. Absent on an older Mac.
+    public let segments: [String]?
+    public let pauses: [Int]?
 }
 
 public struct PhoneStatus: Decodable, Sendable {

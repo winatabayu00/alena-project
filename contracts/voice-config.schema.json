@@ -15,6 +15,7 @@
       "properties":{
         "preset":{"enum":["friendly","professional","calm","playful"]},
         "tts_model_id":{"type":["string","null"],"minLength":1,"maxLength":128,"pattern":"^[a-zA-Z0-9._-]+$"},
+        "tts_speaker":{"type":"integer","minimum":0,"maximum":31,"description":"Position in the chosen model's speakers. Optional; 0 when absent, ignored by a voice with one speaker."},
         "stt_model_id":{"type":["string","null"],"minLength":1,"maxLength":128,"pattern":"^[a-zA-Z0-9._-]+$"},
         "rate":{"type":"number","minimum":0.7,"maximum":1.3},
         "pause_ms":{"type":"integer","minimum":0,"maximum":1000},

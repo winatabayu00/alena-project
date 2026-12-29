@@ -26,7 +26,7 @@ Faults found and fixed on the way: a stopped turn left its start time behind, so
 | M3.1 Nina stays | G10 | IMPLEMENTED | Same pinned model and settings | |
 | M3.2 Natural speech | G10 | IMPLEMENTED | Pauses by punctuation (clause, colon, sentence, question, paragraph). Ambiguous dates and figures stay as written. No filler words, no extra model request | Listening |
 | M3.3 Personality | G10 | IMPLEMENTED | The preset reaches the assistant as `voice_style` (prompt version 3) and shapes wording and sentence length; it also sets speed, pause and rhythm | Whether wording fits, with a real model |
-| M3.4 Lighter expressive TTS | G15 | PARTIAL | Research done and Supertonic 3 measured, see below. No provider was added: that waits for the owner's ears | Listening |
+| M3.4 Lighter expressive TTS | G15 | IMPLEMENTED | Supertonic 3 can be installed in Settings, off until the owner does so and picks it; its 10 speakers and Nina and the Apple voice share one picker (`profile.tts_speaker`). It speaks with 5 steps. Its expression tags are not used | Listening; the picker on screen |
 | M3.5 Capabilities | G15 | IMPLEMENTED | Languages, sample rate, speed, pause, emotion, pitch, style, streaming, stopping midway and warm-up per model; readiness and worker counts in `voice.capabilities` | |
 | M3.6 Settings | G10 | IMPLEMENTED | Who speaks and whether it is ready, what the voice cannot do, controls only for what it can. The Apple voice now follows speed and pauses. No migration needed: the one new field is optional | Screen and VoiceOver |
 
@@ -54,7 +54,7 @@ Apple M1, 2 threads, sherpa-onnx 1.13.8, int8 archive (SHA-256 as published by t
 
 Supertonic is faster than real time but takes about 2.7 to 4.5 times as long as Nina at 5 steps (p50), so the first sound of an answer would come later. The 2.0 GiB of the vendor chart was not seen with the int8 files. Voices 0 to 4 have the higher pitch and 5 to 9 the lower. Tags, long texts and mixed Indonesian and English were not judged.
 
-**Next step for the owner:** listen to `.voice-lab/listen.html`. Nina stays the default either way.
+On 29 December 2026 the owner asked for these voices too, and for a way to change voice. Nina is not replaced.
 
 ## M4: production
 
@@ -72,11 +72,10 @@ Older model revisions are not kept for rollback. Recovery is **Check and repair*
 
 ## Blocked or for the owner
 
-- Listening to Nina and Supertonic 3, and the decision whether to add it as an optional voice (M3.4).
 - Consented, labelled Indonesian recordings for `TurnEvaluationTests`.
 - Public distribution: GPL espeak-ng, no Developer ID, no notarization.
 - Push, merge and installing the new build.
 
 ## Rollback
 
-Nothing is installed and `main` is unchanged: leave or delete the branch. Settings saved by this version stay valid for version 2 unless `turn_tuning` was set by hand. An older daemon ignores the extra `espeak` entry in a model manifest.
+Nothing is installed and `main` is unchanged: leave or delete the branch. Settings saved by this version stay readable by an older build, but it refuses to save them again while `tts_speaker` (set by picking a voice) or `turn_tuning` (set by hand) is there. An older daemon ignores the extra `espeak` entry in a model manifest.

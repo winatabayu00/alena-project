@@ -10,6 +10,12 @@ cargo build --locked
 if [ "$(uname)" = Darwin ] && [ -d /Applications/Xcode.app ]; then
   export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
   swift test --package-path apps/macos
+  # The iPhone app shares the voice files of the Mac app. Compiled only: no signing, no simulator.
+  if command -v xcodegen >/dev/null; then
+    (cd apps/ios && xcodegen generate --quiet &&
+      xcodebuild -quiet -project AlenaPhone.xcodeproj -scheme AlenaPhone -sdk iphoneos \
+        -destination generic/platform=iOS -derivedDataPath .build/xcode CODE_SIGNING_ALLOWED=NO build)
+  fi
   if [ "${ALENA_UI_TESTS:-}" = 1 ] && command -v xcodegen >/dev/null; then
     # The app leaves its daemon running by design; stop the ones these tests created,
     # also when a test fails and `set -e` ends the script.

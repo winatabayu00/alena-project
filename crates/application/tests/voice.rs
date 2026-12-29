@@ -2,7 +2,7 @@
 
 mod common;
 
-use alena_application::voice::VoiceEngine;
+use alena_application::voice::{Delivery, VoiceEngine};
 use alena_application::{Actor, ActorKind};
 use alena_domain::{Code, Result};
 use async_trait::async_trait;
@@ -31,7 +31,7 @@ impl VoiceEngine for Silent {
     async fn remove(&self, _: &str) -> Result<()> {
         Ok(())
     }
-    async fn synthesize(&self, _: &str, _: &str, _: f32) -> Result<(u32, Vec<u8>)> {
+    async fn synthesize(&self, _: &str, _: &str, _: &Delivery) -> Result<(u32, Vec<u8>)> {
         std::future::pending().await
     }
 }
@@ -97,8 +97,9 @@ impl VoiceEngine for Engine {
     async fn remove(&self, _: &str) -> Result<()> {
         Ok(())
     }
-    async fn synthesize(&self, _: &str, _: &str, _: f32) -> Result<(u32, Vec<u8>)> {
-        Ok((22050, vec![0, 0]))
+    async fn synthesize(&self, _: &str, _: &str, how: &Delivery) -> Result<(u32, Vec<u8>)> {
+        assert_eq!(how.language, "id");
+        Ok((22050, vec![how.speaker as u8, 0]))
     }
 }
 
@@ -136,7 +137,18 @@ async fn off_by_default_and_saved_with_a_revision() {
     let out = ui(&h, "voice.synthesize", json!({ "text": "Halo" }))
         .await
         .unwrap();
-    assert_eq!(out["sample_rate"], 22050);
+    assert_eq!(
+        (&out["sample_rate"], &out["pcm"]),
+        (&json!(22050), &json!("AAA="))
+    );
+    c["profile"]["tts_speaker"] = json!(6);
+    ui(&h, "voice.settings.update", update(&c, 1))
+        .await
+        .unwrap();
+    let out = ui(&h, "voice.synthesize", json!({ "text": "Halo" }))
+        .await
+        .unwrap();
+    assert_eq!(out["pcm"], "BgA=", "the seventh speaker");
     let long = "a".repeat(401);
     assert!(ui(&h, "voice.synthesize", json!({ "text": long }))
         .await

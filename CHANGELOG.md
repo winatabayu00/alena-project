@@ -1,8 +1,10 @@
 # Changelog
 
 ## 0.1.0 (unreleased)
+- iPhone: hands-free talk. Tap once, then just speak: a pause sends the sentence, the answer is read while it is being written, and the microphone listens again. Needs iOS 26 (not tried on a device yet).
 - Voice: spoken answers start while they are being written, stopping also stops the voice engine, and pauses follow the punctuation. Dates, amounts, ranges and tick boxes are read correctly more often.
 - Voice: hands-free waits longer after "eee" or "dan", keeps turns that sound unfinished in the message box, and is not fooled by its own voice as easily (not tried on a device yet).
+- Voice: one list to change the voice, with Supertonic 3 as a new optional download: 5 female and 5 male voices, slower than Nina.
 - Voice: Style now also changes the assistant's wording, and Settings shows what the voice can do and can check and repair a model.
 - Fixed: push to talk no longer throws your words away after a long pause, and a spoken message that cannot be sent waits in the message box.
 - Fixed: the hourly clean-up no longer deletes the credential of an agent that is still working, and old PM credentials are removed.

@@ -43,6 +43,10 @@ The iPhone app (`apps/ios`) shows today's tasks, a calendar, the daily report an
 3. Install Tailscale on the Mac and the iPhone, signed in to the same network, and turn it on.
 4. On the Mac: **Settings → iPhone → Allow**, then **Pair a phone**. On the iPhone: **Scan the QR code**.
 
+**Talking hands-free:** open **Talk**, tap the microphone once and speak Indonesian. A pause sends the sentence, the answer is read aloud while the Mac writes it, then the phone listens again. The first time, Apple's Indonesian dictation is downloaded after you agree. **Interrupt** stops the reading. Under **Options** you choose the project, **Check before sending** (each sentence waits in the message box) and **Talk over answers** (off at first; it can mishear the phone's own voice). A sentence that sounds unfinished, or that the Mac did not confirm, is not sent again by itself: it waits in the message box. Locking the phone, leaving the app or the Talk tab, a phone call, or five minutes without speech closes the microphone; the screen stays on while it listens.
+
+The iPhone needs iOS 26 or later, and the Mac needs the same version of Alena.
+
 The phone can add and finish your own tasks and tick their steps. It cannot approve anything, open Claude chats, change settings, or make the assistant read project files. **Remove** next to a device on the Mac cuts it off at once.
 
 ### Look and profile
@@ -68,6 +72,8 @@ On the Assistant screen (Mode *Internal*, macOS 26 or later), click **Talk** or 
 A pause of about 1.5 seconds ends a turn: sooner after a plain "iya", later after "eee" or "dan", or if you paused longer before in the same turn; never more than 3 seconds. **Judge pauses with Smart Turn (experimental)** also listens for whether you have finished (install its 9 MB model first).
 
 Without **Talk over the voice to stop it** (Hands-free only), the microphone is shut while a reply plays; press **Interrupt** (⌘.) to stop it. Talking over works only with built-in, USB or Bluetooth sound output; say "stop" or at least two words of your own, "iya" does not interrupt. It stops the voice, not the assistant. The microphone also turns off after 8 seconds without a word (5 minutes in hands-free).
+
+**Voice that speaks** in Settings > Voice changes the voice: the Apple voice, Nina, or one of the 10 voices of Supertonic 3 (5 female, 5 male) after you install it there (129 MB). Supertonic 3 starts speaking later than Nina, because it needs more time per sentence. The choice applies from the next sentence; **Play sample** lets you hear it.
 
 **Style** changes how the assistant words its answers as well as speed and pauses. **Check and repair** beside a model checks its files and downloads them again only if they are damaged.
 

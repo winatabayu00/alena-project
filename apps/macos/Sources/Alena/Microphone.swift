@@ -32,7 +32,7 @@ enum MicrophoneEvent {
     func forget()
     /// Replies are played here while the microphone is open, so they can be cancelled out of it.
     var speaker: (output: any SpeechOutput, format: AVAudioFormat)? { get }
-    /// macOS accepted the request to cancel echo. Whether that works on a route is not known here.
+    /// The system accepted the request to cancel echo. Whether that works on a route is not known here.
     var asksToCancelEcho: Bool { get }
 }
 
@@ -88,6 +88,11 @@ private final class MicrophoneGate: @unchecked Sendable {
     func finalize() async { try? await analyzer?.finalize(through: nil) }
 
     func open(_ events: @escaping @MainActor (MicrophoneEvent) -> Void) async throws {
+        #if os(iOS)
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothHFP])
+        try session.setActive(true)
+        #endif
         let engine = AVAudioEngine()
         let player = AVAudioPlayerNode()
         let input = engine.inputNode
@@ -141,6 +146,10 @@ private final class MicrophoneGate: @unchecked Sendable {
         if let analyzer { Task { await analyzer.cancelAndFinishNow() } }
         (engine, player, analyzer, results, watcher) = (nil, nil, nil, nil, nil)
         ring.clear()
+        #if os(iOS)
+        // Music that was playing may go on.
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        #endif
     }
 
     /// Runs on the audio thread: it touches nothing of the session.

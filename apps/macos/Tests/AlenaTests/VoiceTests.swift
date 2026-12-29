@@ -6,6 +6,21 @@ import XCTest
 
 /// The parts of the voice that need no microphone or speaker.
 final class VoiceTests: XCTestCase {
+    func testEverySpeakerOfAnInstalledVoiceCanBePicked() {
+        let models: [[String: Any]] = [
+            ["id": "nina-v3", "name": "ArboTTS Nina v3 (female)", "kind": "voice", "installed": true, "capabilities": ["speakers": [String]()]],
+            ["id": "s3", "name": "Supertonic 3 (10 voices)", "kind": "voice", "installed": true, "capabilities": ["speakers": ["F1", "M1"]]],
+            ["id": "other", "name": "Other", "kind": "voice", "installed": false],
+            ["id": "turn", "name": "Smart Turn", "kind": "turn", "installed": true],
+        ]
+        let all = voiceChoices(models, chosen: "s3")
+        XCTAssertEqual(all.map(\.model), [nil, "nina-v3", "s3", "s3"])
+        XCTAssertEqual(all.map(\.speaker), [0, 0, 0, 1])
+        XCTAssertEqual(Set(all.map(\.name)).count, 4)
+        XCTAssertEqual(voiceChoices(models, chosen: "other").last?.model, "other", "a chosen voice that is gone stays visible")
+    }
+
+
     func testSilenceEndsATurnOnlyAfterWords() {
         var end = Endpointer()
         end.sound(at: 0)

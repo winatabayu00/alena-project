@@ -22,6 +22,26 @@ const MAX_REQUESTS: usize = 8;
 const MAX_CANCELLED: usize = 64;
 
 /// The model library and the synthesis worker.
+/// How a piece of text is said.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Delivery {
+    pub speed: f32,
+    /// Position in the model's `speakers`; ignored by a model with one.
+    pub speaker: u32,
+    /// Two letters, for models that must be told.
+    pub language: String,
+}
+
+impl Default for Delivery {
+    fn default() -> Self {
+        Self {
+            speed: 1.0,
+            speaker: 0,
+            language: "id".into(),
+        }
+    }
+}
+
 #[async_trait]
 pub trait VoiceEngine: Send + Sync {
     /// Every model Alena knows, each with `id`, `installed` and its licence.
@@ -33,7 +53,7 @@ pub trait VoiceEngine: Send + Sync {
     async fn cancel(&self, _id: &str) {}
     /// Mono s16le PCM and its sample rate. Dropping the call abandons the request; the audio it
     /// leaves behind never reaches a later one.
-    async fn synthesize(&self, id: &str, text: &str, speed: f32) -> Result<(u32, Vec<u8>)>;
+    async fn synthesize(&self, id: &str, text: &str, how: &Delivery) -> Result<(u32, Vec<u8>)>;
     /// Load the voice before it is needed.
     async fn warm(&self, _id: &str) -> Result<()> {
         Ok(())
@@ -278,6 +298,28 @@ fn chosen(config: &Value) -> Result<String> {
         })
 }
 
+/// The pieces of an answer to read aloud. While it is being written, `partial` stands for it.
+pub(crate) fn spoken(config: &Value, partial: Option<&str>, content: &str) -> Value {
+    let locale = config["locale"].as_str().unwrap_or("id-ID");
+    let segments = match partial {
+        // Only pieces that later text cannot change.
+        Some(text) => crate::spoken::settled(text, locale),
+        None => crate::spoken::speech(content, locale),
+    };
+    let base = config["profile"]["pause_ms"].as_u64().unwrap_or(180);
+    let preset = config["profile"]["preset"].as_str().unwrap_or_default();
+    let (texts, pauses): (Vec<_>, Vec<_>) = segments
+        .into_iter()
+        .map(|s| (s.text, s.pause.millis(base, preset)))
+        .unzip();
+    json!({
+        "segments": texts,
+        "pauses": pauses,
+        "pause_ms": base,
+        "final": partial.is_none(),
+    })
+}
+
 impl App {
     pub fn set_voice_engine(&self, engine: std::sync::Arc<dyn VoiceEngine>) {
         let _ = self.voice_engine.set(engine);
@@ -292,7 +334,7 @@ impl App {
         })
     }
 
-    async fn voice_config(&self, actor: &Actor) -> Result<Value> {
+    pub(crate) async fn voice_config(&self, actor: &Actor) -> Result<Value> {
         Ok(self.read(actor, "voice.settings.get", json!({})).await?["config"].take())
     }
 
@@ -374,24 +416,7 @@ impl App {
                     )
                     .await?
                 };
-                let locale = config["locale"].as_str().unwrap_or("id-ID");
-                let segments = match &partial {
-                    // Only pieces that later text cannot change.
-                    Some(text) => crate::spoken::settled(text, locale),
-                    None => crate::spoken::speech(content.s("content"), locale),
-                };
-                let base = config["profile"]["pause_ms"].as_u64().unwrap_or(180);
-                let preset = config["profile"]["preset"].as_str().unwrap_or_default();
-                let (texts, pauses): (Vec<_>, Vec<_>) = segments
-                    .into_iter()
-                    .map(|s| (s.text, s.pause.millis(base, preset)))
-                    .unzip();
-                Ok(json!({
-                    "segments": texts,
-                    "pauses": pauses,
-                    "pause_ms": base,
-                    "final": partial.is_none(),
-                }))
+                Ok(spoken(&config, partial.as_deref(), content.s("content")))
             }
             "voice.synthesize" => {
                 let p: Synthesize = params(p)?;
@@ -406,12 +431,17 @@ impl App {
                 if let Some(seconds) = config["resources"]["worker_idle_unload_seconds"].as_u64() {
                     engine.idle_after(seconds);
                 }
-                let speed = config["profile"]["rate"].as_f64().unwrap_or(1.0) as f32;
+                let locale = config["locale"].as_str().unwrap_or("id-ID");
+                let how = Delivery {
+                    speed: config["profile"]["rate"].as_f64().unwrap_or(1.0) as f32,
+                    speaker: config["profile"]["tts_speaker"].as_u64().unwrap_or(0) as u32,
+                    language: locale.split('-').next().unwrap_or("id").into(),
+                };
                 let (_entry, stopped) = self.voice_requests.begin(ids)?;
                 let (sample_rate, pcm) = tokio::select! {
                     biased;
                     Ok(()) = stopped => return Err(cancelled()),
-                    out = engine.synthesize(&id, &p.text, speed) => out?,
+                    out = engine.synthesize(&id, &p.text, &how) => out?,
                 };
                 Ok(json!({
                     "sample_rate": sample_rate,

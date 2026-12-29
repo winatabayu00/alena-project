@@ -392,7 +392,12 @@ impl App {
         Box::pin(self.execute(&actor, method, p)).await
     }
 
+    /// The answer to a message of this phone, also while it is being written, with the pieces to read
+    /// aloud.
     async fn phone_reply(&self, device: &str, message_id: &str) -> Result<Value> {
+        let config = self.voice_config(&Actor::owner(ActorKind::OwnerUi)).await?;
+        // Taken before the reply is looked up: it is removed only once the reply is stored.
+        let partial = self.partials.get(message_id);
         let db = self.db.read().await;
         let mut tx = db.pool.begin().await.map_err(alena_storage::db_err)?;
         let sent = opt(
@@ -408,9 +413,16 @@ impl App {
             &[json!(message_id)],
         )
         .await?;
-        Ok(json!({
-            "status": sent["status"], "conversation_id": sent["conversation_id"],
-            "reply": replies.first().map(|r| r["content"].clone()),
-        }))
+        let reply = replies.first().map(|r| r.s("content"));
+        let written = match reply {
+            Some(_) => None,
+            None => partial.as_deref().or(Some("")),
+        };
+        let mut out = crate::voice::spoken(&config, written, reply.unwrap_or_default());
+        out["status"] = sent["status"].clone();
+        out["conversation_id"] = sent["conversation_id"].clone();
+        out["reply"] = json!(reply);
+        out["partial"] = json!(partial.filter(|_| reply.is_none()));
+        Ok(out)
     }
 }
