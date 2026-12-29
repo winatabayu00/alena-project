@@ -83,6 +83,13 @@ private actor FakeMac {
         await until("refused") { cut.exchange(second)?.state == .failed("refused") }
     }
 
+    func testTheReasonForNoAnswerIsShown() async {
+        let failed = #"{"status":"failed","conversation_id":"c","reply":null,"error":"Sign in again."}"#
+        let talk = talk(FakeMac(["assistant.message": [.success(sent)], "phone.reply": [.success(failed)]]))
+        let id = talk.send("a", in: "w")
+        await until("failed") { talk.exchange(id)?.state == .failed("Sign in again.") }
+    }
+
     func testAnotherProjectStartsAFreshConversation() async {
         let mac = FakeMac(["assistant.message": [.success(sent)], "phone.reply": [.success(final)]])
         let talk = talk(mac)

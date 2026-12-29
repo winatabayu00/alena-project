@@ -400,6 +400,10 @@ public struct PhoneReply: Decodable, Sendable {
     public let status: String
     public let conversationId: String
     public let reply: String?
+    /// Why there is no answer, in one sentence.
+    public let error: String?
+    /// The last thing the assistant looked at.
+    public let step: AssistantStep?
     /// The answer so far, while it is being written.
     public let partial: String?
     /// What to read aloud, and the quiet after each piece in milliseconds. Absent on an older Mac.
@@ -415,6 +419,8 @@ public struct PhoneStatus: Decodable, Sendable {
         public let lastSeenAt: String?
     }
     public let enabled: Bool
+    /// Questions from the phone may read the project files the owner allowed.
+    public let repo: Bool?
     public let port: Int
     public let addresses: [String]
     public let devices: [Device]

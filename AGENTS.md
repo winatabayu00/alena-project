@@ -15,7 +15,7 @@ These instructions apply to every implementation, review, and new feature.
 - Use Cargo workspace, format/lint/test; Swift UI uses structured concurrency + @MainActor for view state; never block main thread with IPC or synchronous reads.
 - Keep adapters optional and capability-gated. App starts with no Herdr, no AI account and no network. Provider configuration in settings, not hardcoded.
 - Default local daemon per user; no root, no Internet listener, no broad shell execution tool.
-- Exception (owner decision, 27 December 2026, ADR A20): a paired iPhone may connect over Tailscale. Off by default, bound only to Tailscale addresses, every request signed, a fixed method list; never approvals, Claude chats, settings, secrets or repository tools.
+- Exception (owner decision, 27 December 2026, ADR A20): a paired iPhone may connect over Tailscale. Off by default, bound only to Tailscale addresses, every request signed, a fixed method list; never approvals, Claude chats, settings or secrets. Owner decision, 29 December 2026: the phone is a client of the assistant on the Mac, so its questions may use the read-only repository tools of projects the owner allowed, behind a separate switch in Settings > iPhone that is off by default.
 
 ## 3. Task and event contracts
 - All mutations via validated application commands. Use UUIDs, UTC timestamps; display dates in user timezone. Version checks and actor-scoped idempotency on writes.

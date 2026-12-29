@@ -30,7 +30,14 @@ fn check_setting(key: &str, v: &Value) -> Result<()> {
         | "brainstorm_consent" => v.is_boolean(),
         "widgets_all_spaces" => v.is_boolean(),
         // Off unless the owner turns it on; the only setting that opens a network listener.
-        "phone" => v.as_object().is_some_and(|o| o.len() == 1) && v["enabled"].is_boolean(),
+        // `repo`: questions from the phone may also read the project files the owner allowed.
+        "phone" => {
+            v["enabled"].is_boolean()
+                && v.as_object().is_some_and(|o| {
+                    o.iter()
+                        .all(|(k, v)| matches!(k.as_str(), "enabled" | "repo") && v.is_boolean())
+                })
+        }
         "profile" => matches!(v.as_str(), Some("developer" | "marketing" | "design")),
         "theme" => matches!(
             v.as_str(),

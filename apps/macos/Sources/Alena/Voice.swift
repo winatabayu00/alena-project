@@ -40,6 +40,9 @@ final class VoiceSession: ObservableObject {
     /// The longest one turn may run, in seconds.
     var longest = 30
     var tuning = TurnTuning()
+    /// Hands-free also sends a turn that was cut off or sounds unfinished, as in a conversation: the
+    /// other side can ask. Lost audio is still held back.
+    var sendsUnfinished = false
     /// Judges pauses; nil leaves the silence rule.
     var turns: (any TurnAnalyzer)?
     /// How long late words may still arrive after the recogniser was told to finish.
@@ -249,7 +252,7 @@ final class VoiceSession: ObservableObject {
     /// unfinished or lost audio is never sent unchecked.
     private func close(cut: Bool) async {
         let mine = epoch
-        await flush(send: mode == .handsFree && !cut)
+        await flush(send: mode == .handsFree && (!cut || sendsUnfinished))
         // Review closes the microphone; hands-free listens for the next turn.
         if mine == epoch, mode == .review { stop() }
     }
@@ -278,7 +281,7 @@ final class VoiceSession: ObservableObject {
         endpointer = endpointer.next()
         microphone.forget()
         let lost = microphone.lostAudio()
-        let unfinished = turnCue(sentence) == .dangling
+        let unfinished = !sendsUnfinished && turnCue(sentence) == .dangling
         if lost {
             VoiceTrace.note("mic_overflow")
             problem = L("Some audio was lost; check the text.", "Sebagian audio hilang; periksa teksnya.")

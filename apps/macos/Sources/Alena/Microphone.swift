@@ -90,7 +90,9 @@ private final class MicrophoneGate: @unchecked Sendable {
     func open(_ events: @escaping @MainActor (MicrophoneEvent) -> Void) async throws {
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothHFP])
+        // Without this option iOS uses the phone's own microphone and speaker, also with a headset connected.
+        let headset = UserDefaults.standard.object(forKey: "talk.headset") as? Bool ?? true
+        try session.setCategory(.playAndRecord, mode: .voiceChat, options: headset ? [.defaultToSpeaker, .allowBluetoothHFP] : .defaultToSpeaker)
         try session.setActive(true)
         #endif
         let engine = AVAudioEngine()
@@ -110,9 +112,12 @@ private final class MicrophoneGate: @unchecked Sendable {
         (self.engine, self.player) = (engine, player)
         // About 10 seconds of the recogniser falling behind; then the oldest audio is dropped.
         let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream(bufferingPolicy: .bufferingNewest(120))
-        try Self.tap(input, into: continuation, as: target, through: gate, ring: ring) { speech, seconds in
-            Task { @MainActor in events(.sound(speech: speech, seconds: seconds)) }
+        let listen = { [gate, ring] in
+            try Self.tap(input, into: continuation, as: target, through: gate, ring: ring) { speech, seconds in
+                Task { @MainActor in events(.sound(speech: speech, seconds: seconds)) }
+            }
         }
+        try listen()
         let analyzer = SpeechAnalyzer(modules: [module])
         self.analyzer = analyzer
         results = Task { [module] in
@@ -129,13 +134,35 @@ private final class MicrophoneGate: @unchecked Sendable {
         engine.prepare()
         try engine.start()
         // A device that appears or vanishes can stop the engine: say so instead of going deaf.
-        watcher = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak engine] _ in
+        watcher = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self, weak engine] _ in
             MainActor.assumeIsolated {
-                events(engine?.isRunning == true ? .rerouted
+                guard let self, let engine, !self.closed else { return }
+                #if os(iOS)
+                if !engine.isRunning { self.resume(engine, listen) }
+                #endif
+                events(engine.isRunning ? .rerouted
                        : .failed(L("The audio device changed. Start talking again.", "Perangkat audio berubah. Mulai ngobrol lagi.")))
             }
         }
     }
+
+    #if os(iOS)
+    private var resumed: [ContinuousClock.Instant] = []
+
+    /// iOS stops the engine at every change of route or format, also just after the microphone
+    /// opens. Listening goes on with the new format, unless the changes do not end.
+    private func resume(_ engine: AVAudioEngine, _ listen: () throws -> Void) {
+        let now = ContinuousClock.now
+        resumed = resumed.filter { now - $0 < .seconds(5) } + [now]
+        guard resumed.count <= 5 else { return }
+        // Reports what was still queued as played, so the reading does not wait for it forever.
+        player?.stop()
+        engine.inputNode.removeTap(onBus: 0)
+        guard engine.inputNode.outputFormat(forBus: 0).sampleRate > 0, (try? listen()) != nil else { return }
+        engine.prepare()
+        do { try engine.start() } catch { VoiceTrace.note("engine_restart_failed", (error as NSError).code) }
+    }
+    #endif
 
     func close() {
         closed = true

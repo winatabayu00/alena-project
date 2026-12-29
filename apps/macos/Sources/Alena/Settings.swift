@@ -226,6 +226,8 @@ struct SettingsScreen: View {
         }
     }
 
+    /// The same as `DEFAULT_MODEL` in crates/assistant/src/chatgpt.rs.
+    private let chatGPTModel = "gpt-6-luna"
     private var usesChatGPT: Bool {
         ((store.settings["assistant_provider"] as? [String: Any])?["model"] as? String)?.hasPrefix("gpt-") == true
     }
@@ -249,7 +251,7 @@ struct SettingsScreen: View {
             }
             guard !account.v.isEmpty else { return }
             if !usesChatGPT {
-                model.v = "gpt-5.6-terra"
+                model.v = chatGPTModel
                 set("assistant_provider", ["model": model.v] as Any)
             }
             set("assistant_mode", "internal")
@@ -304,14 +306,14 @@ struct SettingsScreen: View {
                 Picker(L("Model from", "Model dari"), selection: Binding(
                     get: { usesChatGPT },
                     set: { gpt in
-                        model.v = gpt ? "gpt-5.6-terra" : ""
+                        model.v = gpt ? chatGPTModel : ""
                         set("assistant_provider", gpt ? ["model": model.v] as Any : NSNull())
                     })) {
                     Text("Claude (API key)").tag(false)
                     Text(L("ChatGPT (your subscription)", "ChatGPT (langganan kamu)")).tag(true)
                 }
                 HStack {
-                    TextField(L("Model name", "Nama model"), text: $model.v, prompt: Text(verbatim: usesChatGPT ? "gpt-5.6-terra" : "claude-opus-5-6"))
+                    TextField(L("Model name", "Nama model"), text: $model.v, prompt: Text(verbatim: usesChatGPT ? chatGPTModel : "claude-opus-5-6"))
                         .accessibilityLabel(L("Model name", "Nama model"))
                     Button(L("Save", "Simpan")) { set("assistant_provider", model.v.isEmpty ? NSNull() : ["model": model.v] as Any) }
                 }

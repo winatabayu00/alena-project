@@ -11,8 +11,13 @@ struct TalkView: View {
     @StateObject private var voice = VoiceSession()
     @ObservedObject private var reader = ReadAloud.shared
     @AppStorage("talk.review") private var review = false
-    @AppStorage("talk.barge_in") private var bargeIn = false
+    @AppStorage("talk.barge_in") private var bargeIn = true
+    @AppStorage("talk.headset") private var headset = true
     @State private var workspace = ""
+    /// The message box is only for who wants to type; a sentence that was not sent also opens it.
+    @State private var typing = false
+    /// The microphone iOS chose, while listening.
+    @State private var input: AVAudioSessionPortDescription?
 
     init(client: PhoneClient) {
         _talk = StateObject(wrappedValue: PhoneTalk { try await client.call($0, $1) })
@@ -23,8 +28,9 @@ struct TalkView: View {
             VStack(spacing: 12) {
                 conversation
                 status
+                source
                 microphone
-                message
+                if typing || !talk.draft.isEmpty { message }
             }
             .padding(.bottom, 8)
             .navigationTitle(L("Talk", "Ngobrol"))
@@ -39,7 +45,11 @@ struct TalkView: View {
                 talk.restart()
             }
             // The screen stays on while listening: locking the phone closes the microphone.
-            .onChange(of: voice.state) { UIApplication.shared.isIdleTimerDisabled = voice.state == .listening }
+            .onChange(of: voice.state) {
+                UIApplication.shared.isIdleTimerDisabled = voice.state == .listening
+                look()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification).receive(on: RunLoop.main)) { _ in look() }
             .onChange(of: bargeIn) { voice.bargeIn = bargeIn }
             .onDisappear {
                 quiet()
@@ -55,6 +65,7 @@ struct TalkView: View {
             }
             // How a turn ends is fixed when listening starts.
             Toggle(L("Check before sending", "Periksa sebelum dikirim"), isOn: $review).disabled(voice.state != .off)
+            Toggle(L("Type a message", "Ketik pesan"), isOn: $typing)
             Toggle(L("Talk over answers", "Boleh menyela jawaban"), isOn: $bargeIn)
         } label: {
             Label(L("Options", "Pilihan"), systemImage: "slider.horizontal.3")
@@ -92,6 +103,27 @@ struct TalkView: View {
         .padding(.horizontal)
     }
 
+    /// Which microphone hears the owner: a headset that lies on the table hears nothing.
+    @ViewBuilder private var source: some View {
+        if let input {
+            let bluetooth = input.portType == .bluetoothHFP || input.portType == .bluetoothLE
+            Label(L("Microphone: ", "Mikrofon: ") + input.portName, systemImage: bluetooth ? "headphones" : "iphone")
+                .font(.footnote).foregroundStyle(.secondary)
+            if bluetooth || !headset {
+                Button(headset ? L("Use the iPhone microphone", "Pakai mikrofon iPhone") : L("Use the Bluetooth headset", "Pakai headset Bluetooth")) {
+                    headset.toggle()
+                    voice.stop()
+                    Task { await start() }
+                }
+                .font(.footnote)
+            }
+        }
+    }
+
+    private func look() {
+        input = voice.state == .listening ? AVAudioSession.sharedInstance().currentRoute.inputs.first : nil
+    }
+
     private var caption: String {
         switch voice.state {
         case .preparing: return L("Preparing the microphone…", "Menyiapkan mikrofon…")
@@ -102,7 +134,8 @@ struct TalkView: View {
             if !voice.heard.isEmpty { return voice.heard }
         }
         if let state = talk.exchanges.last?.state, [.sending, .waiting].contains(state) {
-            return L("Waiting for the Mac…", "Menunggu Mac…")
+            if let step = talk.exchanges.last?.step, step.tool.hasPrefix("repo_") { return describe(step) }
+            return L("Thinking…", "Sebentar…")
         }
         return voice.state == .listening ? L("Listening…", "Mendengarkan…") : L("Tap to talk", "Ketuk untuk ngobrol")
     }
@@ -150,6 +183,10 @@ struct TalkView: View {
     private func start() async {
         voice.mode = review ? .review : .handsFree
         voice.bargeIn = bargeIn
+        // A conversation, not dictation: answer soon after a pause.
+        voice.sendsUnfinished = true
+        voice.tuning.silence = 0.8
+        voice.tuning.grace = 1.8
         voice.onUtterance = { sentence, ready in
             if ready { return send(sentence) }
             talk.keep(sentence)
@@ -171,6 +208,7 @@ struct TalkView: View {
         let id = talk.send(text, in: workspace)
         var feed = SpeechFeed()
         var done = false
+        var told: (step: AssistantStep, at: ContinuousClock.Instant)?
         // Read piece by piece while the Mac still writes it.
         reader.start(Self.apple, id.uuidString) {
             guard !done, let now = talk.exchange(id) else { return nil }
@@ -181,7 +219,13 @@ struct TalkView: View {
                 done = true
                 next.append(SpokenPiece(text: L("That failed. The reason is on screen.", "Gagal. Alasannya ada di layar.")))
             case .sending, .waiting:
-                if next.isEmpty { try? await Task.sleep(for: .milliseconds(300)) }
+                // A step is only worth hearing in silence, and not every one of a quick series.
+                if next.isEmpty, !reader.audible, let step = now.step, step.tool.hasPrefix("repo_"), step != told?.step,
+                   told.map({ ContinuousClock.now - $0.at > .seconds(5) }) ?? true {
+                    told = (step, .now)
+                    next = [SpokenPiece(text: describe(AssistantStep(tool: step.tool, target: String(step.target.split(separator: "/").last ?? ""))))]
+                }
+                if next.isEmpty { try? await Task.sleep(for: .milliseconds(200)) }
             }
             return next
         }

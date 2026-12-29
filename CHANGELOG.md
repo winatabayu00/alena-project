@@ -1,7 +1,9 @@
 # Changelog
 
 ## 0.1.0 (unreleased)
-- iPhone: hands-free talk. Tap once, then just speak: a pause sends the sentence, the answer is read while it is being written, and the microphone listens again. Needs iOS 26 (not tried on a device yet).
+- iPhone: hands-free talk. Tap once, then just speak: a pause sends the sentence, the answer is read while it is being written, and the microphone listens again. It shows which microphone is used and why an answer failed. Needs iOS 26.
+- iPhone: answers start sooner, you can talk over them, and with a switch on the Mac (off at first) the assistant can read allowed projects when you ask from the phone.
+- ChatGPT: the default model is now `gpt-6-luna`; OpenAI no longer offers `gpt-5.6-terra` to every account.
 - Voice: spoken answers start while they are being written, stopping also stops the voice engine, and pauses follow the punctuation. Dates, amounts, ranges and tick boxes are read correctly more often.
 - Voice: hands-free waits longer after "eee" or "dan", keeps turns that sound unfinished in the message box, and is not fooled by its own voice as easily (not tried on a device yet).
 - Voice: Style now also changes the assistant's wording, and Settings shows what the voice can do and can check and repair a model.

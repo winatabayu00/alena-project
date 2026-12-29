@@ -128,6 +128,20 @@ private struct Fixed: TurnAnalyzer {
         XCTAssertTrue(microphone.closed)
     }
 
+    func testAConversationAlsoSendsAnUnfinishedTurnButNeverOneWithLostAudio() async {
+        let session = await session(.handsFree)
+        session.sendsUnfinished = true
+        hear("Kirim laporan ke Budi dan", until: 1)
+        time += 3.1
+        await session.tick()
+        microphone.lost = true
+        hear("Sebagian kata hilang", until: 2)
+        time += 2
+        await session.tick()
+        XCTAssertEqual(turns.map(\.1), [true, false], "\(turns)")
+        session.stop()
+    }
+
     func testATurnThatMayBeIncompleteIsNeverSentUnchecked() async {
         let session = await session(.handsFree)
         hear("Kirim laporan ke Budi dan", until: 1)

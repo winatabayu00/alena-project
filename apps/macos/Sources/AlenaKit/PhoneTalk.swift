@@ -10,6 +10,8 @@ import Foundation
         /// The pieces to read aloud so far, and the quiet after each in milliseconds.
         public internal(set) var segments: [String] = []
         public internal(set) var pauses: [Int] = []
+        /// What the assistant is looking at.
+        public internal(set) var step: AssistantStep?
         public internal(set) var state = State.sending
     }
 
@@ -26,7 +28,7 @@ import Foundation
     private var epoch = 0
     private var last: Task<Void, Never>?
 
-    public init(every: Duration = .seconds(1), patience: Duration = .seconds(180), call: @escaping Call) {
+    public init(every: Duration = .milliseconds(250), patience: Duration = .seconds(180), call: @escaping Call) {
         (self.every, self.patience, self.call) = (every, patience, call)
     }
 
@@ -76,7 +78,7 @@ import Foundation
     }
 
     private func follow(_ id: UUID, _ message: String, _ mine: Int) async {
-        let began = ContinuousClock.now
+        var began = ContinuousClock.now
         var problem = "No answer yet. Check the assistant on the Mac."
         while mine == epoch, ContinuousClock.now - began < patience {
             try? await Task.sleep(for: every)
@@ -84,14 +86,18 @@ import Foundation
                 let news = try decode(PhoneReply.self, from: try await call("phone.reply", ["message_id": message]))
                 guard mine == epoch else { return }
                 let failed = news.reply == nil && ["failed", "unknown"].contains(news.status)
+                let before = exchange(id)
                 change(id) {
+                    $0.step = news.step
                     $0.answer = news.reply ?? news.partial ?? $0.answer
                     $0.segments = news.segments ?? news.reply.map { [$0] } ?? []
                     $0.pauses = news.pauses ?? []
                     if news.reply != nil { $0.state = .answered }
-                    if failed { $0.state = .failed("The assistant could not answer. The reason is on the Mac.") }
+                    if failed { $0.state = .failed(news.error ?? "The assistant could not answer. The reason is on the Mac.") }
                 }
                 if news.reply != nil || failed { return }
+                // A long look through a project is not a missing answer.
+                if exchange(id) != before { began = .now }
             } catch let error as RPCError where error.code == "UNAVAILABLE" {
                 // The network of a phone comes and goes.
                 problem = error.localizedDescription

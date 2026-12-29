@@ -80,7 +80,7 @@ impl App {
             .first()
             .and_then(|r| r.so("local_path").map(str::to_string))
             .filter(|f| setting("assistant_repo")[&workspace] == json!(f));
-        // Asked from the phone: no repository files leave the Mac (ADR-016).
+        // Asked from the phone: project files only with the owner's separate switch (ADR A20).
         let from_phone = self
             .query(
                 "SELECT phone_device FROM messages WHERE id=?",
@@ -90,7 +90,7 @@ impl App {
             .map_err(fail)?
             .first()
             .is_some_and(|r| r.so("phone_device").is_some());
-        let folder = folder.filter(|_| !from_phone);
+        let folder = folder.filter(|_| !from_phone || setting("phone")["repo"] == json!(true));
 
         let mut specs: Vec<ToolSpec> = tools::list_for(&actor)
             .into_iter()
@@ -130,7 +130,8 @@ impl App {
             .as_str()
             .unwrap_or("friendly")
             .to_string();
-        let system = format!("{system}\n- voice_style: {style}");
+        let channel = if from_phone { "phone_talk" } else { "mac" };
+        let system = format!("{system}\n- voice_style: {style}\n- channel: {channel}");
         let prompt = m["payload"]["prompt"]
             .as_str()
             .unwrap_or_else(|| m.s("content"));
