@@ -10,6 +10,8 @@ struct VoiceSettings {
     var enabled: Bool { config["enabled"] as? Bool == true }
     var profile: [String: Any] { config["profile"] as? [String: Any] ?? [:] }
     var model: String? { profile["tts_model_id"] as? String }
+    /// Position in the model's `speakers`.
+    var speaker: Int { profile["tts_speaker"] as? Int ?? 0 }
     /// The local voice speaks; otherwise the built-in Apple voice does.
     var local: Bool { enabled && model != nil }
     var interaction: [String: Any] { config["interaction"] as? [String: Any] ?? [:] }
@@ -23,6 +25,30 @@ struct VoiceSettings {
     var rate: Double { profile["rate"] as? Double ?? 1 }
     var pause: Int { profile["pause_ms"] as? Int ?? 180 }
     var bufferSeconds: Double { Double((config["resources"] as? [String: Any])?["max_audio_buffer_ms"] as? Int ?? 3000) / 1000 }
+}
+
+/// One line of the voice picker. No model means the built-in Apple voice.
+struct VoiceChoice: Hashable {
+    var model: String?
+    var speaker = 0
+    var name: String
+}
+
+/// Every voice that can speak now, one line per speaker, and the chosen one even if it is not installed.
+func voiceChoices(_ models: [[String: Any]], chosen: String?) -> [VoiceChoice] {
+    let local = models.filter { $0["kind"] as? String == "voice" && ($0["installed"] as? Bool == true || $0["id"] as? String == chosen) }
+    return [VoiceChoice(name: L("Apple voice", "Suara Apple"))] + local.flatMap { model -> [VoiceChoice] in
+        let id = model["id"] as? String ?? ""
+        // Without the remark in brackets.
+        var name = (model["name"] as? String ?? id).components(separatedBy: " (")[0]
+        if model["installed"] as? Bool != true { name += L(" (not installed)", " (belum terpasang)") }
+        let speakers = (model["capabilities"] as? [String: Any])?["speakers"] as? [String] ?? []
+        if speakers.isEmpty { return [VoiceChoice(model: id, name: name)] }
+        return speakers.enumerated().map { i, speaker in
+            let kind = speaker.hasPrefix("F") ? L("female", "perempuan") : L("male", "laki-laki")
+            return VoiceChoice(model: id, speaker: i, name: "\(name), \(kind) \(speaker.dropFirst())")
+        }
+    }
 }
 
 /// One piece of speech and the quiet after it; nil is the owner's usual pause.

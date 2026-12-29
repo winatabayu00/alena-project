@@ -1,6 +1,6 @@
 //! Install verification and worker supervision, with tiny fake assets and a scripted worker.
 
-use alena_application::voice::VoiceEngine;
+use alena_application::voice::{Delivery, VoiceEngine};
 use alena_voice::{Asset, Engine, Model, Store};
 use sha2::{Digest, Sha256};
 use std::os::unix::fs::PermissionsExt;
@@ -44,6 +44,7 @@ fn source(dir: &Path) -> Model {
         model: asset(dir, "m.onnx"),
         config: Some(asset(dir, "m.json")),
         espeak: Some(asset(dir, "e.tar.bz2")),
+        archive: false,
         capabilities: Default::default(),
     }
 }
@@ -92,7 +93,10 @@ const GOOD: &str = r#"while read -r line; do id=${line#*:}; id=${id%%,*}; echo "
 async fn installs_verified_files_and_speaks() {
     let s = setup();
     let e = engine(&s, GOOD);
-    let missing = e.synthesize("fake", "halo", 1.0).await.unwrap_err();
+    let missing = e
+        .synthesize("fake", "halo", &Delivery::default())
+        .await
+        .unwrap_err();
     assert!(
         missing.message.contains("VOICE_MODEL_MISSING"),
         "{missing:?}"
@@ -105,7 +109,10 @@ async fn installs_verified_files_and_speaks() {
         "a 1\n"
     );
     for _ in 0..2 {
-        let (rate, pcm) = e.synthesize("fake", "halo", 1.0).await.unwrap();
+        let (rate, pcm) = e
+            .synthesize("fake", "halo", &Delivery::default())
+            .await
+            .unwrap();
         assert_eq!((rate, pcm.as_slice()), (22050, &b"abcd"[..]));
     }
     e.remove("fake").await.unwrap();
@@ -127,7 +134,10 @@ async fn a_wrong_file_is_never_installed_and_a_changed_one_is_quarantined() {
     let e = engine(&s, GOOD);
     e.prepare("fake", Some(&s.from)).await.unwrap();
     std::fs::write(s.data.join("voice/models/fake/r1/model.onnx"), b"tampered").unwrap();
-    let bad = e.synthesize("fake", "halo", 1.0).await.unwrap_err();
+    let bad = e
+        .synthesize("fake", "halo", &Delivery::default())
+        .await
+        .unwrap_err();
     assert!(bad.message.contains("VOICE_MODEL_CORRUPT"), "{bad:?}");
     assert!(s.data.join("voice/quarantine/fake/model.onnx").exists());
 }
@@ -161,7 +171,10 @@ async fn a_crashing_hanging_or_oversized_worker_is_contained() {
         ),
     ] {
         let e = engine(&s, body);
-        let out = e.synthesize("fake", "halo", 1.0).await.unwrap_err();
+        let out = e
+            .synthesize("fake", "halo", &Delivery::default())
+            .await
+            .unwrap_err();
         assert!(out.message.contains(reason), "{body}: {out:?}");
     }
 }
@@ -184,11 +197,15 @@ async fn a_cancelled_request_never_hands_its_audio_to_the_next() {
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     };
+    let how = Delivery::default();
     tokio::select! {
-        out = e.synthesize("fake", "satu", 1.0) => panic!("answered before the cancel: {out:?}"),
+        out = e.synthesize("fake", "satu", &how) => panic!("answered before the cancel: {out:?}"),
         () = asked => {}
     }
-    let (_, pcm) = e.synthesize("fake", "dua", 1.0).await.unwrap();
+    let (_, pcm) = e
+        .synthesize("fake", "dua", &Delivery::default())
+        .await
+        .unwrap();
     assert_eq!(pcm, b"new!");
     // Too slow to wait for, so that worker was killed and a second one started.
     let status = e.status();
@@ -213,11 +230,15 @@ async fn a_quickly_finished_cancelled_request_keeps_the_loaded_worker() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     };
+    let how = Delivery::default();
     tokio::select! {
-        out = e.synthesize("fake", "satu", 1.0) => panic!("answered before the cancel: {out:?}"),
+        out = e.synthesize("fake", "satu", &how) => panic!("answered before the cancel: {out:?}"),
         () = asked => {}
     }
-    let (_, pcm) = e.synthesize("fake", "dua", 1.0).await.unwrap();
+    let (_, pcm) = e
+        .synthesize("fake", "dua", &Delivery::default())
+        .await
+        .unwrap();
     assert_eq!(pcm, b"n002");
     let status = e.status();
     assert_eq!(
@@ -241,7 +262,9 @@ async fn a_damaged_voice_is_repaired_by_installing_it_again() {
     assert_eq!(e.models().await[0]["installed"], false);
     e.prepare("fake", Some(&s.from)).await.unwrap();
     assert_eq!(std::fs::read(&dict).unwrap(), b"d");
-    e.synthesize("fake", "halo", 1.0).await.unwrap();
+    e.synthesize("fake", "halo", &Delivery::default())
+        .await
+        .unwrap();
     assert!(!s.data.join("voice/downloads/fake.old").exists());
 }
 
@@ -254,7 +277,10 @@ async fn a_linked_model_file_is_refused() {
     let elsewhere = s.dir.join("elsewhere.onnx");
     std::fs::rename(&model, &elsewhere).unwrap();
     std::os::unix::fs::symlink(&elsewhere, &model).unwrap();
-    let bad = e.synthesize("fake", "halo", 1.0).await.unwrap_err();
+    let bad = e
+        .synthesize("fake", "halo", &Delivery::default())
+        .await
+        .unwrap_err();
     assert!(bad.message.contains("VOICE_MODEL_CORRUPT"), "{bad:?}");
 }
 
@@ -270,7 +296,10 @@ async fn a_turn_model_is_one_verified_file_and_is_never_used_as_a_voice() {
     assert_eq!(item["kind"], "turn");
     let path = item["path"].as_str().unwrap().to_string();
     assert_eq!(std::fs::read(&path).unwrap(), b"weights");
-    assert!(e.synthesize("turn", "halo", 1.0).await.is_err());
+    assert!(e
+        .synthesize("turn", "halo", &Delivery::default())
+        .await
+        .is_err());
     // A changed file is moved aside and no path is handed out.
     std::fs::write(&path, b"tampered").unwrap();
     assert!(e.models().await[0].get("path").is_none());
@@ -284,4 +313,47 @@ async fn cancelling_a_download_that_is_not_running_changes_nothing() {
     e.prepare("fake", Some(&s.from)).await.unwrap();
     e.cancel("fake").await;
     assert_eq!(e.models().await[0]["installed"], true);
+}
+
+#[tokio::test]
+async fn an_archived_voice_is_one_checked_folder_and_gets_the_chosen_speaker() {
+    let mut s = setup();
+    let from = PathBuf::from(&s.from);
+    std::fs::create_dir(from.join("pack")).unwrap();
+    std::fs::write(from.join("pack/voice.bin"), b"styles").unwrap();
+    let tar = std::process::Command::new("/usr/bin/tar")
+        .args(["-cjf", "pack.tar.bz2", "pack"])
+        .current_dir(&from)
+        .status()
+        .unwrap();
+    assert!(tar.success());
+    s.model.model = asset(&from, "pack.tar.bz2");
+    (s.model.config, s.model.espeak, s.model.archive) = (None, None, true);
+    s.model.capabilities.speakers = &["F1", "M1"];
+    // Speaks only when started with one folder, and says which speaker it was asked for.
+    let e = engine(
+        &s,
+        r#"[ $# = 1 ] && [ -f "$1/voice.bin" ] || exit 1
+while read -r line; do id=${line#*:}; id=${id%%,*}; who=${line#*speaker\":}; who=${who%%,*}
+echo "{\"id\":$id,\"sample_rate\":44100,\"bytes\":2}"; printf '%02d' "$who"; done"#,
+    );
+    e.prepare("fake", Some(&s.from)).await.unwrap();
+    assert_eq!(e.models().await[0]["kind"], "voice");
+    for (speaker, heard) in [(1, b"01"), (0, b"00"), (9, b"00")] {
+        let how = Delivery {
+            speaker,
+            ..Delivery::default()
+        };
+        let (rate, pcm) = e.synthesize("fake", "halo", &how).await.unwrap();
+        assert_eq!((rate, pcm.as_slice()), (44_100, &heard[..]));
+    }
+    assert_eq!(e.status()["starts"], 1, "changing speaker loads nothing");
+    let file = s.data.join("voice/models/fake/r1/model/voice.bin");
+    std::fs::write(file, b"tampered").unwrap();
+    let e = engine(&s, GOOD);
+    let bad = e
+        .synthesize("fake", "halo", &Delivery::default())
+        .await
+        .unwrap_err();
+    assert!(bad.message.contains("VOICE_MODEL_CORRUPT"), "{bad:?}");
 }

@@ -35,6 +35,8 @@ pub struct Capabilities {
     /// away, or its worker is stopped.
     pub stops_midway: bool,
     pub warm_up: bool,
+    /// Names of the speakers in one model, in its own order; empty when there is only one.
+    pub speakers: &'static [&'static str],
 }
 
 #[derive(Clone)]
@@ -49,6 +51,8 @@ pub struct Model {
     pub config: Option<Asset>,
     /// The espeak-ng phoneme data, as a `.tar.bz2`.
     pub espeak: Option<Asset>,
+    /// `model` is a `.tar.bz2` with everything the voice needs in one folder.
+    pub archive: bool,
     pub capabilities: Capabilities,
 }
 
@@ -64,7 +68,17 @@ impl Model {
     }
 
     pub fn voice(&self) -> bool {
-        self.config.is_some()
+        self.config.is_some() || self.archive
+    }
+
+    /// Where the files come from, for the owner's consent.
+    pub(crate) fn hosts(&self) -> Vec<&str> {
+        let mut hosts: Vec<_> = self
+            .assets()
+            .filter_map(|a| a.url.split('/').nth(2))
+            .collect();
+        hosts.dedup();
+        hosts
     }
 
     pub fn bytes(&self) -> u64 {
@@ -91,7 +105,42 @@ impl Model {
             },
             config: None,
             espeak: None,
+            archive: false,
             capabilities: Capabilities::default(),
+        }
+    }
+
+    /// Supertonic 3, int8, as converted by sherpa-onnx. The hash is the one GitHub lists for the release
+    /// file. The converter sorts the speakers by file name: F1 to F5, then M1 to M5.
+    pub fn supertonic() -> Model {
+        const REVISION: &str = "int8-2026-05-11";
+        let name = format!("sherpa-onnx-supertonic-3-tts-{REVISION}.tar.bz2");
+        Model {
+            id: "supertonic-3".into(),
+            name: "Supertonic 3 (10 voices, slower than Nina, experimental)".into(),
+            revision: REVISION.into(),
+            locale: "multilingual".into(),
+            license: "Code MIT; model OpenRAIL-M (use restrictions)".into(),
+            model: Asset {
+                url: format!(
+                    "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/{name}"
+                ),
+                name,
+                sha256: "82fa96f91c4ef8abaae3a14a3f4153facf88bed821d1f7331cec2700f432c427".into(),
+                bytes: 128_774_318,
+            },
+            config: None,
+            espeak: None,
+            archive: true,
+            capabilities: Capabilities {
+                languages: &["id-ID", "en-US"],
+                sample_rate: 44_100,
+                rate: true,
+                pause: true,
+                warm_up: true,
+                speakers: &["F1", "F2", "F3", "F4", "F5", "M1", "M2", "M3", "M4", "M5"],
+                ..Capabilities::default()
+            },
         }
     }
 
@@ -128,6 +177,7 @@ impl Model {
                 sha256: "4135ccf82e1f40613491c0874d4945ae9e9c7840933d8e25a6f9e003d9ebf533".into(),
                 bytes: 7_252_012,
             }),
+            archive: false,
             capabilities: Capabilities {
                 languages: &["id-ID", "en-US"],
                 sample_rate: 22_050,
@@ -274,11 +324,21 @@ pub struct Store {
     intact: Mutex<HashMap<String, (u64, std::time::SystemTime)>>,
 }
 
-/// The files the worker is started with.
-pub(crate) struct Ready {
-    pub model: PathBuf,
-    pub tokens: PathBuf,
-    pub espeak: PathBuf,
+/// `/usr/bin/tar -xjf`. Only for an archive whose hash was just checked against the pinned value.
+async fn unpack(archive: &Path, into: &Path, strip: &str) -> Result<()> {
+    let status = tokio::process::Command::new("/usr/bin/tar")
+        .arg("-xjf")
+        .arg(archive)
+        .args(["--strip-components", strip, "-C"])
+        .arg(into)
+        .kill_on_drop(true)
+        .status()
+        .await
+        .map_err(io)?;
+    if !status.success() {
+        return Err(fail("VOICE_MODEL_CORRUPT", "the archive did not unpack"));
+    }
+    std::fs::remove_file(archive).map_err(io)
 }
 
 impl Store {
@@ -327,30 +387,35 @@ impl Store {
         self.dir(m).join("manifest.json").is_file()
     }
 
-    /// The paths to load, after checking the model against the hash recorded at install.
+    /// The worker's arguments (one folder, or model, tokens and phoneme data), after checking the model against the hash recorded at install.
     /// A file that no longer matches moves the model aside.
-    pub(crate) fn ready(&self, id: &str) -> Result<Ready> {
+    pub(crate) fn ready(&self, id: &str) -> Result<Vec<PathBuf>> {
         let m = self.find(id)?;
         let dir = self.dir(m);
         let manifest: serde_json::Value = std::fs::read(dir.join("manifest.json"))
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .ok_or_else(|| fail("VOICE_MODEL_MISSING", "install the voice first"))?;
-        let ready = Ready {
-            model: dir.join("model.onnx"),
-            tokens: dir.join("tokens.txt"),
-            espeak: dir.join("espeak-ng-data"),
+        let paths: Vec<PathBuf> = match m.archive {
+            true => vec![dir.join("model")],
+            false => ["model.onnx", "tokens.txt", "espeak-ng-data"]
+                .map(|name| dir.join(name))
+                .into(),
         };
-        let files = [("model", &ready.model), ("tokens", &ready.tokens)];
-        let intact = files
-            .iter()
-            .take(if m.voice() { 2 } else { 1 })
-            .all(|(key, path)| hash(path).ok().as_deref() == manifest[*key].as_str());
+        let same = |path: &Path, key: &str| {
+            let found = if m.archive {
+                hash_tree(path)
+            } else {
+                hash(path)
+            };
+            found.ok().as_deref() == manifest[key].as_str()
+        };
+        let intact = same(&paths[0], "model") && (m.config.is_none() || same(&paths[1], "tokens"));
         // Installs from before version 2.1 recorded no hash of the phoneme data.
         let phonemes = m.espeak.is_none()
             || match manifest["espeak"].as_str() {
-                Some(expected) => hash_tree(&ready.espeak).is_ok_and(|h| h == expected),
-                None => ready.espeak.is_dir(),
+                Some(expected) => hash_tree(&paths[2]).is_ok_and(|h| h == expected),
+                None => paths[2].is_dir(),
             };
         if !intact || !phonemes {
             let aside = self.root.join("quarantine");
@@ -359,7 +424,7 @@ impl Store {
             std::fs::rename(&dir, aside.join(&m.id)).map_err(io)?;
             return Err(fail("VOICE_MODEL_CORRUPT", "reinstall the voice"));
         }
-        Ok(ready)
+        Ok(paths)
     }
 
     /// Fetch every asset into a temporary folder, verify, adapt, then rename into place. An installed
@@ -405,28 +470,23 @@ impl Store {
             }
         }
         if let Some(espeak) = &m.espeak {
-            // The archive's hash was just checked against the pinned value.
-            let unpacked = tokio::process::Command::new("/usr/bin/tar")
-                .arg("-xjf")
-                .arg(staging.join(&espeak.name))
-                .arg("-C")
-                .arg(staging)
-                .kill_on_drop(true)
-                .status()
-                .await
-                .map_err(io)?;
-            if !unpacked.success() {
-                return Err(fail("VOICE_MODEL_CORRUPT", "phoneme data did not unpack"));
-            }
-            std::fs::remove_file(staging.join(&espeak.name)).map_err(io)?;
+            unpack(&staging.join(&espeak.name), staging, "0").await?;
         }
-        adapt(staging, m)?;
+        let model = if m.archive {
+            let folder = staging.join("model");
+            std::fs::create_dir(&folder).map_err(io)?;
+            unpack(&staging.join(&m.model.name), &folder, "1").await?;
+            hash_tree(&folder)
+        } else {
+            adapt(staging, m)?;
+            hash(&staging.join("model.onnx"))
+        };
         let manifest = serde_json::json!({
             "id": m.id, "revision": m.revision, "license": m.license, "locale": m.locale,
             "files": m.assets().map(|a| serde_json::json!({"name": a.name, "sha256": a.sha256, "bytes": a.bytes})).collect::<Vec<_>>(),
-            "model": hash(&staging.join("model.onnx")).map_err(io)?,
+            "model": model.map_err(io)?,
             "espeak": m.espeak.is_some().then(|| hash_tree(&staging.join("espeak-ng-data")).map_err(io)).transpose()?,
-            "tokens": m.voice().then(|| hash(&staging.join("tokens.txt")).map_err(io)).transpose()?,
+            "tokens": m.config.is_some().then(|| hash(&staging.join("tokens.txt")).map_err(io)).transpose()?,
         });
         std::fs::write(staging.join("manifest.json"), manifest.to_string()).map_err(io)?;
         let dir = self.dir(m);
@@ -498,7 +558,7 @@ mod tests {
 
     #[test]
     fn the_pins_are_whole() {
-        for m in [Model::nina(), Model::smart_turn()] {
+        for m in [Model::nina(), Model::supertonic(), Model::smart_turn()] {
             for a in m.assets() {
                 assert_eq!(a.sha256.len(), 64, "{}", a.name);
                 assert!(a.url.starts_with("https://") && a.bytes > 0, "{}", a.name);

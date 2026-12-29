@@ -21,14 +21,18 @@ struct VoiceSection: View {
         voice.map { ($0["capabilities"] as? [String: Any])?[name] as? Bool == true } ?? ["rate", "pause"].contains(name)
     }
 
-    /// Who speaks now, and whether it is ready.
-    private func speaker(_ current: VoiceSettings) -> String {
-        guard current.enabled else { return L("Apple voice (the local voice is off)", "Suara Apple (suara lokal mati)") }
-        guard let id = current.model else { return L("Apple voice (no local voice chosen)", "Suara Apple (suara lokal belum dipilih)") }
-        let name = voice?["name"] as? String ?? id
-        return voice?["installed"] as? Bool == true
-            ? L("\(name), ready, works offline", "\(name), siap, bisa tanpa internet")
-            : L("\(name) is not installed: install it below", "\(name) belum terpasang: pasang di bawah")
+    /// Picking a voice takes effect with the next piece that is spoken.
+    private func choice(_ current: VoiceSettings, _ all: [VoiceChoice]) -> Binding<VoiceChoice> {
+        Binding(get: {
+            guard current.enabled else { return all[0] }
+            let mine = all.filter { $0.model == current.model }
+            return mine.first { $0.speaker == current.speaker } ?? mine.first ?? all[0]
+        }, set: { new in
+            save(current) {
+                $0.set(["profile", "tts_model_id"], new.model ?? NSNull())
+                $0.set(["profile", "tts_speaker"], new.speaker)
+            }
+        })
     }
 
     private var missing: String {
@@ -41,7 +45,11 @@ struct VoiceSection: View {
         Section(L("Voice", "Suara")) {
             if let current = settings.v {
                 Toggle(L("Local voice (runs on this Mac)", "Suara lokal (diproses di Mac ini)"), isOn: flag(current, ["enabled"]))
-                LabeledContent(L("Speaking now", "Yang berbicara"), value: speaker(current))
+                let voices = voiceChoices(models.v, chosen: current.model)
+                Picker(L("Voice that speaks", "Suara yang dipakai"), selection: choice(current, voices)) {
+                    ForEach(voices, id: \.self) { Text(verbatim: $0.name).tag($0) }
+                }
+                .disabled(!current.enabled)
                 ForEach(models.v.indices, id: \.self) { i in model(models.v[i], current) }
                 Toggle(L("Judge pauses with Smart Turn (experimental)", "Nilai jeda dengan Smart Turn (eksperimental)"), isOn: flag(current, ["interaction", "smart_turn"]))
                     .disabled(!current.smartTurn && !models.v.contains { $0["kind"] as? String == "turn" && $0["installed"] as? Bool == true })
@@ -134,8 +142,9 @@ struct VoiceSection: View {
             Button(asking.v?["installed"] as? Bool == true ? L("Check and repair", "Periksa dan perbaiki") : L("Download", "Unduh")) { if let model = asking.v { install(model) } }
         } message: {
             let size = (asking.v?["bytes"] as? Int ?? 0) / 1_000_000
-            Text(verbatim: L("\(size) MB from huggingface.co (and github.com for a voice), checked against pinned hashes. \(asking.v?["license"] as? String ?? "")",
-                             "\(size) MB dari huggingface.co (dan github.com untuk suara), dicek dengan hash yang dikunci. \(asking.v?["license"] as? String ?? "")"))
+            let hosts = (asking.v?["hosts"] as? [String] ?? []).joined(separator: ", ")
+            Text(verbatim: L("\(size) MB from \(hosts), checked against pinned hashes. \(asking.v?["license"] as? String ?? "")",
+                             "\(size) MB dari \(hosts), dicek dengan hash yang dikunci. \(asking.v?["license"] as? String ?? "")"))
         }
     }
 
@@ -161,14 +170,9 @@ struct VoiceSection: View {
             } else if current.model == id {
                 repair(model)
                 Text(L("In use", "Dipakai")).foregroundStyle(.secondary)
-                Button(L("Stop using", "Lepas")) { save(current) { $0.set(["profile", "tts_model_id"], NSNull()) } }
             } else {
                 repair(model)
-                if model["kind"] as? String == "voice" {
-                    Button(L("Use", "Pakai")) { save(current) { $0.set(["profile", "tts_model_id"], id) } }
-                } else {
-                    Text(L("Installed", "Terpasang")).foregroundStyle(.secondary)
-                }
+                Text(L("Installed", "Terpasang")).foregroundStyle(.secondary)
                 Button(L("Remove", "Hapus"), role: .destructive) {
                     Task { await store.send("voice.models.remove", ["model_id": id]); await load() }
                 }

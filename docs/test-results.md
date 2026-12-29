@@ -162,7 +162,7 @@ Not run: the UI tests (`ALENA_UI_TESTS=1`), the app on an iPhone, a real ChatGPT
 
 ## Voice v2.1 (29 December 2026)
 
-Apple M1, macOS 27.3, branch `feat/voice-v2.1`. No microphone, speaker, real voice model or real assistant account was used.
+Apple M1, macOS 27.3, branch `feat/voice-v2.1`. No microphone, speaker or real assistant account was used.
 
 | Command | Result |
 |---|---|
@@ -170,7 +170,9 @@ Apple M1, macOS 27.3, branch `feat/voice-v2.1`. No microphone, speaker, real voi
 | `python3 -I scripts/check-package.py target/debug` | Clean start and upgrade of version 1 voice settings passed; the signed app was not checked |
 | `ALENA_TURN_FIXTURES=… swift test --filter testLabelledRecordings` | Runs on one synthetic tone; says nothing about speech |
 
-Not run: UI tests (`ALENA_UI_TESTS=1`), a release build and package, synthesis with Nina through the changed worker protocol.
+Not run: UI tests (`ALENA_UI_TESTS=1`), a release build and package.
+
+With Nina and the release `alena-voice-worker`, by a lab program outside the repository: a 7.4 s sentence was cancelled after 1, 20, 60, 120 and 200 ms, in two rounds. The next request got its own audio 10 of 10 times, with no failures. On the busy Mac one round killed 3 workers and the next audio took up to 4.5 s; the other killed none and took at most 0.83 s.
 
 ## iPhone hands-free talk (29 December 2026)
 
@@ -183,3 +185,14 @@ Apple M1, macOS 27.3, Xcode 27.3, branch `feat/iphone-hands-free`. No iPhone, mi
 | New tests: `a_phone_hears_its_answer_while_it_is_being_written`, `PhoneTalkTests` (5: growing answer, lost connection, order, unconfirmed message, refusal, change of project) | passed |
 
 Not run: the app on an iPhone (microphone, echo, Bluetooth, Tailscale, dictation download), the UI tests (`ALENA_UI_TESTS=1`).
+
+## Choice of voice, Supertonic 3 (29 December 2026)
+
+Apple M1, macOS 27.3, branch `feat/voice-choice` (on top of `feat/iphone-hands-free`).
+
+| Check | Result |
+|---|---|
+| `scripts/test.sh` | Exit 0: 172 Rust tests passed, 2 ignored (they need voice models); 55 Swift tests, 2 skipped (recordings and the Smart Turn model); iPhone build; `SMOKE OK` |
+| `supertonic_installs_and_changes_speaker` with the release worker and the pinned archive | Passed: installed, two speakers gave different audio without a new worker start, and a cancelled request left nothing behind. First sentence 2.9 s with loading, the next 0.5 s, on a busy Mac |
+
+Not run: the picker on screen, the UI tests (`ALENA_UI_TESTS=1`), the download from GitHub inside the app, and any judgement of the sound.

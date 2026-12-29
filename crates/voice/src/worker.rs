@@ -4,7 +4,7 @@
 
 use crate::fail;
 use crate::store::{Model, Store};
-use alena_application::voice::VoiceEngine;
+use alena_application::voice::{Delivery, VoiceEngine};
 use alena_domain::Result;
 use async_trait::async_trait;
 use std::path::{Path, PathBuf};
@@ -77,7 +77,10 @@ impl Drop for Slot<'_> {
 
 impl Engine {
     pub fn new(data_dir: &Path, program: PathBuf) -> Engine {
-        let store = Store::new(data_dir, vec![Model::nina(), Model::smart_turn()]);
+        let store = Store::new(
+            data_dir,
+            vec![Model::nina(), Model::supertonic(), Model::smart_turn()],
+        );
         store.sweep();
         Engine::with(store, program, TIMEOUT)
     }
@@ -111,7 +114,7 @@ impl Engine {
             .await
             .map_err(|_| fail("VOICE_ENGINE_CRASHED", "the check was interrupted"))??;
         let mut child = Command::new(&self.program)
-            .args([&ready.model, &ready.tokens, &ready.espeak])
+            .args(&ready)
             // Nothing of the daemon's environment reaches the worker.
             .env_clear()
             .stdin(Stdio::piped())
@@ -146,13 +149,15 @@ impl Engine {
     }
 }
 
-async fn ask(w: &mut Worker, text: &str, speed: f32) -> Answer {
+async fn ask(w: &mut Worker, text: &str, how: &Delivery) -> Answer {
     w.asked += 1;
-    exchange(w, text, speed).await.unwrap_or(Answer::Broken)
+    exchange(w, text, how).await.unwrap_or(Answer::Broken)
 }
 
-async fn exchange(w: &mut Worker, text: &str, speed: f32) -> Option<Answer> {
-    let request = serde_json::json!({ "id": w.asked, "text": text, "speed": speed });
+async fn exchange(w: &mut Worker, text: &str, how: &Delivery) -> Option<Answer> {
+    let request = serde_json::json!({
+        "id": w.asked, "text": text, "speed": how.speed, "speaker": how.speaker, "language": how.language,
+    });
     w.input
         .write_all(format!("{request}\n").as_bytes())
         .await
@@ -197,7 +202,7 @@ impl VoiceEngine for Engine {
                 let installed = self.store.installed(m);
                 let mut item = serde_json::json!({
                     "id": m.id, "name": m.name, "revision": m.revision, "locale": m.locale,
-                    "license": m.license, "bytes": m.bytes(),
+                    "license": m.license, "bytes": m.bytes(), "hosts": m.hosts(),
                     "kind": if m.voice() { "voice" } else { "turn" },
                     "capabilities": m.capabilities,
                     "installed": installed,
@@ -257,7 +262,12 @@ impl VoiceEngine for Engine {
         self.store.remove(id)
     }
 
-    async fn synthesize(&self, id: &str, text: &str, speed: f32) -> Result<(u32, Vec<u8>)> {
+    async fn synthesize(&self, id: &str, text: &str, how: &Delivery) -> Result<(u32, Vec<u8>)> {
+        let mut how = how.clone();
+        // The choice is kept when the owner moves to a voice with fewer speakers.
+        if how.speaker as usize >= self.store.find(id)?.capabilities.speakers.len() {
+            how.speaker = 0;
+        }
         // A caller that gives up while waiting here has started nothing.
         let mut slot = self.worker.clone().lock_owned().await;
         let mut w = self.take(&mut slot, id).await?;
@@ -267,7 +277,7 @@ impl VoiceEngine for Engine {
         // the pipe: the worker returns to the slot only when its stream is in step.
         tokio::spawn(async move {
             let out = {
-                let work = tokio::time::timeout(timeout, ask(&mut w, &text, speed));
+                let work = tokio::time::timeout(timeout, ask(&mut w, &text, &how));
                 tokio::pin!(work);
                 tokio::select! {
                     out = &mut work => Some(out),

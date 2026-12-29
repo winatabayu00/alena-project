@@ -73,6 +73,8 @@ A pause of about 1.5 seconds ends a turn: sooner after a plain "iya", later afte
 
 Without **Talk over the voice to stop it** (Hands-free only), the microphone is shut while a reply plays; press **Interrupt** (⌘.) to stop it. Talking over works only with built-in, USB or Bluetooth sound output; say "stop" or at least two words of your own, "iya" does not interrupt. It stops the voice, not the assistant. The microphone also turns off after 8 seconds without a word (5 minutes in hands-free).
 
+**Voice that speaks** in Settings > Voice changes the voice: the Apple voice, Nina, or one of the 10 voices of Supertonic 3 (5 female, 5 male) after you install it there (129 MB). Supertonic 3 starts speaking later than Nina, because it needs more time per sentence. The choice applies from the next sentence; **Play sample** lets you hear it.
+
 **Style** changes how the assistant words its answers as well as speed and pauses. **Check and repair** beside a model checks its files and downloads them again only if they are damaged.
 
 **Read the answer aloud as it arrives** reads answers to typed messages too. Only one voice plays at a time: a newer answer or the speaker button replaces what is playing. If the local voice fails you see a message; the Apple voice takes over only if you turned on **If the local voice fails, read with the Apple voice**. For a more natural Apple voice, download the Enhanced Indonesian voice in System Settings → Accessibility → Spoken Content → System voice → Manage voices; Alena uses the best one installed. **Diagnostics** in Settings > Voice lists timings only, never what was said.

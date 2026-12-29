@@ -22,6 +22,26 @@ const MAX_REQUESTS: usize = 8;
 const MAX_CANCELLED: usize = 64;
 
 /// The model library and the synthesis worker.
+/// How a piece of text is said.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Delivery {
+    pub speed: f32,
+    /// Position in the model's `speakers`; ignored by a model with one.
+    pub speaker: u32,
+    /// Two letters, for models that must be told.
+    pub language: String,
+}
+
+impl Default for Delivery {
+    fn default() -> Self {
+        Self {
+            speed: 1.0,
+            speaker: 0,
+            language: "id".into(),
+        }
+    }
+}
+
 #[async_trait]
 pub trait VoiceEngine: Send + Sync {
     /// Every model Alena knows, each with `id`, `installed` and its licence.
@@ -33,7 +53,7 @@ pub trait VoiceEngine: Send + Sync {
     async fn cancel(&self, _id: &str) {}
     /// Mono s16le PCM and its sample rate. Dropping the call abandons the request; the audio it
     /// leaves behind never reaches a later one.
-    async fn synthesize(&self, id: &str, text: &str, speed: f32) -> Result<(u32, Vec<u8>)>;
+    async fn synthesize(&self, id: &str, text: &str, how: &Delivery) -> Result<(u32, Vec<u8>)>;
     /// Load the voice before it is needed.
     async fn warm(&self, _id: &str) -> Result<()> {
         Ok(())
@@ -411,12 +431,17 @@ impl App {
                 if let Some(seconds) = config["resources"]["worker_idle_unload_seconds"].as_u64() {
                     engine.idle_after(seconds);
                 }
-                let speed = config["profile"]["rate"].as_f64().unwrap_or(1.0) as f32;
+                let locale = config["locale"].as_str().unwrap_or("id-ID");
+                let how = Delivery {
+                    speed: config["profile"]["rate"].as_f64().unwrap_or(1.0) as f32,
+                    speaker: config["profile"]["tts_speaker"].as_u64().unwrap_or(0) as u32,
+                    language: locale.split('-').next().unwrap_or("id").into(),
+                };
                 let (_entry, stopped) = self.voice_requests.begin(ids)?;
                 let (sample_rate, pcm) = tokio::select! {
                     biased;
                     Ok(()) = stopped => return Err(cancelled()),
-                    out = engine.synthesize(&id, &p.text, speed) => out?,
+                    out = engine.synthesize(&id, &p.text, &how) => out?,
                 };
                 Ok(json!({
                     "sample_rate": sample_rate,
