@@ -29,111 +29,109 @@ final class VoiceSession: ObservableObject {
     @Published private(set) var problem = ""
     /// A turn is being closed: the recogniser is finishing its transcript.
     @Published private(set) var finalizing = false
+    /// A reply is playing that only the button can stop.
+    @Published private(set) var interruptible = false
 
     /// A finished turn. `send` is false when the owner must check the text first.
     var onUtterance: (_ sentence: String, _ send: Bool) -> Void = { _, _ in }
     var mode = Mode.pushToTalk
-    /// The owner allows talking over a reply. Used only where echo cancellation works.
+    /// The owner allows talking over a reply. Used only where the sound output allows it.
     var bargeIn = false
-    /// The longest one turn may run.
+    /// The longest one turn may run, in seconds.
     var longest = 30
+    var tuning = TurnTuning()
     /// Judges pauses; nil leaves the silence rule.
     var turns: (any TurnAnalyzer)?
+    /// How long late words may still arrive after the recogniser was told to finish.
+    var settle = Duration.milliseconds(300)
 
-    private var echoCancelled = false
-    /// Shut while the reply plays and cannot be talked over, so the Mac does not hear itself.
-    private let gate = Gate()
-    private final class Gate: @unchecked Sendable {
-        var open = true
-        /// Microphone audio was thrown away because the recogniser fell behind.
-        var dropped = false
-    }
-    /// A reply is playing that only the button can stop.
-    @Published private(set) var interruptible = false
-    /// Raised by every `stop`, so work left over from an earlier session does nothing.
+    private let makeMicrophone: @MainActor () -> any Microphone
+    private let now: @MainActor () -> Double
+    private let route: @MainActor () -> AudioRoute
+    private let reader: ReadAloud
+
+    /// Raised by every `start` and `stop`, so work left over from an earlier session does nothing.
     private var epoch = 0
-    private var idle: Task<Void, Never>?
-    private var limit: Task<Void, Never>?
-    private var ticking: Task<Void, Never>?
+    private var microphone: (any Microphone)?
+    private var heartbeat: Task<Void, Never>?
     private var watching = false
     private var endpointer = Endpointer()
-    private let ring = AudioRing()
-    private let clock = ContinuousClock.now
+    private var transcript = Transcript()
+    /// One answer at a time from the analyzer.
+    private var analyzing = false
+    private var turnStarted: Double?
+    private var listeningSince = 0.0
+    private var lastWords = 0.0
     private var voiced = 0.0
     private var sustainedAt = -10.0
 
-    private var engine: AVAudioEngine?
-    private var player: AVAudioPlayerNode?
-    private var analyzer: SpeechAnalyzer?
-    private var results: Task<Void, Never>?
-    private var finals = ""
-    private var partial = ""
-    /// Audio up to here has been handed over; a late result for it is not heard twice.
-    private var submitted = CMTime.zero
-    private var transcribed = CMTime.zero
+    init(microphone: @escaping @MainActor () -> any Microphone = { AppleMicrophone() },
+         reader: ReadAloud? = nil,
+         route: @escaping @MainActor () -> AudioRoute = { AudioRoute.current() },
+         now: @escaping @MainActor () -> Double = { ProcessInfo.processInfo.systemUptime }) {
+        (makeMicrophone, self.reader, self.route, self.now) = (microphone, reader ?? .shared, route, now)
+    }
 
     /// No words at all: a single turn ends soon, a hands-free session much later.
-    private var silenceLimit: Duration { mode == .handsFree ? .seconds(300) : .seconds(8) }
-    private var now: Double {
-        let passed = (ContinuousClock.now - clock).components
-        return Double(passed.seconds) + Double(passed.attoseconds) / 1e18
-    }
-
-    private func transcriber() -> DictationTranscriber {
-        DictationTranscriber(
-            locale: Locale(identifier: "id-ID"), contentHints: [], transcriptionOptions: [.punctuation],
-            reportingOptions: [.volatileResults, .frequentFinalization], attributeOptions: [])
-    }
+    private var silenceLimit: Double { mode == .handsFree ? 300 : 8 }
 
     func start() async {
         guard state == .off || state == .needsModel else { return }
+        epoch += 1
+        let mine = epoch
         state = .preparing
         problem = ""
-        let mine = epoch
         // The speaker goes quiet before the microphone opens.
-        ReadAloud.shared.stop()
+        reader.stop()
         if !watching {
             watching = true
             onAudioInterruption { [weak self] in self?.stop() }
         }
-        guard await AVCaptureDevice.requestAccess(for: .audio) else {
-            return fail(L("Allow the microphone for Alena in System Settings → Privacy & Security.", "Izinkan mikrofon untuk Alena di System Settings → Privacy & Security."))
+        let microphone = makeMicrophone()
+        let allowed = await microphone.ask()
+        guard mine == epoch else { return }
+        guard allowed else { return fail(Self.denied) }
+        let installed = await microphone.installed()
+        guard mine == epoch else { return }
+        guard installed else {
+            state = .needsModel
+            return
         }
-        let module = transcriber()
+        self.microphone = microphone
         do {
-            guard await AssetInventory.status(forModules: [module]) >= .installed else {
-                if mine == epoch { state = .needsModel }
-                return
+            try await microphone.open { [weak self] event in
+                if self?.epoch == mine { self?.take(event) }
             }
-            // Cancelled while preparing: the microphone is not opened.
+            // `stop` meanwhile has closed it.
             guard mine == epoch else { return }
-            try await listen(module, mine)
-            guard mine == epoch else { return }
+            (listeningSince, lastWords, endpointer) = (now(), now(), Endpointer(tuning))
             state = .listening
-            ReadAloud.shared.host = host()
-            waitForWords()
-            if mode == .pushToTalk {
-                limit = Task { [weak self, longest] in
-                    try? await Task.sleep(for: .seconds(longest))
-                    guard !Task.isCancelled else { return }
-                    // `finish` cancels the limit, which here would be the task running it.
-                    self?.limit = nil
-                    await self?.finish()
+            VoiceTrace.note("mic_start")
+            reader.host = host(microphone)
+            heartbeat = Task { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(100))
+                    guard !Task.isCancelled, let self else { return }
+                    await self.tick()
                 }
-            } else {
-                watchPauses()
             }
         } catch {
             if mine == epoch { fail(error.localizedDescription) }
         }
     }
 
+    private static var denied: String {
+        L("Allow the microphone for Alena in System Settings → Privacy & Security.", "Izinkan mikrofon untuk Alena di System Settings → Privacy & Security.")
+    }
+
     /// Apple's Indonesian dictation model, fetched only on the owner's click.
     func download() async {
-        state = .preparing
+        guard state == .needsModel else { return }
+        epoch += 1
         let mine = epoch
+        state = .preparing
         do {
-            try await AssetInventory.assetInstallationRequest(supporting: [transcriber()])?.downloadAndInstall()
+            try await makeMicrophone().install()
             // Stopped meanwhile (closed, locked, asleep): the microphone stays shut.
             guard mine == epoch else { return }
             state = .needsModel
@@ -145,20 +143,14 @@ final class VoiceSession: ObservableObject {
 
     func stop() {
         epoch += 1
-        if let player, ReadAloud.shared.host?.player === player { ReadAloud.shared.host = nil }
-        limit?.cancel()
-        idle?.cancel()
-        ticking?.cancel()
-        results?.cancel()
-        engine?.inputNode.removeTap(onBus: 0)
-        engine?.stop()
-        if let analyzer { Task { await analyzer.cancelAndFinishNow() } }
-        (engine, player, analyzer, results, ticking) = (nil, nil, nil, nil, nil)
-        (finals, partial, heard, state, finalizing, interruptible) = ("", "", "", .off, false, false)
-        (submitted, transcribed, endpointer, voiced, sustainedAt) = (.zero, .zero, Endpointer(), 0, -10)
-        gate.open = true
-        gate.dropped = false
-        ring.clear()
+        heartbeat?.cancel()
+        heartbeat = nil
+        if let output = microphone?.speaker?.output, reader.host?.output === output { reader.host = nil }
+        microphone?.close()
+        microphone = nil
+        (state, heard, finalizing, interruptible, analyzing) = (.off, "", false, false, false)
+        (transcript, endpointer, turnStarted) = (Transcript(), Endpointer(tuning), nil)
+        (voiced, sustainedAt) = (0, -10)
     }
 
     private func fail(_ why: String) {
@@ -166,166 +158,98 @@ final class VoiceSession: ObservableObject {
         problem = why
     }
 
-    private func listen(_ module: DictationTranscriber, _ mine: Int) async throws {
-        let engine = AVAudioEngine()
-        let player = AVAudioPlayerNode()
-        let input = engine.inputNode
-        // Echo cancellation, so the Mac does not hear its own voice as an interruption. Without it the
-        // microphone simply closes while a reply plays.
-        echoCancelled = (try? input.setVoiceProcessingEnabled(true)) != nil
-        if echoCancelled {
-            input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
+    private func take(_ event: MicrophoneEvent) {
+        switch event {
+        case .sound(let speech, let seconds):
+            voiced = speech ? voiced + seconds : 0
+            // Long enough to be a person, not a click or a leak of the speaker.
+            if voiced >= route().sustained { sustainedAt = now() }
+            if speech, !reader.audible { endpointer.sound(at: now()) }
+        case .heard(let text, let final, let until):
+            hear(text, final: final, until: until)
+        case .rerouted:
+            VoiceTrace.note("route_changed")
+            // The new output may not allow talking over what is playing.
+            if reader.audible { shield() }
+        case .failed(let why):
+            fail(why)
         }
-        engine.attach(player)
-        engine.connect(player, to: engine.mainMixerNode, format: Self.playback)
+    }
 
-        guard let target = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module]) else {
-            throw CocoaError(.featureUnsupported)
+    private func hear(_ text: String, final: Bool, until: Double) {
+        guard transcript.hear(text, final: final, until: until) else { return }
+        let spoken = !text.trimmingCharacters(in: .whitespaces).isEmpty
+        if reader.audible {
+            // Until it is clearly the owner, this may be the reply coming back.
+            guard spoken, canTalkOver, now() - sustainedAt < 1.5, interrupts(text, over: reader.saying) else { return }
+            VoiceTrace.note("barge_in")
+            // What was heard before is echo; the first words of the interruption are kept.
+            transcript.restart(with: text, final: final)
+            reader.stop()
         }
-        guard mine == epoch else { return }
-        (self.engine, self.player) = (engine, player)
-        // About 10 seconds of the recogniser falling behind; then the oldest audio is dropped.
-        let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream(bufferingPolicy: .bufferingNewest(120))
-        try Self.tap(input, into: continuation, as: target, through: gate, ring: ring) { [weak self] speech, seconds in
-            Task { @MainActor in self?.sound(speech, seconds, mine) }
-        }
-        let analyzer = SpeechAnalyzer(modules: [module])
-        self.analyzer = analyzer
-        results = Task { [weak self] in
-            do {
-                for try await result in module.results {
-                    self?.hear(String(result.text.characters), final: result.isFinal, until: result.range.end, mine)
-                }
-            } catch {
-                if !Task.isCancelled, self?.epoch == mine { self?.fail(error.localizedDescription) }
+        if spoken {
+            lastWords = now()
+            endpointer.sound(at: now(), words: true)
+            if turnStarted == nil {
+                turnStarted = now()
+                VoiceTrace.note("speech_detected")
             }
         }
-        try await analyzer.start(inputSequence: stream)
-        guard mine == epoch else { return }
-        engine.prepare()
-        try engine.start()
-        // A device that appears or vanishes stops the engine: end the turn instead of going deaf.
-        NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self, weak engine] _ in
-            MainActor.assumeIsolated {
-                if let engine, !engine.isRunning, self?.engine === engine {
-                    self?.fail(L("The audio device changed. Start talking again.", "Perangkat audio berubah. Mulai ngobrol lagi."))
-                }
+        heard = transcript.text
+    }
+
+    /// Ten times a second: permission, limits, and in review and hands-free the end of the turn.
+    func tick() async {
+        guard state == .listening, !finalizing, let microphone else { return }
+        guard microphone.allowed else { return fail(Self.denied) }
+        guard !reader.audible else { return }
+        let time = now()
+        if transcript.text.isEmpty {
+            // Waiting for an answer is not silence.
+            if reader.playing != nil { lastWords = time }
+            if time - lastWords >= silenceLimit {
+                fail(L("No speech heard. The microphone is off.", "Tidak ada ucapan. Mikrofon dimatikan."))
             }
+            return
         }
-    }
-
-    nonisolated private static var playback: AVAudioFormat {
-        AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
-    }
-
-    /// Runs on the audio thread: it touches nothing of the session.
-    nonisolated private static func tap(_ input: AVAudioInputNode, into feed: AsyncStream<AnalyzerInput>.Continuation, as target: AVAudioFormat, through gate: Gate, ring: AudioRing, heard: @escaping @Sendable (Bool, Double) -> Void) throws {
-        let natural = input.outputFormat(forBus: 0)
-        // Voice processing can report several channels; only the first carries the cleaned voice.
-        guard let mono = AVAudioFormat(standardFormatWithSampleRate: natural.sampleRate, channels: 1),
-              let narrow = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1),
-              let converter = AVAudioConverter(from: mono, to: target),
-              let downsampler = AVAudioConverter(from: mono, to: narrow) else { throw CocoaError(.featureUnsupported) }
-        converter.primeMethod = .none
-        downsampler.primeMethod = .none
-        var activity = VoiceActivity()
-        input.installTap(onBus: 0, bufferSize: 4096, format: natural) { buffer, _ in
-            guard gate.open, let source = buffer.floatChannelData,
-                  let first = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: buffer.frameLength) else { return }
-            first.frameLength = buffer.frameLength
-            first.floatChannelData![0].update(from: source[0], count: Int(buffer.frameLength))
-            heard(activity.speech(UnsafeBufferPointer(start: source[0], count: Int(buffer.frameLength))),
-                  Double(buffer.frameLength) / natural.sampleRate)
-            if let small = convertAudio(first, with: downsampler, to: narrow) {
-                ring.append(UnsafeBufferPointer(start: small.floatChannelData![0], count: Int(small.frameLength)))
-            }
-            if let converted = convertAudio(first, with: converter, to: target),
-               case .dropped = feed.yield(AnalyzerInput(buffer: converted)) {
-                gate.dropped = true
-            }
+        if mode == .pushToTalk {
+            if time - listeningSince >= Double(longest) { await finish() }
+            return
         }
-    }
-
-    private func sound(_ speech: Bool, _ seconds: Double, _ mine: Int) {
-        guard mine == epoch else { return }
-        voiced = speech ? voiced + seconds : 0
-        // Long enough to be a person, not a click or a leak of the speaker.
-        if voiced >= 0.2 { sustainedAt = now }
-        if speech { endpointer.sound(at: now) }
-    }
-
-    /// Ends listening when nothing is said at all.
-    private func waitForWords() {
-        idle?.cancel()
-        idle = Task { [weak self, silenceLimit] in
-            try? await Task.sleep(for: silenceLimit)
-            guard !Task.isCancelled else { return }
-            self?.fail(L("No speech heard. The microphone is off.", "Tidak ada ucapan. Mikrofon dimatikan."))
-        }
-    }
-
-    private func hear(_ text: String, final: Bool, until: CMTime, _ mine: Int) {
-        guard mine == epoch, until > submitted else { return }
-        transcribed = max(transcribed, until)
-        let words = !text.trimmingCharacters(in: .whitespaces).isEmpty
-        if words {
-            waitForWords()
-            endpointer.sound(at: now, words: true)
-            if turnStarted == nil { turnStarted = now }
-        }
-        if final {
-            finals += text
-            partial = ""
-        } else {
-            partial = text
-            // A stray sound makes a letter or two; a word after sustained sound is the owner talking.
-            if text.trimmingCharacters(in: .whitespaces).count >= 3, now - sustainedAt < 1.5,
-               ReadAloud.shared.playing != nil, canTalkOver {
-                VoiceTrace.note("barge_in")
-                ReadAloud.shared.stop()
-            }
-        }
-        heard = (finals + partial).trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private var turnStarted: Double?
-
-    /// Review and hands-free: looks for the end of the turn ten times a second.
-    private func watchPauses() {
-        ticking = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(100))
-                await self?.tick()
-            }
-        }
-    }
-
-    private func tick() async {
-        guard state == .listening, !finalizing, !heard.isEmpty else { return }
         // Talk that never pauses, or a television, is still closed after the longest turn.
-        let overlong = turnStarted.map { now - $0 >= Double(longest) } == true
-        switch endpointer.tick(at: now, analyzing: turns != nil) {
+        let overlong = turnStarted.map { time - $0 >= Double(longest) } == true
+        switch endpointer.tick(at: time, analyzing: turns != nil, cue: turnCue(transcript.text)) {
         case .analyze(let pause):
-            let (turns, samples, mine, began) = (turns, ring.latest(), epoch, ContinuousClock.now)
-            Task { [weak self] in
-                let probability = await turns?.completion(samples)
-                VoiceTrace.note("turn_analysis", since: began)
-                if self?.epoch == mine { self?.endpointer.verdict(probability, pause: pause) }
-            }
+            VoiceTrace.note("endpoint_candidate")
+            analyze(pause, microphone.latest())
             if overlong { await close(cut: true) }
         case .end:
+            VoiceTrace.note("endpoint_decision", Int((time - endpointer.lastSound) * 1000))
             await close(cut: false)
         case .wait:
             if overlong { await close(cut: true) }
         }
     }
 
-    /// Ends a turn the pauses (or the length limit) decided. A turn that was cut off, or that lost
-    /// audio, is never sent unchecked.
+    private func analyze(_ pause: Int, _ samples: [Float]) {
+        // Still busy with an earlier pause: the silence rule decides this one.
+        guard !analyzing, let turns else { return endpointer.verdict(nil, pause: pause) }
+        analyzing = true
+        let (mine, began) = (epoch, ContinuousClock.now)
+        Task { [weak self] in
+            let probability = await turns.completion(samples)
+            guard let self, epoch == mine else { return }
+            analyzing = false
+            VoiceTrace.note("turn_analysis", since: began)
+            endpointer.verdict(probability, pause: pause)
+        }
+    }
+
+    /// Ends a turn the pauses (or the length limit) decided. A turn that was cut off, sounds
+    /// unfinished or lost audio is never sent unchecked.
     private func close(cut: Bool) async {
         let mine = epoch
-        let send = mode == .handsFree && !cut
-        await flush(send: send)
+        await flush(send: mode == .handsFree && !cut)
         // Review closes the microphone; hands-free listens for the next turn.
         if mine == epoch, mode == .review { stop() }
     }
@@ -333,7 +257,6 @@ final class VoiceSession: ObservableObject {
     /// Ends a push-to-talk turn: hand over what was heard and close the microphone.
     func finish() async {
         guard state == .listening, !finalizing else { return }
-        limit?.cancel()
         let mine = epoch
         await flush(send: false)
         if mine == epoch { stop() }
@@ -341,44 +264,71 @@ final class VoiceSession: ObservableObject {
 
     /// Hands the turn over exactly once.
     private func flush(send: Bool) async {
-        guard !finalizing else { return }
+        guard !finalizing, let microphone else { return }
         finalizing = true
         let (mine, began) = (epoch, ContinuousClock.now)
         // Without this the recogniser repeats the sentence as final seconds later.
-        try? await analyzer?.finalize(through: nil)
-        try? await Task.sleep(for: .milliseconds(300))
+        await bounded(.seconds(3)) { await microphone.finalize() }
+        try? await Task.sleep(for: settle)
         guard mine == epoch else { return }
         finalizing = false
-        VoiceTrace.note("finalize", since: began)
-        let sentence = heard
-        (finals, partial, heard) = ("", "", "")
-        (submitted, turnStarted, endpointer) = (transcribed, nil, Endpointer())
-        ring.clear()
-        let lost = gate.dropped
-        gate.dropped = false
+        VoiceTrace.note("stt_finalized", since: began)
+        let sentence = transcript.take()
+        (heard, turnStarted, lastWords) = ("", nil, now())
+        // A new count, so an answer about the old turn cannot match a pause of the new one.
+        analyzing = false
+        endpointer = endpointer.next()
+        microphone.forget()
+        let lost = microphone.lostAudio()
+        let unfinished = turnCue(sentence) == .dangling
         if lost {
             VoiceTrace.note("mic_overflow")
             problem = L("Some audio was lost; check the text.", "Sebagian audio hilang; periksa teksnya.")
+        } else if send, unfinished {
+            problem = L("That sounded unfinished; check the text.", "Kalimatnya terdengar belum selesai; periksa teksnya.")
+        } else {
+            problem = ""
         }
-        if !sentence.isEmpty { onUtterance(sentence, send && !lost) }
+        if !sentence.isEmpty { onUtterance(sentence, send && !lost && !unfinished) }
     }
 
-    private var canTalkOver: Bool { bargeIn && echoCancelled && routeAllowsBargeIn(outputTransport()) }
+    private var canTalkOver: Bool { bargeIn && microphone?.asksToCancelEcho == true && route().allowsBargeIn }
+
+    /// While a reply is heard: mute the microphone unless the owner may talk over it.
+    private func shield() {
+        microphone?.mute(!canTalkOver)
+        interruptible = !canTalkOver
+    }
 
     /// Replies play through the microphone's engine, so they can be cancelled out of it.
-    private func host() -> SpeechHost? {
-        guard let player else { return nil }
-        return SpeechHost(player: player, format: Self.playback) { [weak self] in
-            guard let self else { return }
-            idle?.cancel()
-            if !canTalkOver {
-                (gate.open, interruptible) = (false, true)
-            }
+    private func host(_ microphone: any Microphone) -> SpeechHost? {
+        guard let speaker = microphone.speaker else { return nil }
+        return SpeechHost(output: speaker.output, format: speaker.format) { [weak self] in
+            self?.shield()
         } ended: { [weak self] in
             guard let self else { return }
-            (gate.open, interruptible) = (true, false)
-            if state == .listening { waitForWords() }
+            microphone.mute(false)
+            (interruptible, lastWords) = (false, now())
+            // Echo of the reply is dropped; the start of an interruption is not.
+            if !interrupts(transcript.text, over: reader.saying) {
+                _ = transcript.take()
+                heard = ""
+            }
         }
+    }
+}
+
+/// Waits for `work`, but no longer than `limit`; it may still finish later on its own.
+@MainActor private func bounded(_ limit: Duration, _ work: @escaping @MainActor () async -> Void) async {
+    let waiting = Box<CheckedContinuation<Void, Never>?>(nil)
+    func done() {
+        waiting.v?.resume()
+        waiting.v = nil
+    }
+    await withCheckedContinuation { continuation in
+        waiting.v = continuation
+        Task { await work(); done() }
+        Task { try? await Task.sleep(for: limit); done() }
     }
 }
 
@@ -408,7 +358,7 @@ struct VoiceBar: View {
                 .tint(.red)
                 if voice.mode != .handsFree { Button(L("Cancel", "Batal")) { voice.stop() } }
                 if voice.interruptible {
-                    Button(L("Interrupt", "Potong"), systemImage: "hand.raised") { ReadAloud.shared.stop() }
+                    Button(L("Interrupt", "Potong"), systemImage: "hand.raised") { reader.stop() }
                         .keyboardShortcut(".", modifiers: .command)
                 }
                 Text(verbatim: voice.finalizing ? L("Preparing the transcript…", "Menyiapkan transkrip…")
@@ -442,24 +392,29 @@ struct VoicePanel: View {
     /// News about the Claude chat, read out as it arrives.
     var report = ""
     var startNow = false
-    /// Cancels a message that has not been answered yet.
-    let cancel: (String) async -> Void
+    /// Cancels a message that has not been answered yet; false when it was too late.
+    let cancel: (String) async -> Bool
     let send: (String) -> Void
     /// Push-to-talk text, for the owner to check and send.
     let draft: (String) -> Void
 
     @StateObject private var voice = VoiceSession()
-    /// Message ids that existed when the owner last spoke; nil when no answer is awaited.
-    @StateObject private var before = Box<Set<String>?>(nil)
-    /// Steps are spoken no more often than this allows, so one sentence can finish.
-    @StateObject private var spokeStep = Box(Date.distantPast)
+    /// The messages as they are now, for a sentence that finishes later.
+    @StateObject private var latest = Box<[Message]>([])
     /// The loaded turn model, kept between sessions.
     @StateObject private var smartTurn = Box<SmartTurn?>(nil)
 
     var body: some View {
         VoiceBar(voice: voice)
-            .onChange(of: messages.map { "\($0.id) \($0.status) \($0.steps?.count ?? 0)" }) { answer() }
-            .onChange(of: voice.state) { bind() }
+            .onChange(of: messages.map { "\($0.id) \($0.status) \($0.steps?.count ?? 0) \($0.partial != nil)" }, initial: true) { latest.v = messages }
+            // Another conversation: what is being said belongs to the old one. A first message only
+            // gives this one its id.
+            .onChange(of: conversation) { old, _ in if !old.isEmpty { voice.stop() } }
+            .onChange(of: voice.state) {
+                bind()
+                // Loading the voice takes most of a second, so it starts before the first answer.
+                if voice.state == .listening { Task { _ = await store.peek("voice.warm", [:]) } }
+            }
             .task(id: "\(store.revision) \(voice.state == .listening)") { await configure() }
             .onChange(of: report) { say([report]) }
             .onDisappear { voice.stop() }
@@ -472,6 +427,7 @@ struct VoicePanel: View {
         // A change of how turns end applies from the next session, never mid-turn.
         if voice.state != .listening {
             voice.mode = settings?.autoSubmit == true ? .handsFree : settings?.mode == "review" ? .review : .pushToTalk
+            voice.tuning = TurnTuning(settings?.interaction["turn_tuning"] as? [String: Any])
             voice.longest = (settings?.config["resources"] as? [String: Any])?["max_utterance_seconds"] as? Int ?? 30
         }
         voice.bargeIn = settings?.bargeIn == true
@@ -493,42 +449,21 @@ struct VoicePanel: View {
             guard send_ else { return draft(sentence) }
             Task {
                 var said = sentence
-                // Talking again before the answer: both sentences go as one question.
-                if let waiting = messages.last, waiting.senderKind == "owner", ["queued", "claimed"].contains(waiting.status) {
-                    await cancel(waiting.id)
+                // Talking again before anything was answered or done: both sentences go as one question.
+                // Once the assistant has begun, asking again could repeat what it already did.
+                if let waiting = latest.v.last, waiting.senderKind == "owner", ["queued", "claimed"].contains(waiting.status),
+                   waiting.steps?.isEmpty != false, waiting.partial == nil, await cancel(waiting.id) {
                     said = waiting.content + " " + sentence
                 }
-                before.v = Set(messages.map(\.id))
                 send(said)
             }
         }
     }
 
-    /// One speech rule for answers, failures, news and steps: the newest replaces what is playing,
-    /// and nothing is said unless voice mode is listening.
+    /// News is said only while voice mode is listening. Answers are read by `ReadAloud.follow`.
     private func say(_ segments: [String]) {
         let segments = segments.filter { !$0.isEmpty }
         guard voice.state == .listening, !segments.isEmpty else { return }
         ReadAloud.shared.say(store, segments)
-    }
-
-    private func answer() {
-        guard let seen = before.v, let last = messages.last, !seen.contains(last.id) else { return }
-        if last.senderKind != "owner" {
-            before.v = nil
-            // The daemon's spoken form of the reply; the plain text if it cannot be asked.
-            Task {
-                let segments = await speechSegments(store, conversation: conversation, message: last.id)
-                say(segments.isEmpty ? [speakable(last.content)] : segments)
-            }
-        } else if let error = last.error {
-            before.v = nil
-            say([L("That failed. ", "Gagal. ") + error])
-        } else if let step = last.steps?.last, ReadAloud.shared.playing == nil, Date().timeIntervalSince(spokeStep.v) > 4 {
-            // A step is only worth hearing in silence: it never cuts or follows other speech.
-            spokeStep.v = Date()
-            // Only the file name is said; the full path stays on screen.
-            say([describe(AssistantStep(tool: step.tool, target: String(step.target.split(separator: "/").last ?? "")))])
-        }
     }
 }

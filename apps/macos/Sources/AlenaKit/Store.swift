@@ -116,6 +116,11 @@ public final class AppStore: ObservableObject {
         return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     }
 
+    /// The reply as it came, for one too big to read on the main thread. The caller shows the error.
+    public func data(_ method: String, _ params: [String: Any]) async throws -> Data {
+        try await rpc.call(method, params)
+    }
+
     /// Returns true only after the daemon acknowledged the write.
     @discardableResult
     public func send(_ method: String, _ params: [String: Any] = [:]) async -> Bool {

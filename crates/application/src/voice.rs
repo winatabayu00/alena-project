@@ -355,7 +355,7 @@ impl App {
                 let p: Speak = params(p)?;
                 let config = self.voice_config(actor).await?;
                 // While a reply is being written, the owner message it answers stands for it.
-                let partial = self.partials.step(&p.message_id);
+                let partial = self.partials.get(&p.message_id);
                 let senders = match partial {
                     Some(_) => "('owner')",
                     None => "('assistant','agent')",
@@ -375,13 +375,10 @@ impl App {
                     .await?
                 };
                 let locale = config["locale"].as_str().unwrap_or("id-ID");
-                let (step, segments) = match &partial {
+                let segments = match &partial {
                     // Only pieces that later text cannot change.
-                    Some((step, text)) => (json!(step), crate::spoken::settled(text, locale)),
-                    None => (
-                        Value::Null,
-                        crate::spoken::speech(content.s("content"), locale),
-                    ),
+                    Some(text) => crate::spoken::settled(text, locale),
+                    None => crate::spoken::speech(content.s("content"), locale),
                 };
                 let base = config["profile"]["pause_ms"].as_u64().unwrap_or(180);
                 let preset = config["profile"]["preset"].as_str().unwrap_or_default();
@@ -393,7 +390,6 @@ impl App {
                     "segments": texts,
                     "pauses": pauses,
                     "pause_ms": base,
-                    "step": step,
                     "final": partial.is_none(),
                 }))
             }

@@ -8,28 +8,19 @@ const MAX_BYTES: usize = 16_000;
 
 /// Owner message id to the raw text so far.
 #[derive(Default, Clone)]
-pub(crate) struct Partials(Arc<Mutex<HashMap<String, Partial>>>);
-
-#[derive(Default)]
-struct Partial {
-    /// Which model step is writing; the text of an earlier step is not the start of this one.
-    step: u64,
-    text: String,
-}
+pub(crate) struct Partials(Arc<Mutex<HashMap<String, String>>>);
 
 impl Partials {
     /// A new model step starts: what the last one said was a preamble, not the reply.
     pub fn restart(&self, id: &str) {
         let mut all = self.0.lock().unwrap();
-        let partial = all.entry(id.into()).or_default();
-        partial.step += 1;
-        partial.text.clear();
+        all.entry(id.into()).or_default().clear();
     }
 
     pub fn sink(&self, id: &str) -> Sink {
         let (all, id) = (self.0.clone(), id.to_string());
         Arc::new(move |delta| {
-            if let Some(Partial { text, .. }) = all.lock().unwrap().get_mut(&id) {
+            if let Some(text) = all.lock().unwrap().get_mut(&id) {
                 if text.len() + delta.len() <= MAX_BYTES {
                     text.push_str(delta);
                 }
@@ -39,15 +30,9 @@ impl Partials {
 
     /// Only whole phrases, redacted: half a secret would not be recognised.
     pub fn get(&self, id: &str) -> Option<String> {
-        self.step(id).map(|(_, text)| text)
-    }
-
-    /// The same with the number of the step that wrote it.
-    pub fn step(&self, id: &str) -> Option<(u64, String)> {
         let all = self.0.lock().unwrap();
-        let partial = all.get(id)?;
-        let text = finished(&partial.text);
-        (!text.is_empty()).then(|| (partial.step, alena_domain::redact(text)))
+        let text = finished(all.get(id)?);
+        (!text.is_empty()).then(|| alena_domain::redact(text))
     }
 
     pub fn remove(&self, id: &str) {

@@ -221,7 +221,6 @@ async fn a_reply_can_be_read_while_it_is_being_written() {
     assert_eq!(early["final"], false);
     let segments = early["segments"].as_array().unwrap();
     assert!(!segments.is_empty() && segments.len() == early["pauses"].as_array().unwrap().len());
-    assert_eq!(early["step"], 1);
     // The owner's style reaches the model as a word, never as instructions.
     let system = h.model.lock().unwrap().prompts[0].0.clone();
     assert!(system.contains("\n- voice_style: friendly"));
