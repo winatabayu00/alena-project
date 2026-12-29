@@ -30,7 +30,16 @@
         "mic_mode":{"enum":["off","push_to_talk","review","hands_free"]},
         "handsfree_auto_submit":{"type":"boolean"},
         "barge_in":{"type":"boolean"},
-        "smart_turn":{"type":"boolean"}
+        "smart_turn":{"type":"boolean"},
+        "turn_tuning":{
+          "type":"object","additionalProperties":false,
+          "description":"Calibration of the end of a turn. Optional and not in Settings; the app's defaults are proposals, not measured on Indonesian speech.",
+          "properties":{
+            "candidate_ms":{"type":"integer","minimum":200,"maximum":1000},
+            "silence_ms":{"type":"integer","minimum":500,"maximum":4000},
+            "grace_ms":{"type":"integer","minimum":1000,"maximum":8000}
+          }
+        }
       },
       "allOf":[{"if":{"properties":{"mic_mode":{"const":"hands_free"}},"required":["mic_mode"]},"else":{"properties":{"handsfree_auto_submit":{"const":false},"barge_in":{"const":false}}}}]
     },

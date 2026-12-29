@@ -10,6 +10,8 @@ const MAX_LINE: u64 = 16 * 1024;
 
 #[derive(serde::Deserialize)]
 struct Request {
+    /// Echoed, so the daemon knows which request an answer belongs to.
+    id: u64,
     text: String,
     speed: f32,
 }
@@ -53,10 +55,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             speed: request.speed.clamp(0.7, 1.3),
             ..Default::default()
         };
-        let audio =
-            tts.generate_with_config(&request.text, &settings, None::<fn(&[f32], f32) -> bool>);
+        // A NUL would end the program inside the binding.
+        let text = request.text.replace('\0', " ");
+        let audio = tts.generate_with_config(&text, &settings, None::<fn(&[f32], f32) -> bool>);
         let Some(audio) = audio else {
-            writeln!(out, "{}", serde_json::json!({"error": "synthesis failed"}))?;
+            writeln!(
+                out,
+                "{}",
+                serde_json::json!({"id": request.id, "error": "synthesis failed"})
+            )?;
             out.flush()?;
             continue;
         };
@@ -65,7 +72,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .iter()
             .flat_map(|s| ((s.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes())
             .collect();
-        let header = serde_json::json!({"sample_rate": audio.sample_rate(), "bytes": pcm.len()});
+        let header = serde_json::json!({"id": request.id, "sample_rate": audio.sample_rate(), "bytes": pcm.len()});
         writeln!(out, "{header}")?;
         out.write_all(&pcm)?;
         out.flush()?;

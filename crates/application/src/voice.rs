@@ -8,11 +8,18 @@ use async_trait::async_trait;
 use base64::Engine as _;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::{HashMap, VecDeque};
+use std::sync::Mutex;
+use tokio::sync::oneshot;
 
 const SCHEMA: &str = include_str!("../../../contracts/voice-config.schema.json");
 const DEFAULT: &str = include_str!("../../../contracts/voice-config.example.json");
 /// One spoken segment, or the sample typed in Settings.
 const MAX_TEXT: usize = 400;
+/// Synthesis requests running or waiting for the worker. The app sends one at a time.
+const MAX_REQUESTS: usize = 8;
+/// Cancelled ids remembered, for a request that arrives after its cancellation.
+const MAX_CANCELLED: usize = 64;
 
 /// The model library and the synthesis worker.
 #[async_trait]
@@ -24,10 +31,98 @@ pub trait VoiceEngine: Send + Sync {
     async fn remove(&self, id: &str) -> Result<()>;
     /// Stop a running download of this model; nothing installed is touched.
     async fn cancel(&self, _id: &str) {}
-    /// Mono s16le PCM and its sample rate.
+    /// Mono s16le PCM and its sample rate. Dropping the call abandons the request; the audio it
+    /// leaves behind never reaches a later one.
     async fn synthesize(&self, id: &str, text: &str, speed: f32) -> Result<(u32, Vec<u8>)>;
+    /// Load the voice before it is needed.
+    async fn warm(&self, _id: &str) -> Result<()> {
+        Ok(())
+    }
+    /// How long an unused worker stays loaded.
+    fn idle_after(&self, _seconds: u64) {}
+    /// Counts of worker starts, cancelled requests and failures, for diagnosis.
+    fn status(&self) -> Value {
+        json!({})
+    }
     /// Unload an idle worker.
     async fn tick(&self) {}
+}
+
+/// Synthesis requests that can still be cancelled. Ids are chosen by the app: one per request, and
+/// one per utterance shared by all its requests.
+#[derive(Default)]
+pub(crate) struct Requests(Mutex<Open>);
+
+#[derive(Default)]
+struct Open {
+    next: u64,
+    running: HashMap<u64, (Vec<String>, oneshot::Sender<()>)>,
+    cancelled: VecDeque<String>,
+}
+
+/// Takes the request off the list however it ends.
+struct Entry<'a>(&'a Requests, u64);
+
+impl Drop for Entry<'_> {
+    fn drop(&mut self) {
+        self.0.open().running.remove(&self.1);
+    }
+}
+
+fn cancelled() -> AppError {
+    AppError::new(
+        Code::AdapterUnavailable,
+        "VOICE_CANCELLED: the speech was cancelled",
+    )
+}
+
+impl Requests {
+    fn open(&self) -> std::sync::MutexGuard<'_, Open> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn begin(&self, ids: Vec<String>) -> Result<(Entry<'_>, oneshot::Receiver<()>)> {
+        let mut open = self.open();
+        if ids.iter().any(|id| open.cancelled.contains(id)) {
+            return Err(cancelled());
+        }
+        if open.running.len() >= MAX_REQUESTS {
+            return Err(AppError::new(
+                Code::RateLimit,
+                "VOICE_BUSY: too much speech is waiting",
+            ));
+        }
+        let (stop, stopped) = oneshot::channel();
+        let key = open.next;
+        open.next += 1;
+        open.running.insert(key, (ids, stop));
+        Ok((Entry(self, key), stopped))
+    }
+
+    /// Returns how many requests were stopped.
+    fn cancel(&self, id: &str) -> usize {
+        let mut open = self.open();
+        if !open.cancelled.iter().any(|c| c == id) {
+            open.cancelled.push_back(id.into());
+            if open.cancelled.len() > MAX_CANCELLED {
+                open.cancelled.pop_front();
+            }
+        }
+        let keys: Vec<u64> = open
+            .running
+            .iter()
+            .filter(|(_, (ids, _))| ids.iter().any(|i| i == id))
+            .map(|(key, _)| *key)
+            .collect();
+        for key in &keys {
+            if let Some((_, stop)) = open.running.remove(key) {
+                let _ = stop.send(());
+            }
+        }
+        keys.len()
+    }
 }
 
 fn check(config: &Value) -> Result<()> {
@@ -138,6 +233,49 @@ struct Speak {
 struct Synthesize {
     text: String,
     model_id: Option<String>,
+    request_id: Option<String>,
+    utterance_id: Option<String>,
+}
+
+/// One request, or everything an utterance still has in work.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Cancel {
+    request_id: Option<String>,
+    utterance_id: Option<String>,
+}
+
+fn ids(request: Option<String>, utterance: Option<String>) -> Result<Vec<String>> {
+    // Prefixed, so a request and an utterance with the same id stay apart.
+    let all = [("r:", request), ("u:", utterance)];
+    all.into_iter()
+        .filter_map(|(kind, id)| Some((kind, id?)))
+        .map(|(kind, id)| {
+            let fits = (1..=64).contains(&id.len())
+                && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+            fits.then(|| format!("{kind}{id}"))
+                .ok_or_else(|| AppError::bad("invalid speech id"))
+        })
+        .collect()
+}
+
+/// The voice the owner chose, while the local voice is on.
+fn chosen(config: &Value) -> Result<String> {
+    if config["enabled"] != json!(true) {
+        return Err(AppError::new(
+            Code::RequiresUserAction,
+            "VOICE_DISABLED: turn the voice on in Settings",
+        ));
+    }
+    config["profile"]["tts_model_id"]
+        .as_str()
+        .map(str::to_string)
+        .ok_or_else(|| {
+            AppError::new(
+                Code::RequiresUserAction,
+                "VOICE_MODEL_MISSING: choose a voice in Settings",
+            )
+        })
 }
 
 impl App {
@@ -203,18 +341,21 @@ impl App {
                     .iter()
                     .find(|m| m["id"] == config["profile"]["tts_model_id"])
                 {
-                    for name in ["rate", "emotion", "pitch", "streaming"] {
-                        tts[name] = model["capabilities"][name].clone();
+                    for (name, value) in model["capabilities"].as_object().into_iter().flatten() {
+                        tts[name] = value.clone();
                     }
                 }
-                Ok(json!({ "version": 1, "local_only": true, "tts": tts }))
+                Ok(json!({
+                    "version": 1, "local_only": true, "tts": tts,
+                    "worker": self.engine()?.status(),
+                }))
             }
             // The reply is looked up here, so only a committed, visible answer can be read.
             "voice.speak" => {
                 let p: Speak = params(p)?;
                 let config = self.voice_config(actor).await?;
                 // While a reply is being written, the owner message it answers stands for it.
-                let partial = self.partials.get(&p.message_id);
+                let partial = self.partials.step(&p.message_id);
                 let senders = match partial {
                     Some(_) => "('owner')",
                     None => "('assistant','agent')",
@@ -234,12 +375,26 @@ impl App {
                     .await?
                 };
                 let locale = config["locale"].as_str().unwrap_or("id-ID");
-                let done = partial.is_none();
-                let text = partial.unwrap_or_else(|| content.s("content").to_string());
+                let (step, segments) = match &partial {
+                    // Only pieces that later text cannot change.
+                    Some((step, text)) => (json!(step), crate::spoken::settled(text, locale)),
+                    None => (
+                        Value::Null,
+                        crate::spoken::speech(content.s("content"), locale),
+                    ),
+                };
+                let base = config["profile"]["pause_ms"].as_u64().unwrap_or(180);
+                let preset = config["profile"]["preset"].as_str().unwrap_or_default();
+                let (texts, pauses): (Vec<_>, Vec<_>) = segments
+                    .into_iter()
+                    .map(|s| (s.text, s.pause.millis(base, preset)))
+                    .unzip();
                 Ok(json!({
-                    "segments": crate::spoken::speech(&text, locale),
-                    "pause_ms": config["profile"]["pause_ms"],
-                    "final": done,
+                    "segments": texts,
+                    "pauses": pauses,
+                    "pause_ms": base,
+                    "step": step,
+                    "final": partial.is_none(),
                 }))
             }
             "voice.synthesize" => {
@@ -247,31 +402,40 @@ impl App {
                 if p.text.trim().is_empty() || p.text.chars().count() > MAX_TEXT {
                     return Err(AppError::bad("text must be 1 to 400 characters"));
                 }
+                let ids = ids(p.request_id, p.utterance_id)?;
                 let config = self.voice_config(actor).await?;
-                if config["enabled"] != json!(true) {
-                    return Err(AppError::new(
-                        Code::RequiresUserAction,
-                        "VOICE_DISABLED: turn the voice on in Settings",
-                    ));
+                let voice = chosen(&config)?;
+                let id = p.model_id.unwrap_or(voice);
+                let engine = self.engine()?;
+                if let Some(seconds) = config["resources"]["worker_idle_unload_seconds"].as_u64() {
+                    engine.idle_after(seconds);
                 }
-                let id = match p.model_id {
-                    Some(id) => id,
-                    None => config["profile"]["tts_model_id"]
-                        .as_str()
-                        .ok_or_else(|| {
-                            AppError::new(
-                                Code::RequiresUserAction,
-                                "VOICE_MODEL_MISSING: choose a voice in Settings",
-                            )
-                        })?
-                        .into(),
-                };
                 let speed = config["profile"]["rate"].as_f64().unwrap_or(1.0) as f32;
-                let (sample_rate, pcm) = self.engine()?.synthesize(&id, &p.text, speed).await?;
+                let (_entry, stopped) = self.voice_requests.begin(ids)?;
+                let (sample_rate, pcm) = tokio::select! {
+                    biased;
+                    Ok(()) = stopped => return Err(cancelled()),
+                    out = engine.synthesize(&id, &p.text, speed) => out?,
+                };
                 Ok(json!({
                     "sample_rate": sample_rate,
                     "pcm": base64::engine::general_purpose::STANDARD.encode(pcm),
                 }))
+            }
+            "voice.cancel" => {
+                let p: Cancel = params(p)?;
+                let ids = ids(p.request_id, p.utterance_id)?;
+                if ids.is_empty() {
+                    return Err(AppError::bad("name a request or an utterance"));
+                }
+                let stopped: usize = ids.iter().map(|id| self.voice_requests.cancel(id)).sum();
+                Ok(json!({ "stopped": stopped }))
+            }
+            "voice.warm" => {
+                let config = self.voice_config(actor).await?;
+                let id = chosen(&config)?;
+                self.engine()?.warm(&id).await?;
+                Ok(json!({ "model_id": id }))
             }
             _ => Err(AppError::new(
                 Code::UnsupportedCapability,

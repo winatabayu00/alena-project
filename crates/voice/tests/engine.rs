@@ -83,8 +83,10 @@ fn engine(s: &Setup, body: &str) -> Engine {
     Engine::with(store, script(&s.dir, body), Duration::from_secs(2))
 }
 
-const GOOD: &str =
-    r#"while read -r line; do echo '{"sample_rate":22050,"bytes":4}'; printf 'abcd'; done"#;
+/// `id` of the request in `$line`; keys are sorted, so it comes first.
+const ID: &str = r#"id=${line#*:}; id=${id%%,*}"#;
+
+const GOOD: &str = r#"while read -r line; do id=${line#*:}; id=${id%%,*}; echo "{\"id\":$id,\"sample_rate\":22050,\"bytes\":4}"; printf 'abcd'; done"#;
 
 #[tokio::test]
 async fn installs_verified_files_and_speaks() {
@@ -141,8 +143,21 @@ async fn a_crashing_hanging_or_oversized_worker_is_contained() {
         ("exit 1", "VOICE_ENGINE_CRASHED"),
         ("read -r a; read -r b", "VOICE_TIMEOUT"),
         (
-            r#"read -r a; echo '{"sample_rate":22050,"bytes":999999999}'"#,
+            r#"read -r a; echo '{"id":1,"sample_rate":22050,"bytes":999999999}'"#,
             "VOICE_ENGINE_CRASHED",
+        ),
+        // An answer to another request, half a sample, and no sound at all.
+        (
+            r#"read -r a; echo '{"id":7,"sample_rate":22050,"bytes":4}'; printf 'abcd'"#,
+            "VOICE_ENGINE_CRASHED",
+        ),
+        (
+            r#"read -r a; echo '{"id":1,"sample_rate":22050,"bytes":3}'; printf 'abc'"#,
+            "VOICE_ENGINE_CRASHED",
+        ),
+        (
+            r#"read -r a; echo '{"id":1,"sample_rate":22050,"bytes":0}'; read -r b"#,
+            "VOICE_SYNTHESIS_FAILED",
         ),
     ] {
         let e = engine(&s, body);
@@ -156,8 +171,8 @@ async fn a_cancelled_request_never_hands_its_audio_to_the_next() {
     let s = setup();
     // The first worker answers late; a worker started afterwards answers at once with other bytes.
     let body = format!(
-        "if [ ! -e {flag} ]; then : > {flag}; read -r a; /bin/sleep 1; echo '{{\"sample_rate\":22050,\"bytes\":4}}'; printf 'old!'; fi\n\
-         while read -r line; do echo '{{\"sample_rate\":22050,\"bytes\":4}}'; printf 'new!'; done",
+        "if [ ! -e {flag} ]; then : > {flag}; read -r a; /bin/sleep 2; echo '{{\"id\":1,\"sample_rate\":22050,\"bytes\":4}}'; printf 'old!'; fi\n\
+         while read -r line; do {ID}; echo \"{{\\\"id\\\":$id,\\\"sample_rate\\\":22050,\\\"bytes\\\":4}}\"; printf 'new!'; done",
         flag = s.dir.join("seen").display()
     );
     let e = engine(&s, &body);
@@ -175,6 +190,72 @@ async fn a_cancelled_request_never_hands_its_audio_to_the_next() {
     }
     let (_, pcm) = e.synthesize("fake", "dua", 1.0).await.unwrap();
     assert_eq!(pcm, b"new!");
+    // Too slow to wait for, so that worker was killed and a second one started.
+    let status = e.status();
+    assert_eq!(
+        (&status["cancelled"], &status["killed"], &status["starts"]),
+        (&1.into(), &1.into(), &2.into())
+    );
+}
+
+#[tokio::test]
+async fn a_quickly_finished_cancelled_request_keeps_the_loaded_worker() {
+    let s = setup();
+    let body = format!(
+        "while read -r line; do {ID}; : > {flag}; /bin/sleep 0.3; echo \"{{\\\"id\\\":$id,\\\"sample_rate\\\":22050,\\\"bytes\\\":4}}\"; printf \"n%03d\" $id; done",
+        flag = s.dir.join("seen").display()
+    );
+    let e = engine(&s, &body);
+    e.prepare("fake", Some(&s.from)).await.unwrap();
+    e.warm("fake").await.unwrap();
+    let asked = async {
+        while !s.dir.join("seen").exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::select! {
+        out = e.synthesize("fake", "satu", 1.0) => panic!("answered before the cancel: {out:?}"),
+        () = asked => {}
+    }
+    let (_, pcm) = e.synthesize("fake", "dua", 1.0).await.unwrap();
+    assert_eq!(pcm, b"n002");
+    let status = e.status();
+    assert_eq!(
+        (&status["cancelled"], &status["killed"], &status["starts"]),
+        (&1.into(), &0.into(), &1.into())
+    );
+    e.idle_after(0);
+    e.tick().await;
+    assert_eq!(e.status()["loaded"], false);
+}
+
+#[tokio::test]
+async fn a_damaged_voice_is_repaired_by_installing_it_again() {
+    let s = setup();
+    let e = engine(&s, GOOD);
+    e.prepare("fake", Some(&s.from)).await.unwrap();
+    let dict = s.data.join("voice/models/fake/r1/espeak-ng-data/id_dict");
+    std::fs::write(&dict, b"tampered").unwrap();
+    // The files are missing: the damage is found, and nothing broken is left in place.
+    assert!(e.prepare("fake", Some("/nonexistent")).await.is_err());
+    assert_eq!(e.models().await[0]["installed"], false);
+    e.prepare("fake", Some(&s.from)).await.unwrap();
+    assert_eq!(std::fs::read(&dict).unwrap(), b"d");
+    e.synthesize("fake", "halo", 1.0).await.unwrap();
+    assert!(!s.data.join("voice/downloads/fake.old").exists());
+}
+
+#[tokio::test]
+async fn a_linked_model_file_is_refused() {
+    let s = setup();
+    let e = engine(&s, GOOD);
+    e.prepare("fake", Some(&s.from)).await.unwrap();
+    let model = s.data.join("voice/models/fake/r1/model.onnx");
+    let elsewhere = s.dir.join("elsewhere.onnx");
+    std::fs::rename(&model, &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &model).unwrap();
+    let bad = e.synthesize("fake", "halo", 1.0).await.unwrap_err();
+    assert!(bad.message.contains("VOICE_MODEL_CORRUPT"), "{bad:?}");
 }
 
 #[tokio::test]

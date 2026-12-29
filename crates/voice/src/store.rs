@@ -3,8 +3,10 @@
 use crate::fail;
 use alena_domain::Result;
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 
 #[derive(Clone)]
 pub struct Asset {
@@ -17,11 +19,22 @@ pub struct Asset {
 /// What a model can really do; Settings offers nothing else.
 #[derive(Clone, Copy, Default, serde::Serialize)]
 pub struct Capabilities {
+    pub languages: &'static [&'static str],
+    /// Mono s16le at this rate; 0 when the model makes no sound.
+    pub sample_rate: u32,
     pub rate: bool,
+    /// Silence between segments, added by the app.
+    pub pause: bool,
     pub emotion: bool,
     pub pitch: bool,
+    /// A described or referenced speaking style.
+    pub style: bool,
     /// Sound before the whole segment is rendered.
     pub streaming: bool,
+    /// The model itself can stop halfway. Without it a cancelled segment is finished and thrown
+    /// away, or its worker is stopped.
+    pub stops_midway: bool,
+    pub warm_up: bool,
 }
 
 #[derive(Clone)]
@@ -116,14 +129,52 @@ impl Model {
                 bytes: 7_252_012,
             }),
             capabilities: Capabilities {
+                languages: &["id-ID", "en-US"],
+                sample_rate: 22_050,
                 rate: true,
+                pause: true,
+                warm_up: true,
                 ..Capabilities::default()
             },
         }
     }
 }
 
+/// Everything in a folder, names included. Links are refused: nothing outside is ever read.
+fn hash_tree(root: &Path) -> std::io::Result<String> {
+    let mut sha = Sha256::new();
+    let mut open = vec![root.to_path_buf()];
+    while let Some(dir) = open.pop() {
+        let mut entries = std::fs::read_dir(&dir)?.collect::<std::io::Result<Vec<_>>>()?;
+        entries.sort_by_key(std::fs::DirEntry::file_name);
+        for entry in entries {
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                open.push(entry.path());
+                continue;
+            }
+            let path = entry.path();
+            sha.update(
+                path.strip_prefix(root)
+                    .unwrap_or(&path)
+                    .to_string_lossy()
+                    .as_bytes(),
+            );
+            sha.update(hash(&path)?);
+        }
+    }
+    Ok(hex(sha))
+}
+
+fn hex(sha: Sha256) -> String {
+    sha.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A regular file only: a link could point anywhere.
 fn hash(path: &Path) -> std::io::Result<String> {
+    if !std::fs::symlink_metadata(path)?.is_file() {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
     let mut file = std::fs::File::open(path)?;
     let mut sha = Sha256::new();
     let mut buffer = vec![0; 1 << 16];
@@ -134,7 +185,15 @@ fn hash(path: &Path) -> std::io::Result<String> {
         }
         sha.update(&buffer[..n]);
     }
-    Ok(sha.finalize().iter().map(|b| format!("{b:02x}")).collect())
+    Ok(hex(sha))
+}
+
+/// Off the async threads: the voice is 63 MB.
+async fn hash_in_background(path: PathBuf) -> Result<String> {
+    tokio::task::spawn_blocking(move || hash(&path))
+        .await
+        .map_err(|_| fail("VOICE_PROVIDER_UNAVAILABLE", "the check was interrupted"))?
+        .map_err(io)
 }
 
 fn io(e: std::io::Error) -> alena_domain::AppError {
@@ -211,6 +270,8 @@ pub struct Store {
     pub(crate) catalog: Vec<Model>,
     /// Bytes received by the running download.
     pub(crate) received: AtomicU64,
+    /// The model file last found intact, with its size and time, so a listing need not hash it again.
+    intact: Mutex<HashMap<String, (u64, std::time::SystemTime)>>,
 }
 
 /// The files the worker is started with.
@@ -226,7 +287,29 @@ impl Store {
             root: data_dir.join("voice"),
             catalog,
             received: AtomicU64::new(0),
+            intact: Mutex::default(),
         }
+    }
+
+    /// Downloads a killed daemon left behind. Only the daemon that holds the instance lock calls it.
+    pub(crate) fn sweep(&self) {
+        let _ = std::fs::remove_dir_all(self.root.join("downloads"));
+    }
+
+    /// The model's file if it is intact. Hashed again only when its size or time changed; loading a
+    /// voice always hashes.
+    pub(crate) fn path(&self, id: &str) -> Option<PathBuf> {
+        let file = self.dir(self.find(id).ok()?).join("model.onnx");
+        let stamp = std::fs::symlink_metadata(&file)
+            .ok()
+            .filter(|m| m.is_file())
+            .and_then(|m| Some((m.len(), m.modified().ok()?)));
+        let known = self.intact.lock().ok()?.get(id).copied();
+        if stamp.is_none() || known != stamp {
+            self.ready(id).ok()?;
+            self.intact.lock().ok()?.insert(id.into(), stamp?);
+        }
+        Some(file)
     }
 
     pub(crate) fn find(&self, id: &str) -> Result<&Model> {
@@ -263,7 +346,13 @@ impl Store {
             .iter()
             .take(if m.voice() { 2 } else { 1 })
             .all(|(key, path)| hash(path).ok().as_deref() == manifest[*key].as_str());
-        if !intact {
+        // Installs from before version 2.1 recorded no hash of the phoneme data.
+        let phonemes = m.espeak.is_none()
+            || match manifest["espeak"].as_str() {
+                Some(expected) => hash_tree(&ready.espeak).is_ok_and(|h| h == expected),
+                None => ready.espeak.is_dir(),
+            };
+        if !intact || !phonemes {
             let aside = self.root.join("quarantine");
             std::fs::create_dir_all(&aside).map_err(io)?;
             let _ = std::fs::remove_dir_all(aside.join(&m.id));
@@ -273,10 +362,11 @@ impl Store {
         Ok(ready)
     }
 
-    /// Fetch every asset into a temporary folder, verify, adapt, then rename into place.
+    /// Fetch every asset into a temporary folder, verify, adapt, then rename into place. An installed
+    /// model is checked instead, and fetched again only if it is damaged: that is the repair.
     pub async fn prepare(&self, id: &str, from_dir: Option<&str>) -> Result<()> {
         let m = self.find(id)?.clone();
-        if self.installed(&m) {
+        if self.installed(&m) && self.ready(id).is_ok() {
             return Ok(());
         }
         let staging = self.root.join("downloads").join(&m.id);
@@ -310,7 +400,7 @@ impl Store {
                 }
                 None => download(asset, &target, &self.received).await?,
             }
-            if hash(&target).map_err(io)? != asset.sha256 {
+            if hash_in_background(target).await? != asset.sha256 {
                 return Err(fail("VOICE_MODEL_CORRUPT", format!("{} hash", asset.name)));
             }
         }
@@ -335,17 +425,30 @@ impl Store {
             "id": m.id, "revision": m.revision, "license": m.license, "locale": m.locale,
             "files": m.assets().map(|a| serde_json::json!({"name": a.name, "sha256": a.sha256, "bytes": a.bytes})).collect::<Vec<_>>(),
             "model": hash(&staging.join("model.onnx")).map_err(io)?,
+            "espeak": m.espeak.is_some().then(|| hash_tree(&staging.join("espeak-ng-data")).map_err(io)).transpose()?,
             "tokens": m.voice().then(|| hash(&staging.join("tokens.txt")).map_err(io)).transpose()?,
         });
         std::fs::write(staging.join("manifest.json"), manifest.to_string()).map_err(io)?;
         let dir = self.dir(m);
         std::fs::create_dir_all(dir.parent().expect("has parent")).map_err(io)?;
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::rename(staging, dir).map_err(io)
+        // What stands there has no manifest or failed its check, and comes back if this fails.
+        let old = self.root.join("downloads").join(format!("{}.old", m.id));
+        let _ = std::fs::remove_dir_all(&old);
+        let replaced = std::fs::rename(&dir, &old).is_ok();
+        let out = std::fs::rename(staging, &dir)
+            .map_err(io)
+            .and_then(|()| self.ready(&m.id).map(|_| ()));
+        if out.is_err() && replaced {
+            let _ = std::fs::remove_dir_all(&dir);
+            let _ = std::fs::rename(&old, &dir);
+        }
+        let _ = std::fs::remove_dir_all(&old);
+        out
     }
 
     pub fn remove(&self, id: &str) -> Result<()> {
         let m = self.find(id)?;
+        let _ = std::fs::remove_dir_all(self.root.join("quarantine").join(&m.id));
         match std::fs::remove_dir_all(self.root.join("models").join(&m.id)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(io(e)),
             _ => Ok(()),
