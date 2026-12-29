@@ -19,7 +19,7 @@ struct AutomationSection: View {
             ForEach(rules.v) { rule in
                 HStack {
                     VStack(alignment: .leading) {
-                        Text(verbatim: "\(rule.name) — \(rule.triggerEvent)")
+                        Text(verbatim: "\(rule.name) — \(codeText(rule.triggerEvent))")
                         Text(verbatim: rule.enabled != 0 ? L("On", "Aktif") : (rule.lastError ?? L("Off", "Mati"))).font(.caption)
                     }
                     Spacer()
@@ -43,7 +43,7 @@ struct AutomationSection: View {
             Picker(L("Workspace", "Workspace"), selection: $workspace.v) {
                 ForEach(store.workspaces) { Text(verbatim: $0.name).tag($0.id) }
             }
-            Picker(L("When", "Ketika"), selection: $trigger.v) { ForEach(triggers, id: \.self) { Text(verbatim: $0).tag($0) } }
+            Picker(L("When", "Ketika"), selection: $trigger.v) { ForEach(triggers, id: \.self) { Text(verbatim: codeText($0)).tag($0) } }
             Picker(L("Do", "Lakukan"), selection: $kind.v) {
                 Text(L("Create a task", "Buat tugas")).tag("create_task")
                 Text(L("Create a note", "Buat catatan")).tag("create_note")
@@ -98,8 +98,6 @@ struct AutomationSection: View {
 struct PortableSection: View {
     @EnvironmentObject var store: AppStore
     @StateObject private var passphrase = Box("")
-    @StateObject private var updateURL = Box("")
-    @StateObject private var updateKey = Box("")
     @StateObject private var message = Box("")
     @StateObject private var candidate = Box<String?>(nil)
 
@@ -118,23 +116,6 @@ struct PortableSection: View {
                 Button(L("Replace the current data with the imported copy", "Ganti data sekarang dengan salinan yang diimpor"), role: .destructive) {
                     Task {
                         if await store.send("backup.restore_confirm", ["path": path, "confirm": true]) { candidate.v = nil }
-                    }
-                }
-            }
-            TextField(L("Update manifest URL (https)", "URL manifest pembaruan (https)"), text: $updateURL.v)
-                .accessibilityLabel(L("Update manifest URL (https)", "URL manifest pembaruan (https)"))
-            TextField(L("Update public key (hex)", "Public key pembaruan (hex)"), text: $updateKey.v)
-                .accessibilityLabel(L("Update public key (hex)", "Public key pembaruan (hex)"))
-            HStack {
-                Button(L("Save", "Simpan")) {
-                    Task { await store.send("settings.update", ["key": "update", "value": ["url": updateURL.v, "public_key": updateKey.v]]) }
-                }
-                Button(L("Check for updates", "Periksa pembaruan")) {
-                    Task {
-                        guard let result = await store.raw("update.check") else { return }
-                        message.v = result["newer"] as? Bool == true
-                            ? L("Version \(result["latest"] ?? "?") is available at \(result["url"] ?? "?"). Nothing was downloaded.", "Versi \(result["latest"] ?? "?") tersedia di \(result["url"] ?? "?"). Tidak ada yang diunduh.")
-                            : L("You are up to date.", "Sudah versi terbaru.")
                     }
                 }
             }
@@ -176,5 +157,38 @@ struct PortableSection: View {
             if method == "sync.pull" { candidate.v = result["candidate"] as? String }
             message.v = L("Done.", "Selesai.")
         }
+    }
+}
+
+struct UpdateSection: View {
+    @EnvironmentObject var store: AppStore
+    @StateObject private var updateURL = Box("")
+    @StateObject private var updateKey = Box("")
+    @StateObject private var message = Box("")
+
+    private func stored(_ field: String) -> String { (store.settings["update"] as? [String: Any])?[field] as? String ?? "" }
+
+    var body: some View {
+        Section(L("Updates", "Pembaruan")) {
+            TextField(L("Update manifest URL (https)", "URL manifest pembaruan (https)"), text: $updateURL.v)
+                .accessibilityLabel(L("Update manifest URL (https)", "URL manifest pembaruan (https)"))
+            TextField(L("Update public key (hex)", "Public key pembaruan (hex)"), text: $updateKey.v)
+                .accessibilityLabel(L("Update public key (hex)", "Public key pembaruan (hex)"))
+            HStack {
+                Button(L("Save", "Simpan")) {
+                    Task { await store.send("settings.update", ["key": "update", "value": ["url": updateURL.v, "public_key": updateKey.v]]) }
+                }.disabled(updateURL.v == stored("url") && updateKey.v == stored("public_key"))
+                Button(L("Check for updates", "Periksa pembaruan")) {
+                    Task {
+                        guard let result = await store.raw("update.check") else { return }
+                        message.v = result["newer"] as? Bool == true
+                            ? L("Version \(result["latest"] ?? "?") is available at \(result["url"] ?? "?"). Nothing was downloaded.", "Versi \(result["latest"] ?? "?") tersedia di \(result["url"] ?? "?"). Tidak ada yang diunduh.")
+                            : L("You are up to date.", "Sudah versi terbaru.")
+                    }
+                }.disabled(stored("url").isEmpty)
+            }
+            if !message.v.isEmpty { Text(verbatim: message.v).font(.caption).textSelection(.enabled) }
+        }
+        .onAppear { (updateURL.v, updateKey.v) = (stored("url"), stored("public_key")) }
     }
 }

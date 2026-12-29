@@ -72,7 +72,12 @@ fn secret(path: &str) -> bool {
         || [
             "id_rsa",
             "id_ed25519",
+            "id_ecdsa",
+            "id_dsa",
             "credentials",
+            ".git-credentials",
+            ".pgpass",
+            ".pypirc",
             ".npmrc",
             ".netrc",
             ".htpasswd",
@@ -80,6 +85,10 @@ fn secret(path: &str) -> bool {
         .iter()
         .any(|s| name.starts_with(s))
         || ["secrets.", "secret."].iter().any(|s| name.starts_with(s))
+        || (name.ends_with(".json")
+            && ["serviceaccount", "firebaseadminsdk"]
+                .iter()
+                .any(|s| name.replace(['-', '_'], "").contains(s)))
 }
 
 async fn files(folder: &str, under: Option<&str>) -> Result<Vec<String>> {

@@ -8,6 +8,8 @@
 - Fixed: a slow runtime no longer holds up chats, approvals and automation, and a passing database problem no longer switches a rule off.
 - Fixed: erasing data keeps the app working and says so when a file cannot be removed. Copies of MCP settings are removed after a week, and a restore leaves no extra copy behind.
 - Fixed: ChatGPT sign-in no longer waits on a silent browser connection, notes and time blocks can move to another workspace, and a folder given as `~/…` works. The iPhone should now read answers to the end (not tried on a device yet).
+- Settings has eight groups instead of one long page; dates and quiet hours use pickers; Alena tells you when a Claude chat waits for permission; sending text to a terminal no longer turns the built-in assistant off; restoring a backup no longer brings back permissions you withdrew.
+- Fixed: `gh` and `tmux` are found when Alena is opened from Finder, a run cancelled just before sending is not sent, and the project tools also refuse `.git-credentials`, more SSH keys and service-account files.
 - An iPhone app (`apps/ios`) that works with your Mac over Tailscale, off until you turn it on in Settings.
 - MCP hub in Tools: the servers of Claude Code and Codex, added or removed after a preview and a backup.
 - Profiles (developer, marketing, design), five themes and a wallpaper from your own picture, in Settings.

@@ -126,12 +126,6 @@ struct CalendarTool: View {
         return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
     }
 
-    private func instant(_ text: String) -> Date? {
-        let parser = ISO8601DateFormatter()
-        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return parser.date(from: text) ?? ISO8601DateFormatter().date(from: text)
-    }
-
     private func time(_ text: String) -> String { instant(text)?.formatted(date: .omitted, time: .shortened) ?? "" }
 
     /// A task sits on the day it is due, or else the day it is planned.

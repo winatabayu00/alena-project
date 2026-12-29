@@ -49,9 +49,17 @@ Owner decision: a paired iPhone may reach the daemon over the owner's Tailscale 
 - **Bound only to this Mac's Tailscale addresses** (100.64.0.0/10 on `utun*`), port 47821; never `0.0.0.0` or a LAN address, and peers outside that range are dropped. No TLS of our own: WireGuard (Tailscale) encrypts and authenticates the network.
 - **Pairing** by a QR code holding a one-time code (5 minutes, 5 tries). The phone's P-256 key stays in its Secure Enclave; the Mac keeps the public half and can revoke it.
 - **Every request is signed** over device, time, nonce, method and parameters; old, repeated and altered requests are refused.
-- **Actor `phone_remote`** gets a fixed list of methods and parameters: tasks (list, read, add manual, complete manual, tick steps of manual tasks), calendar, daily report, and messages to the built-in assistant. No approvals, Claude chats, settings, secrets, MCP, export or deletion. A message from the phone never gets the repository tools, and the phone reads only conversations it started.
+- **Actor `phone_remote`** gets a fixed list of methods and parameters: tasks (list, read, add manual, complete manual, tick steps of manual tasks), calendar, daily report, and messages to the built-in assistant. No approvals, Claude chats, settings, secrets, MCP, export or deletion. A message from the phone never gets the repository tools, and the phone reads only conversations it started. If the Mac continues such a conversation, the model answering the phone sees only what that phone wrote and the replies to it (28 Dec 2026), because the Mac part may quote repository files.
 - Restoring a backup revokes every paired phone and keeps this Mac's setting.
 - Limits: anyone holding the unlocked phone can use these methods (no extra Face ID step); responses are protected by Tailscale but not separately signed.
+
+## ADR A21 — Findings of the flow audit (28 Dec 2026)
+- **Restore keeps this Mac's consents.** Besides the owner key, `direct_approval` and `phone`, a restore keeps the present values of `assistant_repo`, `assistant_allow_writes` and `brainstorm_consent`, and clears `chat_trust`. An old backup must not bring back a permission the owner has withdrawn.
+- **`assistant.message` to a named session** (`target_session_id` with `reply_hint: false`, owner window only) goes to that terminal whatever `assistant_mode` is. The app used to switch the mode to `external_pm` to send it, which silently turned the internal assistant off. No other actor gains anything.
+- **A chat's `claude` runs in its own process group**, ended with the chat (SIGTERM, then SIGKILL after 3 seconds), so stopping a chat also stops the commands it started.
+- **Signing out of ChatGPT wins** over a token refresh that is still on its way.
+- **IPC connections have no idle limit** after the handshake; the 10-second handshake limit stays. An idle close made the next write end as "outcome unknown".
+- Tool Registry: no tool added or changed; the above alters owner-only paths and process handling.
 
 ## 12.3 Technical references (accessed 26 Dec 2026 unless noted)
 | Source | What it supports |

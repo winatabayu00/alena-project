@@ -10,11 +10,10 @@ struct MainView: View {
     @EnvironmentObject var store: AppStore
     @EnvironmentObject var widgets: WidgetController
     @Environment(\.openWindow) private var openWindow
-    @StateObject private var selection = Box<SidebarItem?>(.today)
 
     var body: some View {
         NavigationSplitView {
-            List(selection: $selection.v) {
+            List(selection: $widgets.screen) {
                 Label(L("Today", "Hari ini"), systemImage: "sun.max").tag(SidebarItem.today)
                 Label("Inbox", systemImage: "tray").tag(SidebarItem.inbox)
                 Section(L("Workspaces", "Workspace")) {
@@ -23,8 +22,8 @@ struct MainView: View {
                     }
                 }
                 Section {
-                    Label(L("Agents", "Agent"), systemImage: "cpu").tag(SidebarItem.agents)
-                    Label(L("Decisions", "Keputusan"), systemImage: "checkmark.shield").badge(store.pendingApprovals.count).tag(SidebarItem.decisions)
+                    Label(L("Agents", "Agent"), systemImage: "cpu").badge(store.runsToReview.count + store.waitingChats.count).tag(SidebarItem.agents)
+                    Label(L("Decisions", "Keputusan"), systemImage: "checkmark.shield").badge(store.pendingApprovals.count + store.proposals.count).tag(SidebarItem.decisions)
                     Label(L("Reports", "Laporan"), systemImage: "chart.bar").tag(SidebarItem.reports)
                     Label(L("Assistant", "Asisten"), systemImage: "bubble.left.and.text.bubble.right").tag(SidebarItem.assistant)
                     Label(L("Notes", "Catatan"), systemImage: "note.text").tag(SidebarItem.notes)
@@ -60,13 +59,10 @@ struct MainView: View {
         .onAppear {
             AppModel.shared.openMainWindow = { openWindow(id: "main") }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .alenaShowScreen)) {
-            selection.v = $0.object as? SidebarItem
-        }
     }
 
     @ViewBuilder private var detail: some View {
-        switch selection.v ?? .today {
+        switch widgets.screen ?? .today {
         case .today: TaskListScreen(scope: .today)
         case .inbox: TaskListScreen(scope: .inbox)
         case .workspace(let id): VStack { TaskListScreen(scope: .workspace(id)).id(id); WorkspaceFooter(workspace: id).id(id) }
@@ -116,7 +112,8 @@ struct Onboarding: View {
                 Button(L("Try the demo", "Coba demo")) {
                     store.setDemo(true)
                     Task {
-                        try? await Task.sleep(for: .seconds(2))
+                        // The demo daemon may need a moment to start.
+                        for _ in 0..<40 where store.inbox == nil { try? await Task.sleep(for: .milliseconds(500)) }
                         await store.seedDemo()
                     }
                 }
@@ -136,10 +133,6 @@ struct Onboarding: View {
     }
 }
 
-extension Notification.Name {
-    static let alenaShowScreen = Notification.Name("alena.screen")
-}
-
 struct MenuContent: View {
     @EnvironmentObject var store: AppStore
     @EnvironmentObject var widgets: WidgetController
@@ -157,11 +150,14 @@ struct MenuContent: View {
                 openWindow(id: "main")
                 NSApp.activate(ignoringOtherApps: true)
             }
-            Button(widgets.hidden ? L("Show widgets", "Tampilkan widget") : L("Hide widgets", "Sembunyikan widget")) { widgets.hidden.toggle() }
-            Button(L("Reset widget layout", "Atur ulang posisi widget")) { widgets.resetLayout() }
-            Menu(L("Restore a widget", "Pulihkan widget")) {
-                ForEach(WidgetKind.allCases) { kind in Button(kind.title) { widgets.setShown(kind, true) } }
+            // "Hide" leaves the saved layout alone; "Show" also brings back a widget closed with its own button.
+            let shown = !widgets.hidden && widgets.isShown(.assistant)
+            Button(shown ? L("Hide widget", "Sembunyikan widget") : L("Show widget", "Tampilkan widget")) {
+                widgets.hidden = shown
+                if !shown, !widgets.isShown(.assistant) { widgets.setShown(.assistant, true) }
             }
+            Button(L("Reset widget position", "Atur ulang posisi widget")) { widgets.resetLayout() }
+            Button(L("Settings…", "Pengaturan…")) { AppModel.shared.show(.settings) }
             if store.demo { Button(L("Leave demo", "Keluar dari demo")) { store.setDemo(false) } }
             Divider()
             Button(L("Quit Alena (daemon keeps running)", "Keluar dari Alena (daemon tetap jalan)")) { NSApp.terminate(nil) }
@@ -197,9 +193,17 @@ final class AppModel {
 
     func start() {
         observer = store.$revision.receive(on: RunLoop.main).sink { [weak self] _ in self?.apply() }
-        Notifier.shared.activate { [weak self] screen in
-            self?.showMain()
-            NotificationCenter.default.post(name: .alenaShowScreen, object: screen == .agents ? SidebarItem.agents : SidebarItem.decisions)
+        Notifier.shared.activate { [weak self] screen, chat, project in
+            switch screen {
+            case .decisions: self?.show(.decisions)
+            case .agents, .review: self?.show(.agents, tab: "agents")
+            case .chat:
+                if let project {
+                    UserDefaults.standard.set(project, forKey: "chatProject")
+                    ChatDrafts.shared.open[project] = chat
+                }
+                self?.show(.agents, tab: "chat")
+            }
         }
         store.start()
     }
@@ -211,6 +215,18 @@ final class AppModel {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    /// Works with the main window closed: the choice is there when it opens.
+    func show(_ screen: SidebarItem, tab: String? = nil) {
+        if let tab { UserDefaults.standard.set(tab, forKey: "agentsTab") }
+        widgets.screen = screen
+        showMain()
+    }
+
+    func showSettings(_ tab: SettingsTab) {
+        UserDefaults.standard.set(tab.rawValue, forKey: "settingsTab")
+        show(.settings)
+    }
+
     private func apply() {
         // Waits for the daemon's first answer; a widget never chosen is not created.
         if bringWidgetBack, !store.widgets.isEmpty {
@@ -220,8 +236,11 @@ final class AppModel {
             }
         }
         widgets.sync()
-        island.sync(store: store) { [weak self] in self?.showMain() }
-        Notifier.shared.attention(attentionNotices(approvals: store.pendingApprovals, runs: store.runs, agents: store.agents), enabled: store.flag("notifications"), quiet: isQuiet(store.settings["quiet_hours"]))
+        island.sync(store: store) { [weak self] in
+            guard let self else { return }
+            if store.pendingApprovals.isEmpty { showMain() } else { show(.decisions) }
+        }
+        Notifier.shared.attention(attentionNotices(approvals: store.pendingApprovals, runs: store.runs, agents: store.agents, chats: store.waitingChats), enabled: store.flag("notifications"), quiet: isQuiet(store.settings["quiet_hours"]))
     }
 }
 

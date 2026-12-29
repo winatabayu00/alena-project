@@ -44,7 +44,7 @@ struct ReportsScreen: View {
                 Text(L("Recorded focus: \(days.v.compactMap(\.focusMs).reduce(0, +) / 60000) min. Days without a session are not counted as zero.", "Fokus tercatat: \(days.v.compactMap(\.focusMs).reduce(0, +) / 60000) menit. Hari tanpa sesi tidak dihitung nol."))
                     .font(.caption).foregroundStyle(.secondary)
                 Divider()
-                Text(verbatim: markdown.v).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                MarkdownText(source: markdown.v).frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding()
         }
@@ -76,6 +76,6 @@ func export(_ data: Data, _ name: String) {
     let panel = NSSavePanel()
     panel.nameFieldStringValue = name
     if panel.runModal() == .OK, let url = panel.url {
-        try? data.write(to: url, options: .atomic)
+        do { try data.write(to: url, options: .atomic) } catch { AppModel.shared.store.errorMessage = error.localizedDescription }
     }
 }

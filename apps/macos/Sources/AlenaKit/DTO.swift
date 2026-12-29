@@ -127,6 +127,19 @@ public struct Agent: Decodable, Identifiable, Hashable, Sendable {
     public let workspaceId: String?
     public let fresh: Bool
     public let targetFingerprint: String
+    public let connectionId: String?
+    public struct Capabilities: Decodable, Hashable, Sendable { public let externalWorkspaceId: String? }
+    public let capabilities: Capabilities?
+}
+
+/// A Claude chat that stopped to ask the owner; it is refused after 10 minutes without an answer.
+public struct WaitingChat: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let workspaceId: String
+    public let updatedAt: String
+    public init(id: String, workspaceId: String, updatedAt: String) {
+        (self.id, self.workspaceId, self.updatedAt) = (id, workspaceId, updatedAt)
+    }
 }
 
 public struct Runtime: Decodable, Identifiable, Sendable {

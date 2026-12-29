@@ -14,11 +14,12 @@ Choose starter widgets or **Try the demo**. The demo uses a separate data folder
 
 ## Daily use
 - **Today / Inbox / Workspaces**: add, check off and edit tasks. Agent "idle" or "done" never completes a task; you review the report.
-- **Write to an agent**: the bottom of the assistant widget. Run `herdr`, start `claude` inside it, press *Connect Herdr*, type and press *Send*. The text goes into that terminal; the widget shows the agent's recent screen, refreshed every two seconds and never stored. Permission prompts are answered in the terminal. Sending switches the assistant mode to *External PM*.
+- **Write to an agent**: the bottom of the assistant widget. Run `herdr`, start `claude` inside it, press *Connect Herdr*, type and press *Send*. The text goes into that terminal; the widget shows the agent's recent screen, refreshed every two seconds and never stored. Permission prompts are answered in the terminal. The assistant mode stays as you set it.
 - **One widget**: the six menus, the current view and the message box are in a single translucent window.
 - **Projects**: the folder menu in the widget header. *Add project…* asks for a folder, creates its workspace and starts `claude` there in Herdr (run `herdr` first; answer Claude's trust prompt in the terminal). With a project picked, the task list, delegation and the message box show only that project. Only one Alena app runs per data folder.
 - **Six menus** at the top of the widget: Plan, Delegate, Monitor, Approve, Review, Report. Each only changes the view below; nothing is sent or approved by opening one.
-- **Widgets**: turn on in Settings. Drag by the header. Lock or float each one.
+- **Settings** has eight groups: General, Workspaces, Widget, Assistant, Voice, Agents, iPhone and Data. While Alena is disconnected they are shown but cannot be changed.
+- **Widget**: turn on in Settings → Widget. Drag by the header. Lock it or keep it above other windows there.
 - **Agents**: connect a Herdr session, a file inbox or tmux, link it to a workspace, then dispatch with a confirmation.
 - **Decisions**: agent requests appear here. Approving needs Touch ID or your password and must be enabled in Settings. Otherwise answer in the agent's own terminal.
 - **Assistant**: off by default. *External PM* sends to a coding-agent session you pick. *Internal* uses the Anthropic API with your key, billed by Anthropic. The default model keeps data for 30 days, and server-side model fallback is enabled, so a declined request may be answered by another Claude model. Alena never switches to another model by itself: if the chosen one is unavailable or rate limited, the message fails with the reason and you decide whether to try again. **Check connection** in Settings looks the model up without generating anything.
@@ -30,7 +31,7 @@ Drag the widget wider than about 1100 points to get Today and Workspaces on the 
 Pick a project, then **Brainstorm** in the widget header. Talk the idea through, press **Make tasks**, then tick, rename and assign the proposals to **Agent** or **Me**. The first time, press **Allow**: your messages and what Claude reads go to Anthropic (turn it off again in Settings). Tasks exist only after you press **Create**. This uses your own Claude Code (`claude -p`) in the project folder with read-only tools, so it can read files there but not change them, and what it reads goes to Anthropic as with any Claude Code session. The widget forgets the chat when you quit Alena, and **New chat** starts over. Claude Code itself keeps the session on disk like any other, so `claude -c` in that folder may resume the brainstorm. Assume the project's `CLAUDE.md` is read too.
 
 ## Assistant with ChatGPT
-Settings → Assistant → **Sign in with ChatGPT**, then finish in the browser. Signing in sets the mode to Internal and the model to ChatGPT. Messages and selected task titles go to OpenAI. The sign-in imitates the Codex CLI: it is unofficial, can stop working, and OpenAI may restrict the account. **Sign out** removes the tokens from the Keychain. Another app using port 1455 (a Codex sign-in) must be closed first.
+Settings → Assistant: set Mode to *Internal* and *Model from* to ChatGPT, press **Sign in with ChatGPT**, then finish in the browser. Messages and selected task titles go to OpenAI. The sign-in imitates the Codex CLI: it is unofficial, can stop working, and OpenAI may restrict the account. **Sign out** removes the tokens from the Keychain. Another app using port 1455 (a Codex sign-in) must be closed first.
 
 ### Audit a project
 Pick the project in the widget, open the assistant (**Talk** or **Ask Alena…**) and switch on **Let the assistant read this project's files**. Then ask, for example "audit the login flow". Each step appears under your message and is announced in voice mode. The assistant can only read: files Git ignores and files that usually hold credentials (`.env`, keys) are refused, and token-like text is masked. What it reads goes to the model provider, so check that you may send that code. The project must be a Git repository.
@@ -43,7 +44,7 @@ The iPhone app (`apps/ios`) shows today's tasks, a calendar, the daily report an
 3. Install Tailscale on the Mac and the iPhone, signed in to the same network, and turn it on.
 4. On the Mac: **Settings → iPhone → Allow**, then **Pair a phone**. On the iPhone: **Scan the QR code**.
 
-The phone can add and finish your own tasks and tick their steps. It cannot approve anything, open Claude chats, change settings, or make the assistant read project files. **Remove** next to a device on the Mac cuts it off at once.
+The phone can add and finish your own tasks and tick their steps. It cannot approve anything, open Claude chats, change settings, or make the assistant read project files. If the Mac continues a conversation the phone started, the phone's later messages are answered without what was said on the Mac. **Remove** next to a device on the Mac cuts it off at once.
 
 ### Look and profile
 In Settings, **Profile** changes what is shown first: marketing and design hide the Delegate and Monitor menus and order the tools for that work; nothing is turned off. **Theme** is dark, light, pastel, anime or comic. **Wallpaper** puts your own picture behind the windows, dimmed so text stays readable; the file stays on this Mac.
@@ -51,7 +52,7 @@ In Settings, **Profile** changes what is shown first: marketing and design hide 
 ### Tools menu
 **Tools** in the widget holds a month calendar (tasks on their due or planned day, and time blocks) and **Quick links**: web addresses, or files and apps picked with **File or app…**. **Targets** show achieved against target; type the new figure and press Return. **Palettes** hold colours: pick one, **Add colour**, click a swatch to copy its code, right-click to remove it. **Moodboard** shows the pictures of a folder you choose; they are not copied or sent anywhere. With a project selected the tools show that project's items and the ones for all projects.
 
-**MCP** (developer profile) lists the user-wide MCP servers of Claude Code and Codex without starting them; secret values are never shown. To add or remove one, press **Preview**, check the command and the file it changes, then **Apply**. The file is copied to the `mcp-backups` folder in Alena's data folder first.
+**MCP** (developer profile) lists the user-wide MCP servers of Claude Code and Codex without starting them; secret values are never shown. To add or remove one, press **Preview**, check the command and the file it changes, then **Apply**. The file is copied to the `mcp-backups` folder in Alena's data folder first. Alena removes the copy after a week.
 
 ### Send a plan to Claude
 When you have settled what to do, say so ("fix, kerjakan"). The assistant writes a plan card you can edit; **Send to Claude** starts a Claude chat in that project with it. Nothing is sent without the click, and the project folder must already be trusted in **Chat**. While the card is open, Alena says when Claude needs your permission and when it has finished.
@@ -76,7 +77,7 @@ Open **Agents → Claude chat**, or press **Chat** in the widget with a project 
 
 1. Trust the project folder once. Settings and hooks in that folder can run programs without asking.
 2. **New chat**, write, press Return. Replies appear as they are written; **Stop** (⌘.) ends the turn.
-3. Claude runs in **auto mode**: most commands run at once and only appear as a line in the chat. When Claude Code still asks, a card shows the exact command or change: **Allow once** or **Deny**, and no answer in 10 minutes means denied.
+3. Claude runs in **auto mode**: most commands run at once and only appear as a line in the chat. When Claude Code still asks, a card shows the exact command or change: **Allow once** or **Deny**, and no answer in 10 minutes means denied. With notifications on, Alena tells you when a chat waits; a click opens that chat.
 4. Attach files with the paperclip, by dragging them onto the chat, or with ⌘V (copied files or a screenshot) while the message box is active. Up to 10 files of 20 MB; Alena keeps copies in a temporary folder until you delete the chat.
 5. **Task** puts a task into the message. A delegated task sent this way is tracked: Claude reports on it (each report command asks permission) and you review it under Agents.
 6. Claude keeps the tracker for you: it records real work as tasks with a description and checklist, ticks steps, comments, and marks a task done when verified. You can add, edit and comment on tasks yourself. Delegated tasks still need your review.
@@ -120,7 +121,7 @@ Turn off "Open at login", quit all, delete the app, then delete the data folder 
 ## What backups contain
 Backups, encrypted exports and folder sync contain the database **and** attached files. Restoring puts missing files back; it never overwrites one that is there. Encrypted copies are limited to 512 MiB.
 
-Restoring keeps this Mac's approval key, revokes agent and client tokens, and closes pending requests.
+Restoring keeps this Mac's approval key and the assistant permissions as they are now, asks again before Claude chat uses a project folder, revokes agent and client tokens, and closes pending requests.
 
 ## Agent access
 

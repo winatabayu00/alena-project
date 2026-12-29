@@ -175,6 +175,10 @@ final class ContractTests: XCTestCase {
         XCTAssertTrue(isQuiet(night, now: clock("06:59")))
         XCTAssertFalse(isQuiet(night, now: clock("12:00")))
         XCTAssertFalse(isQuiet(nil, now: clock("23:30")))
+        // Typed by hand in an older version: without the leading zero, or not a time at all.
+        XCTAssertTrue(isQuiet(["start": "22:00", "end": "7:00"], now: clock("06:59")))
+        XCTAssertFalse(isQuiet(["start": "22:00", "end": "7:00"], now: clock("12:00")))
+        XCTAssertFalse(isQuiet(["start": "", "end": "99:99"], now: clock("12:00")))
     }
 
     func testAMonthStartsOnMondayAndFillsWholeWeeks() {
@@ -273,10 +277,23 @@ final class ContractTests: XCTestCase {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         let run = try decoder.decode(Run.self, from: Data(#"{"id":"r","task_id":"t","state":"reported","version":1,"task_title":"SECRET","task_status":"awaiting_review","latest_report_id":"p1","created_at":"2026-12-27T00:00:00Z"}"#.utf8))
-        let notices = attentionNotices(approvals: [], runs: [run], agents: [])
-        XCTAssertEqual(notices.map(\.id), ["review-p1"])
-        XCTAssertEqual(notices.first?.screen, .agents)
+        let notices = attentionNotices(approvals: [], runs: [run], agents: [], chats: [WaitingChat(id: "c", workspaceId: "w", updatedAt: "t")])
+        XCTAssertEqual(notices.map(\.id), ["review-p1", "chat-c-t"])
+        XCTAssertEqual(notices.map(\.screen), [.review, .chat])
+        XCTAssertEqual(notices.last?.project, "w")
         XCTAssertFalse(notices.first?.body.contains("SECRET") ?? true)
+    }
+
+    func testToolsAreFoundWhenOpenedFromFinder() {
+        let home = NSHomeDirectory() + "/.local/bin"
+        XCTAssertEqual(DaemonControl.toolPath("/usr/bin:/bin"), "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin:\(home)")
+        XCTAssertEqual(DaemonControl.toolPath("/opt/homebrew/bin:/usr/bin"), "/opt/homebrew/bin:/usr/bin:/usr/local/bin:\(home)")
+    }
+
+    func testBackupsShowWhenAndHowTheyWereMade() {
+        let made = backupLabel("/x/alena-auto-20261228T011826435.db")
+        XCTAssertEqual(made?.date, ISO8601DateFormatter().date(from: "2026-12-28T01:18:26Z"))
+        XCTAssertNil(backupLabel("/x/other.db"))
     }
 
     func testChatMarkdownBecomesBlocksAndLinksShowTheirAddress() {

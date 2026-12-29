@@ -37,7 +37,7 @@ struct AgentChat: View {
                 }
                 if let last = messages.v.last {
                     Button { history.v = true } label: {
-                        Text(verbatim: "\(L("You", "Anda")) · \(last.status): \(last.content)")
+                        Text(verbatim: "\(L("You", "Anda")) · \(codeText(last.status)): \(last.content)")
                             .font(.caption).foregroundStyle(Theme.muted).lineLimit(1)
                             .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                     }
@@ -78,10 +78,8 @@ struct AgentChat: View {
                     .disabled(!store.writable)
                     .accessibilityIdentifier("chat-connect")
             }
-            // Also shows why adding a project or starting its agent failed.
-            if let error = problem.v.isEmpty ? store.errorMessage : problem.v {
-                Text(verbatim: error).font(.caption).foregroundStyle(Theme.errorText)
-            }
+            // Failures of the daemon show in the widget's banner.
+            if !problem.v.isEmpty { Text(verbatim: problem.v).font(.caption).foregroundStyle(Theme.errorText) }
         }
         .padding(.horizontal, 20).padding(.top, 12)
         .task(id: "\(store.revision)-\(agent?.id ?? "")") { await load() }
@@ -90,7 +88,7 @@ struct AgentChat: View {
             VStack {
                 List(messages.v) { m in
                     VStack(alignment: .leading) {
-                        Text(verbatim: "\(m.senderKind) · \(m.status)").font(.caption).foregroundStyle(.secondary)
+                        Text(verbatim: "\(senderText(m.senderKind)) · \(codeText(m.status))").font(.caption).foregroundStyle(.secondary)
                         Text(verbatim: m.content).textSelection(.enabled)
                     }
                 }
@@ -134,17 +132,13 @@ struct AgentChat: View {
         guard !message.isEmpty, let workspace = agent.workspaceId ?? store.inbox?.id else { return }
         Task {
             problem.v = ""
-            // Sending is the owner's choice of this session as the one to talk to.
-            if store.string("assistant_mode") != "external_pm" {
-                guard await store.send("settings.update", ["key": "assistant_mode", "value": "external_pm"]) else { return problem.v = store.errorMessage ?? "" }
-            }
-            await store.send("settings.update", ["key": "pm_target", "value": ["agent_session_id": agent.id, "fingerprint": agent.targetFingerprint]])
+            // The named session is the route, so the assistant's own mode stays as the owner set it.
             var params: [String: Any] = [
                 "workspace_id": workspace, "message": message, "include_today": false, "reply_hint": false,
                 "target_session_id": agent.id, "target_fingerprint": agent.targetFingerprint,
             ]
             if let conversation = conversations.v[agent.id] { params["conversation_id"] = conversation }
-            guard let out = await store.raw("assistant.message", params) else { return problem.v = store.errorMessage ?? "" }
+            guard let out = await store.raw("assistant.message", params) else { return }
             drafts.v[agent.id] = ""
             conversations.v[agent.id] = out["conversation_id"] as? String ?? conversations.v[agent.id]
             await load()

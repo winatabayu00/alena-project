@@ -27,6 +27,15 @@ public enum DaemonControl {
         return false
     }
 
+    /// The given search path, with the usual folders for installed tools after it.
+    static func toolPath(_ path: String?) -> String {
+        var folders = (path ?? "/usr/bin:/bin:/usr/sbin:/sbin").split(separator: ":").map(String.init)
+        for extra in ["/opt/homebrew/bin", "/usr/local/bin", NSHomeDirectory() + "/.local/bin"] where !folders.contains(extra) {
+            folders.append(extra)
+        }
+        return folders.joined(separator: ":")
+    }
+
     /// Start the per-user daemon. A second instance exits by itself on the lock.
     public static func start(directory: URL) throws {
         guard let executable else { throw RPCError(code: "UNAVAILABLE", message: "alenad was not found") }
@@ -34,6 +43,8 @@ public enum DaemonControl {
         process.executableURL = executable
         var environment = ProcessInfo.processInfo.environment
         environment["ALENA_HOME"] = directory.path
+        // Opened from Finder, the app has only the system folders: `gh` and `tmux` live in these.
+        environment["PATH"] = toolPath(environment["PATH"])
         process.environment = environment
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice

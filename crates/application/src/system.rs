@@ -301,7 +301,7 @@ impl App {
                     let mut c = db.pool.acquire().await.map_err(db_err)?;
                     all(
                         &mut c,
-                        "SELECT key, value_json, version, updated_at FROM settings WHERE key IN ('owner_key','direct_approval','phone')",
+                        "SELECT key, value_json, version, updated_at FROM settings WHERE key IN ('owner_key','direct_approval','phone','assistant_repo','assistant_allow_writes','brainstorm_consent')",
                         &[],
                     )
                     .await?
@@ -465,10 +465,12 @@ async fn prepare_restore(
     let now = json!(fmt_instant(Utc::now()));
     exec(
         &mut c,
-        "DELETE FROM settings WHERE key IN ('owner_key','direct_approval','phone')",
+        "DELETE FROM settings WHERE key IN ('owner_key','direct_approval','phone','assistant_repo','assistant_allow_writes','brainstorm_consent')",
         &[],
     )
     .await?;
+    // A folder trusted back then may not be trusted now; the chat screen asks again.
+    exec(&mut c, "DELETE FROM chat_trust", &[]).await?;
     for row in trust {
         exec(
             &mut c,

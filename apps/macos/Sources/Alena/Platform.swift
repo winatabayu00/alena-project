@@ -10,10 +10,10 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     static let shared = Notifier()
     private var seen: Set<String> = []
     var available: Bool { Bundle.main.bundleIdentifier != nil && Bundle.main.bundleURL.pathExtension == "app" }
-    var open: ((Notice.Screen) -> Void)?
+    var open: ((Notice.Screen, _ item: String?, _ project: String?) -> Void)?
 
     /// Clicks are delivered only if the delegate is set at launch.
-    func activate(open: @escaping (Notice.Screen) -> Void) {
+    func activate(open: @escaping (Notice.Screen, String?, String?) -> Void) {
         self.open = open
         if available { UNUserNotificationCenter.current().delegate = self }
     }
@@ -37,44 +37,48 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             let content = UNMutableNotificationContent()
             content.title = "Alena"
             content.body = notice.body
-            content.userInfo = ["screen": notice.screen.rawValue]
+            content.userInfo = ["screen": notice.screen.rawValue, "item": notice.item ?? "", "project": notice.project ?? ""]
             UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: notice.id, content: content, trigger: nil))
         }
     }
 
     nonisolated func userNotificationCenter(_: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        let screen = (response.notification.request.content.userInfo["screen"] as? String).flatMap(Notice.Screen.init)
-        await MainActor.run { open?(screen ?? .decisions) }
+        let info = response.notification.request.content.userInfo
+        let text = { (key: String) in (info[key] as? String).flatMap { $0.isEmpty ? nil : $0 } }
+        let (screen, item, project) = (text("screen").flatMap(Notice.Screen.init), text("item"), text("project"))
+        await MainActor.run { open?(screen ?? .decisions, item, project) }
     }
 }
 
 /// Something that waits for the owner.
 /// shortcut: a click opens the screen that lists it, not the item's own sheet.
 struct Notice: Equatable {
-    enum Screen: String { case decisions, agents }
+    enum Screen: String { case decisions, agents, review, chat }
     let id: String
     let body: String
     let screen: Screen
+    var item: String?
+    var project: String?
 }
 
 @MainActor
-func attentionNotices(approvals: [ApprovalSummary], runs: [Run], agents: [Agent]) -> [Notice] {
+func attentionNotices(approvals: [ApprovalSummary], runs: [Run], agents: [Agent], chats: [WaitingChat] = []) -> [Notice] {
     approvals.map { Notice(id: $0.id, body: L("A decision is waiting for you.", "Ada keputusan yang menunggu Anda."), screen: .decisions) }
         + runs.filter { $0.taskStatus == "awaiting_review" }.compactMap { run in
-            run.latestReportId.map { Notice(id: "review-\($0)", body: L("Work is waiting for your review.", "Ada pekerjaan yang menunggu review Anda."), screen: .agents) }
+            run.latestReportId.map { Notice(id: "review-\($0)", body: L("Work is waiting for your review.", "Ada pekerjaan yang menunggu review Anda."), screen: .review) }
         }
         + agents.filter { $0.observedState == "blocked" && $0.fresh }.map {
             Notice(id: "blocked-\($0.targetFingerprint)", body: L("An agent is blocked and may need you.", "Ada agent yang terhambat dan mungkin membutuhkan Anda."), screen: .agents)
+        }
+        + chats.map {
+            Notice(id: "chat-\($0.id)-\($0.updatedAt)", body: L("Claude is waiting for your permission. No answer in 10 minutes means no.", "Claude menunggu izin Anda. Tanpa jawaban 10 menit berarti ditolak."), screen: .chat, item: $0.id, project: $0.workspaceId)
         }
 }
 
 /// `{"start":"22:00","end":"07:00"}`, possibly spanning midnight.
 func isQuiet(_ setting: Any?, now: Date = Date()) -> Bool {
-    guard let hours = setting as? [String: String], let start = hours["start"], let end = hours["end"], start != end else { return false }
-    let formatter = DateFormatter()
-    formatter.locale = Locale(identifier: "en_US_POSIX")
-    formatter.dateFormat = "HH:mm"
-    let time = formatter.string(from: now)
+    guard let hours = setting as? [String: String], let start = clock(hours["start"]).map(clockText), let end = clock(hours["end"]).map(clockText), start != end else { return false }
+    let time = clockText(now)
     return start < end ? (time >= start && time < end) : (time >= start || time < end)
 }
 

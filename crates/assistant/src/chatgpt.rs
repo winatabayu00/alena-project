@@ -84,6 +84,8 @@ pub struct ChatGpt {
     api: String,
     /// Refresh tokens rotate, so only one refresh may run at a time.
     refreshing: Arc<tokio::sync::Mutex<()>>,
+    /// Signing out and keeping a refreshed token never interleave.
+    storing: Arc<std::sync::Mutex<()>>,
     listener: Arc<std::sync::Mutex<Option<tokio::task::AbortHandle>>>,
 }
 
@@ -132,6 +134,7 @@ impl ChatGpt {
             auth,
             api,
             refreshing: Arc::default(),
+            storing: Arc::default(),
             listener: Arc::default(),
         }
     }
@@ -142,6 +145,7 @@ impl ChatGpt {
 
     pub fn logout(&self) -> Result<()> {
         self.stop_listening();
+        let _one = self.storing.lock().unwrap();
         self.store.save(None)
     }
 
@@ -321,6 +325,11 @@ impl ChatGpt {
                 .unwrap_or_else(|| "ChatGPT".into()),
             expires_at: now() + body["expires_in"].as_u64().unwrap_or(3600),
         };
+        let _one = self.storing.lock().unwrap();
+        // Signed out, or signed in again, while this refresh was on its way: that choice stands.
+        if old.is_some_and(|o| self.store.load().is_none_or(|t| t.refresh != o.refresh)) {
+            return Err(failed("the sign-in changed meanwhile"));
+        }
         self.store
             .save(Some(&tokens))
             .map_err(|e| ProviderError::Failed(e.message))?;
@@ -683,6 +692,30 @@ mod tests {
         assert_eq!(kept.access, "new-access");
         assert_eq!(kept.refresh, "old-refresh");
         assert!(seen.lock().unwrap()[0].contains("grant_type=refresh_token"));
+    }
+
+    #[tokio::test]
+    async fn signing_out_during_a_refresh_stays_signed_out() {
+        let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let auth = format!("http://{}", socket.local_addr().unwrap());
+        let store = signed_in(0);
+        let gpt = ChatGpt::new(store.clone(), auth, "http://unused".into());
+        let refresh = tokio::spawn({
+            let gpt = gpt.clone();
+            async move { gpt.check("m".into()).await }
+        });
+        let (mut stream, _) = socket.accept().await.unwrap();
+        gpt.logout().unwrap();
+        let body = json!({ "access_token": "new", "expires_in": 3600 }).to_string();
+        let out = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let mut asked = [0; 4096];
+        let _ = stream.read(&mut asked).await.unwrap();
+        stream.write_all(out.as_bytes()).await.unwrap();
+        assert!(refresh.await.unwrap().is_err());
+        assert!(store.load().is_none());
     }
 
     #[tokio::test]

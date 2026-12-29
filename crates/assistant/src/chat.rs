@@ -7,6 +7,7 @@ use async_trait::async_trait;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
 
@@ -196,6 +197,8 @@ impl ChatEngine for ClaudeChat {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
+            // Its own group, so what it started can be stopped with it.
+            .process_group(0)
             .kill_on_drop(true);
         let mut child = command.spawn().map_err(|e| {
             AppError::new(
@@ -203,6 +206,7 @@ impl ChatEngine for ClaudeChat {
                 format!("Claude did not start: {e}"),
             )
         })?;
+        let group = Group(child.id().and_then(|id| i32::try_from(id).ok()));
         let (Some(mut stdin), Some(stdout), Some(stderr)) =
             (child.stdin.take(), child.stdout.take(), child.stderr.take())
         else {
@@ -225,6 +229,8 @@ impl ChatEngine for ClaudeChat {
             String::from_utf8_lossy(&kept).trim().to_string()
         });
         tokio::spawn(async move {
+            // Dropped last, on every way out.
+            let group = group;
             let mut lines = BufReader::new(stdout).lines();
             let mut open = false;
             loop {
@@ -234,8 +240,13 @@ impl ChatEngine for ClaudeChat {
                             open |= matches!(message, ChatInput::User(_));
                             Some(write(message))
                         }
-                        // The app let go of this chat: the child is killed on drop.
-                        None => return,
+                        // The app let go of this chat. Claude Code gets a moment to end the
+                        // commands it runs in groups of their own; the rest is killed on drop.
+                        None => {
+                            group.signal(libc::SIGTERM);
+                            let _ = tokio::time::timeout(Duration::from_secs(3), child.wait()).await;
+                            return;
+                        }
                     },
                     line = lines.next_line() => match line {
                         Ok(Some(line)) => {
@@ -273,6 +284,24 @@ impl ChatEngine for ClaudeChat {
     }
 }
 
+/// The process group of one `claude`: it and the commands it started.
+struct Group(Option<i32>);
+
+impl Group {
+    fn signal(&self, signal: i32) {
+        if let Some(id) = self.0 {
+            // SAFETY: plain syscall. A group that is already gone answers ESRCH.
+            unsafe { libc::kill(-id, signal) };
+        }
+    }
+}
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        self.signal(libc::SIGKILL);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -298,6 +327,53 @@ echo 'out of quota' >&2
             .await
             .unwrap()
             .unwrap()
+    }
+
+    #[tokio::test]
+    async fn letting_go_of_a_chat_ends_the_commands_it_started() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("claude");
+        std::fs::write(
+            &program,
+            "#!/bin/sh\n(trap '' TERM; while :; do sleep 0.1; done) &\necho $! > child\nread -r x\nread -r y\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let claude = ClaudeChat {
+            program: Some(program),
+        };
+        let p = claude
+            .start(ChatStart {
+                folder: dir.path().into(),
+                resume: None,
+                mcp_config: None,
+                files: "/tmp/attached".into(),
+            })
+            .await
+            .unwrap();
+        let wait = || tokio::time::sleep(Duration::from_millis(50));
+        let mut child = None;
+        for _ in 0..100 {
+            child = std::fs::read_to_string(dir.path().join("child"))
+                .ok()
+                .and_then(|s| s.trim().parse::<i32>().ok());
+            if child.is_some() {
+                break;
+            }
+            wait().await;
+        }
+        let child = child.expect("the command started");
+        // SAFETY: signal 0 only asks whether the process exists.
+        let alive = || unsafe { libc::kill(child, 0) } == 0;
+        assert!(alive());
+        drop(p);
+        for _ in 0..100 {
+            if !alive() {
+                return;
+            }
+            wait().await;
+        }
+        panic!("the command outlived its chat");
     }
 
     #[tokio::test]

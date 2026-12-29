@@ -33,7 +33,7 @@ struct TaskRow: View {
                 HStack(spacing: 8) {
                     if let w = task.workspaceName { Text(verbatim: w) }
                     if task.status != "todo" { Text(statusText(task.status)) }
-                    if task.priority == "high" || task.priority == "urgent" { Label(task.priority, systemImage: "flag.fill") }
+                    if task.priority == "high" || task.priority == "urgent" { Label(priorityText(task.priority), systemImage: "flag.fill") }
                     if (task.overdue ?? 0) != 0 { Label(L("Overdue", "Terlambat"), systemImage: "clock.badge.exclamationmark").foregroundStyle(.red) }
                     if let n = task.subtaskCount, n > 0 { Text("\(task.subtaskDone ?? 0)/\(n)") }
                 }
@@ -174,6 +174,18 @@ struct TaskEditor: View {
         return parser.date(from: instant).map { format.string(from: $0) } ?? instant
     }
 
+    private func day(_ text: Binding<String>) -> Binding<Date> {
+        Binding(get: { Self.format.date(from: text.wrappedValue + " 12:00") ?? Date() }, set: { text.wrappedValue = dayText($0) })
+    }
+
+    private func setDue(_ kind: String) {
+        let date = Self.format.date(from: dueTime.v) ?? Self.format.date(from: due.v + " 17:00") ?? Calendar.current.date(bySettingHour: 17, minute: 0, second: 0, of: Date()) ?? Date()
+        due.v = kind == "day" ? dayText(date) : ""
+        dueTime.v = kind == "time" ? Self.format.string(from: date) : ""
+    }
+
+    private func dayText(_ date: Date) -> String { String(Self.format.string(from: date).prefix(10)) }
+
     /// The newest copy, so version checks use what the daemon last reported.
     private var current: TaskItem { latest.v ?? task }
     @StateObject private var latest = Box<TaskItem?>(nil)
@@ -183,11 +195,20 @@ struct TaskEditor: View {
             TextField(L("Title", "Judul"), text: $title.v)
             TextField(L("Description", "Deskripsi"), text: $notes.v, axis: .vertical).lineLimit(3...8)
             Picker(L("Priority", "Prioritas"), selection: $priority.v) {
-                ForEach(["low", "normal", "high", "urgent"], id: \.self) { Text($0).tag($0) }
+                ForEach(["low", "normal", "high", "urgent"], id: \.self) { Text(priorityText($0)).tag($0) }
             }
-            TextField(L("Plan date (YYYY-MM-DD)", "Tanggal rencana (YYYY-MM-DD)"), text: $plan.v)
-            TextField(L("Due date (YYYY-MM-DD)", "Tenggat (YYYY-MM-DD)"), text: $due.v)
-            TextField(L("Or due date and time (YYYY-MM-DD HH:MM)", "Atau tenggat dan jam (YYYY-MM-DD HH:MM)"), text: $dueTime.v)
+            Toggle(L("Planned for a day", "Direncanakan di hari tertentu"), isOn: Binding(get: { !plan.v.isEmpty }, set: { plan.v = $0 ? dayText(Date()) : "" }))
+            if !plan.v.isEmpty { DatePicker(L("Plan date", "Tanggal rencana"), selection: day($plan.v), displayedComponents: .date) }
+            Picker(L("Due", "Tenggat"), selection: Binding(get: { !dueTime.v.isEmpty ? "time" : due.v.isEmpty ? "" : "day" }, set: setDue)) {
+                Text(L("No due date", "Tanpa tenggat")).tag("")
+                Text(L("On a day", "Pada tanggal")).tag("day")
+                Text(L("At a time", "Pada jam")).tag("time")
+            }
+            if !dueTime.v.isEmpty {
+                DatePicker(L("Due date and time", "Tanggal dan jam tenggat"), selection: Binding(get: { Self.format.date(from: dueTime.v) ?? Date() }, set: { dueTime.v = Self.format.string(from: $0) }))
+            } else if !due.v.isEmpty {
+                DatePicker(L("Due date", "Tanggal tenggat"), selection: day($due.v), displayedComponents: .date)
+            }
             Picker(L("Workspace", "Workspace"), selection: Binding(get: { current.workspaceId }, set: { to in
                 write("tasks.move", ["task_id": task.id, "expected_version": current.version, "workspace_id": to])
             })) {
@@ -207,8 +228,8 @@ struct TaskEditor: View {
                     }
                 }
                 TextField(L("Add a step", "Tambah langkah"), text: $step.v).onSubmit {
-                    write("subtasks.create", ["task_id": task.id, "title": step.v])
-                    step.v = ""
+                    // The draft stays until the daemon confirms the write.
+                    Task { if await store.send("subtasks.create", ["task_id": task.id, "title": step.v]) { step.v = "" } }
                 }
             }
 
@@ -220,8 +241,7 @@ struct TaskEditor: View {
                     }
                 }
                 TextField(L("Add a comment", "Tambah komentar"), text: $note.v).onSubmit {
-                    write("tasks.comment", ["task_id": task.id, "body": note.v])
-                    note.v = ""
+                    Task { if await store.send("tasks.comment", ["task_id": task.id, "body": note.v]) { note.v = "" } }
                 }
             }
             if let runs = detail.v?.runs, !runs.isEmpty {
@@ -250,6 +270,7 @@ struct TaskEditor: View {
             if let error = store.errorMessage { Text(error).foregroundStyle(.red) }
         }
         .formStyle(.grouped)
+        .textFieldStyle(.roundedBorder)
         .frame(minWidth: 520, minHeight: 480)
         .task(id: store.revision) { await load() }
         .sheet(isPresented: $dispatching.v) { DispatchSheet(task: current).environmentObject(store) }
@@ -287,9 +308,6 @@ struct TaskEditor: View {
             } else if let date = Self.format.date(from: dueTime.v) {
                 patch["due_at"] = ISO8601DateFormatter().string(from: date)
                 patch["due_date"] = NSNull()
-            } else {
-                store.errorMessage = L("Write the due time as YYYY-MM-DD HH:MM.", "Tulis tenggat sebagai YYYY-MM-DD HH:MM.")
-                return
             }
         }
         if patch.isEmpty { return dismiss() }

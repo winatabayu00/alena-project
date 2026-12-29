@@ -164,7 +164,16 @@ pub async fn handle(app: &App, ctx: &mut Ctx<'_>, method: &str, p: Value) -> Res
             crate::workspaces::active(ctx, &p.workspace_id).await?;
             let mode = crate::system::setting(ctx, "assistant_mode").await?;
             // The mode decides the route; there is no fallback to another provider.
-            let pm = match mode.as_str() {
+            // Text the owner types into a named terminal session goes there whatever the mode is.
+            let named = ctx.actor.kind == ActorKind::OwnerUi
+                && p.target_session_id.is_some()
+                && p.reply_hint == Some(false);
+            let route = if named {
+                Some("external_pm")
+            } else {
+                mode.as_str()
+            };
+            let pm = match route {
                 Some("external_pm") => {
                     let (Some(target), Some(fingerprint)) =
                         (p.target_session_id.clone(), p.target_fingerprint.clone())
