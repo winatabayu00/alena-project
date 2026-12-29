@@ -1,5 +1,7 @@
+import AVFoundation
+#if os(macOS)
 import CoreAudio
-import Foundation
+#endif
 
 /// Judges whether the last pause ended the owner's turn. It runs inside the app: the microphone
 /// never leaves this process.
@@ -223,6 +225,24 @@ final class AudioRing: @unchecked Sendable {
     }
 }
 
+#if os(iOS)
+/// Where the sound comes out, as far as the audio session says.
+struct AudioRoute: Equatable {
+    var headphones = false
+    /// The phone's own speaker or something worn; AirPlay, HDMI and car speakers keep the button only.
+    var allowsBargeIn = false
+
+    /// Seconds of unbroken sound that count as a person: longer where the reply may leak back in.
+    var sustained: Double { headphones ? 0.2 : 0.3 }
+
+    static func current() -> AudioRoute {
+        let ports = AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portType)
+        // Bluetooth does not say whether it is a headset or a speaker.
+        let known: [AVAudioSession.Port] = [.headphones, .builtInSpeaker, .builtInReceiver, .bluetoothHFP, .bluetoothLE]
+        return AudioRoute(headphones: ports == [.headphones], allowsBargeIn: !ports.isEmpty && ports.allSatisfy(known.contains))
+    }
+}
+#else
 /// Where the sound comes out, as far as Core Audio says.
 struct AudioRoute: Equatable {
     var transport: UInt32
@@ -254,3 +274,4 @@ struct AudioRoute: Equatable {
                           headphones: read(device, kAudioDevicePropertyDataSource, kAudioDevicePropertyScopeOutput) == 0x6864_706E)
     }
 }
+#endif

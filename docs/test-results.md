@@ -171,3 +171,15 @@ Apple M1, macOS 27.3, branch `feat/voice-v2.1`. No microphone, speaker, real voi
 | `ALENA_TURN_FIXTURES=… swift test --filter testLabelledRecordings` | Runs on one synthetic tone; says nothing about speech |
 
 Not run: UI tests (`ALENA_UI_TESTS=1`), a release build and package, synthesis with Nina through the changed worker protocol.
+
+## iPhone hands-free talk (29 December 2026)
+
+Apple M1, macOS 27.3, Xcode 27.3, branch `feat/iphone-hands-free`. No iPhone, microphone, speaker or real assistant account was used.
+
+| Check | Result |
+|---|---|
+| `scripts/test.sh` (format, clippy, Rust and Swift tests, iPhone build, smoke test with real Herdr) | passed: 171 Rust tests, 1 ignored (voice model download); 54 Swift tests, 1 skipped (needs labelled recordings or a model) |
+| iPhone app compiled and linked for a real device (`iphoneos` 27.3, unsigned) | passed, now part of `scripts/test.sh` |
+| New tests: `a_phone_hears_its_answer_while_it_is_being_written`, `PhoneTalkTests` (5: growing answer, lost connection, order, unconfirmed message, refusal, change of project) | passed |
+
+Not run: the app on an iPhone (microphone, echo, Bluetooth, Tailscale, dictation download), the UI tests (`ALENA_UI_TESTS=1`).

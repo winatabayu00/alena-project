@@ -43,6 +43,10 @@ The iPhone app (`apps/ios`) shows today's tasks, a calendar, the daily report an
 3. Install Tailscale on the Mac and the iPhone, signed in to the same network, and turn it on.
 4. On the Mac: **Settings → iPhone → Allow**, then **Pair a phone**. On the iPhone: **Scan the QR code**.
 
+**Talking hands-free:** open **Talk**, tap the microphone once and speak Indonesian. A pause sends the sentence, the answer is read aloud while the Mac writes it, then the phone listens again. The first time, Apple's Indonesian dictation is downloaded after you agree. **Interrupt** stops the reading. Under **Options** you choose the project, **Check before sending** (each sentence waits in the message box) and **Talk over answers** (off at first; it can mishear the phone's own voice). A sentence that sounds unfinished, or that the Mac did not confirm, is not sent again by itself: it waits in the message box. Locking the phone, leaving the app or the Talk tab, a phone call, or five minutes without speech closes the microphone; the screen stays on while it listens.
+
+The iPhone needs iOS 26 or later, and the Mac needs the same version of Alena.
+
 The phone can add and finish your own tasks and tick their steps. It cannot approve anything, open Claude chats, change settings, or make the assistant read project files. **Remove** next to a device on the Mac cuts it off at once.
 
 ### Look and profile

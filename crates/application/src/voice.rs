@@ -278,6 +278,28 @@ fn chosen(config: &Value) -> Result<String> {
         })
 }
 
+/// The pieces of an answer to read aloud. While it is being written, `partial` stands for it.
+pub(crate) fn spoken(config: &Value, partial: Option<&str>, content: &str) -> Value {
+    let locale = config["locale"].as_str().unwrap_or("id-ID");
+    let segments = match partial {
+        // Only pieces that later text cannot change.
+        Some(text) => crate::spoken::settled(text, locale),
+        None => crate::spoken::speech(content, locale),
+    };
+    let base = config["profile"]["pause_ms"].as_u64().unwrap_or(180);
+    let preset = config["profile"]["preset"].as_str().unwrap_or_default();
+    let (texts, pauses): (Vec<_>, Vec<_>) = segments
+        .into_iter()
+        .map(|s| (s.text, s.pause.millis(base, preset)))
+        .unzip();
+    json!({
+        "segments": texts,
+        "pauses": pauses,
+        "pause_ms": base,
+        "final": partial.is_none(),
+    })
+}
+
 impl App {
     pub fn set_voice_engine(&self, engine: std::sync::Arc<dyn VoiceEngine>) {
         let _ = self.voice_engine.set(engine);
@@ -292,7 +314,7 @@ impl App {
         })
     }
 
-    async fn voice_config(&self, actor: &Actor) -> Result<Value> {
+    pub(crate) async fn voice_config(&self, actor: &Actor) -> Result<Value> {
         Ok(self.read(actor, "voice.settings.get", json!({})).await?["config"].take())
     }
 
@@ -374,24 +396,7 @@ impl App {
                     )
                     .await?
                 };
-                let locale = config["locale"].as_str().unwrap_or("id-ID");
-                let segments = match &partial {
-                    // Only pieces that later text cannot change.
-                    Some(text) => crate::spoken::settled(text, locale),
-                    None => crate::spoken::speech(content.s("content"), locale),
-                };
-                let base = config["profile"]["pause_ms"].as_u64().unwrap_or(180);
-                let preset = config["profile"]["preset"].as_str().unwrap_or_default();
-                let (texts, pauses): (Vec<_>, Vec<_>) = segments
-                    .into_iter()
-                    .map(|s| (s.text, s.pause.millis(base, preset)))
-                    .unzip();
-                Ok(json!({
-                    "segments": texts,
-                    "pauses": pauses,
-                    "pause_ms": base,
-                    "final": partial.is_none(),
-                }))
+                Ok(spoken(&config, partial.as_deref(), content.s("content")))
             }
             "voice.synthesize" => {
                 let p: Synthesize = params(p)?;

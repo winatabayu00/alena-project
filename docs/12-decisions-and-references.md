@@ -51,6 +51,7 @@ Owner decision: a paired iPhone may reach the daemon over the owner's Tailscale 
 - **Every request is signed** over device, time, nonce, method and parameters; old, repeated and altered requests are refused.
 - **Actor `phone_remote`** gets a fixed list of methods and parameters: tasks (list, read, add manual, complete manual, tick steps of manual tasks), calendar, daily report, and messages to the built-in assistant. No approvals, Claude chats, settings, secrets, MCP, export or deletion. A message from the phone never gets the repository tools, and the phone reads only conversations it started.
 - Restoring a backup revokes every paired phone and keeps this Mac's setting.
+- **Hands-free talk (29 Dec 2026, owner request):** the app compiles the Mac's voice session (`Voice.swift`, `Microphone.swift`, `TurnTaking.swift`, `LocalVoice.swift`) instead of a second one, so it needs iOS 26. Speech becomes text on the phone, and the phone's Apple voice reads the answer; `voice.*` stays closed to it. `phone.reply` also returns the answer so far (already redacted) and the pieces to read, only for messages of that phone. No new method and no background audio: the signing key works only while the phone is unlocked, so locking ends the talk.
 - Limits: anyone holding the unlocked phone can use these methods (no extra Face ID step); responses are protected by Tailscale but not separately signed.
 
 ## 12.3 Technical references (accessed 26 Dec 2026 unless noted)

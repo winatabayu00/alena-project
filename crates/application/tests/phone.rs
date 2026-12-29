@@ -329,3 +329,62 @@ async fn a_phone_message_gets_no_repository_tools_and_reads_only_its_own_replies
         Code::NotFound
     );
 }
+
+#[tokio::test]
+async fn a_phone_hears_its_answer_while_it_is_being_written() {
+    let (h, phone, w) = paired().await;
+    h.ok(
+        "settings.update",
+        json!({ "key": "assistant_mode", "value": "internal" }),
+    )
+    .await;
+    let go = std::sync::Arc::new(tokio::sync::Notify::new());
+    {
+        let mut model = h.model.lock().unwrap();
+        model.stream = Some((
+            "Tugas sudah dicatat. token=ghp_abcdefghijklmnop1234 aman. Sisanya belum".into(),
+            go.clone(),
+        ));
+        model
+            .steps
+            .push_back(Ok(Step::Reply("Tugas sudah dicatat. Selesai.".into())));
+    }
+    let sent = phone
+        .call(
+            &h,
+            "assistant.message",
+            json!({ "workspace_id": w, "message": "hi" }),
+        )
+        .await
+        .unwrap();
+    let ask = json!({ "message_id": sent["id"] });
+    let mut early = Value::Null;
+    for _ in 0..200 {
+        h.app.tick().await.unwrap();
+        early = phone.call(&h, "phone.reply", ask.clone()).await.unwrap();
+        if early["partial"].is_string() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(early["final"], false);
+    assert!(early["reply"].is_null());
+    assert!(!early["segments"].as_array().unwrap().is_empty(), "{early}");
+    assert!(!early.to_string().contains("ghp_abc"), "{early}");
+
+    go.notify_one();
+    let mut late = Value::Null;
+    for _ in 0..200 {
+        late = phone.call(&h, "phone.reply", ask.clone()).await.unwrap();
+        if late["reply"].is_string() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(late["final"], true, "{late}");
+    assert!(late["partial"].is_null());
+    assert_eq!(
+        late["segments"].as_array().unwrap().len(),
+        late["pauses"].as_array().unwrap().len()
+    );
+}
