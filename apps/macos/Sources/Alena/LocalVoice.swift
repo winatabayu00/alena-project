@@ -116,6 +116,12 @@ func decodeSpeech(_ reply: Data) throws -> AVAudioPCMBuffer {
     func begin()
     func schedule(_ buffer: AVAudioPCMBuffer, played: @escaping @MainActor () -> Void)
     func halt()
+    /// Quieter while the owner may be talking over it.
+    func soften(_ on: Bool)
+}
+
+extension SpeechOutput {
+    func soften(_ on: Bool) {}
 }
 
 extension AVAudioPlayerNode: SpeechOutput {
@@ -124,6 +130,7 @@ extension AVAudioPlayerNode: SpeechOutput {
         scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { _ in Task { @MainActor in played() } }
     }
     @MainActor func halt() { stop() }
+    @MainActor func soften(_ on: Bool) { volume = on ? 0.2 : 1 }
 }
 
 /// Counts what the player still holds, in seconds and bytes. Long pieces are handed over in slices, so
@@ -304,8 +311,11 @@ final class Utterance: @unchecked Sendable {
         Task { await play(backend, next, mine) }
     }
 
+    func soften(_ on: Bool) { host?.output.soften(on) }
+
     private func setAudible(_ on: Bool) {
         guard on != audible else { return }
+        soften(false)
         audible = on
         on ? host?.began() : host?.ended()
     }

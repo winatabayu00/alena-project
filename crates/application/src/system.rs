@@ -31,11 +31,13 @@ fn check_setting(key: &str, v: &Value) -> Result<()> {
         "widgets_all_spaces" => v.is_boolean(),
         // Off unless the owner turns it on; the only setting that opens a network listener.
         // `repo`: questions from the phone may also read the project files the owner allowed.
+        // `work`: a tap on the phone may send the assistant's plan to Claude, and watch and stop it.
         "phone" => {
             v["enabled"].is_boolean()
                 && v.as_object().is_some_and(|o| {
-                    o.iter()
-                        .all(|(k, v)| matches!(k.as_str(), "enabled" | "repo") && v.is_boolean())
+                    o.iter().all(|(k, v)| {
+                        matches!(k.as_str(), "enabled" | "repo" | "work") && v.is_boolean()
+                    })
                 })
         }
         "profile" => matches!(v.as_str(), Some("developer" | "marketing" | "design")),

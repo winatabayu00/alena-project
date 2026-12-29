@@ -21,6 +21,8 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 /// About 90 seconds of 22 kHz audio; also keeps a base64 reply under the 8 MiB frame.
 const MAX_PCM: u64 = 4 * 1024 * 1024;
 const IDLE_SECONDS: u64 = 120;
+/// 30 seconds of 16 kHz speech, as much as the recogniser takes at once.
+const MAX_SPEECH: usize = 30 * 16_000 * 2;
 /// How long a cancelled segment may run on. Nina needs about 0.2 s for one and 0.9 s to load again.
 const DRAIN: Duration = Duration::from_millis(700);
 
@@ -60,6 +62,8 @@ pub struct Engine {
     program: PathBuf,
     timeout: Duration,
     worker: Arc<Mutex<Option<Worker>>>,
+    /// Turns speech into text. Its own process: in a call both models are in use at once.
+    ear: Mutex<Option<Worker>>,
     idle: AtomicU64,
     counts: Arc<Counts>,
     /// The one running download and the switch that stops it.
@@ -79,7 +83,12 @@ impl Engine {
     pub fn new(data_dir: &Path, program: PathBuf) -> Engine {
         let store = Store::new(
             data_dir,
-            vec![Model::nina(), Model::supertonic(), Model::smart_turn()],
+            vec![
+                Model::nina(),
+                Model::supertonic(),
+                Model::smart_turn(),
+                Model::whisper(),
+            ],
         );
         store.sweep();
         Engine::with(store, program, TIMEOUT)
@@ -91,6 +100,7 @@ impl Engine {
             program,
             timeout,
             worker: Arc::default(),
+            ear: Mutex::default(),
             idle: AtomicU64::new(IDLE_SECONDS),
             counts: Arc::default(),
             downloading: std::sync::Mutex::new(None),
@@ -105,16 +115,23 @@ impl Engine {
     }
 
     async fn start(&self, id: &str) -> Result<Worker> {
-        if !self.store.find(id)?.voice() {
+        let model = self.store.find(id)?;
+        if !model.voice() && !model.hears {
             return Err(fail("VOICE_MODEL_MISSING", "that model is not a voice"));
         }
+        let hears = model.hears;
         // Hashing the voice takes a moment, so it stays off the async threads.
         let (store, name) = (self.store.clone(), id.to_string());
         let ready = tokio::task::spawn_blocking(move || store.ready(&name))
             .await
             .map_err(|_| fail("VOICE_ENGINE_CRASHED", "the check was interrupted"))??;
-        let mut child = Command::new(&self.program)
-            .args(&ready)
+        let mut command = Command::new(&self.program);
+        if hears {
+            command.arg("--hear").arg(&ready[0]);
+        } else {
+            command.args(&ready);
+        }
+        let mut child = command
             // Nothing of the daemon's environment reaches the worker.
             .env_clear()
             .stdin(Stdio::piped())
@@ -136,7 +153,14 @@ impl Engine {
         })
     }
 
-    /// The loaded worker for this voice, or a new one.
+    fn hearing(&self) -> Result<&str> {
+        let model = self.store.catalog.iter().find(|m| m.hears);
+        model
+            .map(|m| m.id.as_str())
+            .ok_or_else(|| fail("VOICE_MODEL_MISSING", "no model hears"))
+    }
+
+    /// The loaded worker for this model, or a new one.
     async fn take(&self, slot: &mut Option<Worker>, id: &str) -> Result<Worker> {
         let alive = slot
             .take()
@@ -147,6 +171,29 @@ impl Engine {
             None => self.start(id).await,
         }
     }
+}
+
+/// One recording to the recogniser. None: the stream can no longer be trusted.
+async fn listen(w: &mut Worker, pcm: &[u8]) -> Option<String> {
+    w.asked += 1;
+    let request = serde_json::json!({ "id": w.asked, "bytes": pcm.len() });
+    w.input
+        .write_all(format!("{request}\n").as_bytes())
+        .await
+        .ok()?;
+    w.input.write_all(pcm).await.ok()?;
+    w.input.flush().await.ok()?;
+    let mut line = String::new();
+    (&mut w.output)
+        .take(64 * 1024)
+        .read_line(&mut line)
+        .await
+        .ok()?;
+    let answer: serde_json::Value = serde_json::from_str(&line).ok()?;
+    if answer["id"].as_u64() != Some(w.asked) {
+        return None;
+    }
+    answer["text"].as_str().map(str::to_string)
 }
 
 async fn ask(w: &mut Worker, text: &str, how: &Delivery) -> Answer {
@@ -203,7 +250,7 @@ impl VoiceEngine for Engine {
                 let mut item = serde_json::json!({
                     "id": m.id, "name": m.name, "revision": m.revision, "locale": m.locale,
                     "license": m.license, "bytes": m.bytes(), "hosts": m.hosts(),
-                    "kind": if m.voice() { "voice" } else { "turn" },
+                    "kind": if m.voice() { "voice" } else if m.hears { "hearing" } else { "turn" },
                     "capabilities": m.capabilities,
                     "installed": installed,
                 });
@@ -211,7 +258,7 @@ impl VoiceEngine for Engine {
                     item["received"] = received.into();
                 }
                 // The app loads the turn model itself; only a verified file is handed over.
-                if installed && !m.voice() {
+                if installed && !m.voice() && !m.hears {
                     if let Some(path) = self.store.path(&m.id) {
                         item["path"] = path.to_string_lossy().into_owned().into();
                     }
@@ -258,7 +305,9 @@ impl VoiceEngine for Engine {
 
     async fn remove(&self, id: &str) -> Result<()> {
         let mut worker = self.worker.lock().await;
+        let mut ear = self.ear.lock().await;
         *worker = None;
+        *ear = None;
         self.store.remove(id)
     }
 
@@ -337,6 +386,42 @@ impl VoiceEngine for Engine {
         Ok(())
     }
 
+    async fn hear(&self, pcm: &[u8]) -> Result<String> {
+        if pcm.is_empty() || pcm.len() > MAX_SPEECH || !pcm.len().is_multiple_of(2) {
+            return Err(alena_domain::AppError::bad("up to 30 seconds of speech"));
+        }
+        let mut slot = self.ear.lock().await;
+        // Back in the slot only after a whole answer; dropped anywhere else, it is killed.
+        let mut w = self.take(&mut slot, self.hearing()?).await?;
+        match tokio::time::timeout(self.timeout, listen(&mut w, pcm)).await {
+            Ok(Some(text)) => {
+                w.used = Instant::now();
+                *slot = Some(w);
+                Ok(text)
+            }
+            Ok(None) => {
+                count(&self.counts.failures);
+                Err(fail(
+                    "VOICE_ENGINE_CRASHED",
+                    "speech recognition failed; try again",
+                ))
+            }
+            Err(_) => {
+                count(&self.counts.failures);
+                Err(fail("VOICE_TIMEOUT", "speech recognition took too long"))
+            }
+        }
+    }
+
+    async fn warm_hearing(&self) -> Result<()> {
+        if let Ok(mut slot) = self.ear.try_lock() {
+            let mut w = self.take(&mut slot, self.hearing()?).await?;
+            w.used = Instant::now();
+            *slot = Some(w);
+        }
+        Ok(())
+    }
+
     fn idle_after(&self, seconds: u64) {
         self.idle.store(seconds, Ordering::Relaxed);
     }
@@ -351,11 +436,13 @@ impl VoiceEngine for Engine {
     }
 
     async fn tick(&self) {
-        // A synthesis in flight holds the lock and is not idle.
-        if let Ok(mut slot) = self.worker.try_lock() {
-            let idle = Duration::from_secs(self.idle.load(Ordering::Relaxed));
-            if slot.as_ref().is_some_and(|w| w.used.elapsed() > idle) {
-                *slot = None;
+        let idle = Duration::from_secs(self.idle.load(Ordering::Relaxed));
+        // Work in flight holds the lock and is not idle.
+        for slot in [&*self.worker, &self.ear] {
+            if let Ok(mut slot) = slot.try_lock() {
+                if slot.as_ref().is_some_and(|w| w.used.elapsed() > idle) {
+                    *slot = None;
+                }
             }
         }
     }

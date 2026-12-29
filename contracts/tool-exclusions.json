@@ -64,12 +64,18 @@
       ]
     },
     {
-      "reason": "Pairing, revoking and the gateway of the owner phone; a model never opens network access.",
+      "reason": "Pairing, revoking and the gateway of the owner phone, with its sound and the plans the owner sends to Claude by a tap; a model never opens network access or starts an agent.",
       "methods": [
         "phone.status",
         "phone.pair_start",
         "phone.revoke",
-        "phone.reply"
+        "phone.reply",
+        "phone.call",
+        "phone.hear",
+        "phone.say",
+        "phone.work_start",
+        "phone.work",
+        "phone.work_stop"
       ]
     },
     {

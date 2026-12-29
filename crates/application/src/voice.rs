@@ -58,6 +58,17 @@ pub trait VoiceEngine: Send + Sync {
     async fn warm(&self, _id: &str) -> Result<()> {
         Ok(())
     }
+    /// The words in a 16 kHz mono s16le recording; empty when nobody spoke. Kept in memory only.
+    async fn hear(&self, _pcm: &[u8]) -> Result<String> {
+        Err(AppError::new(
+            Code::UnsupportedCapability,
+            "VOICE_PROVIDER_UNAVAILABLE: this Mac cannot recognise speech",
+        ))
+    }
+    /// Load the recogniser before it is needed.
+    async fn warm_hearing(&self) -> Result<()> {
+        Ok(())
+    }
     /// How long an unused worker stays loaded.
     fn idle_after(&self, _seconds: u64) {}
     /// Counts of worker starts, cancelled requests and failures, for diagnosis.
@@ -325,7 +336,7 @@ impl App {
         let _ = self.voice_engine.set(engine);
     }
 
-    fn engine(&self) -> Result<&std::sync::Arc<dyn VoiceEngine>> {
+    pub(crate) fn engine(&self) -> Result<&std::sync::Arc<dyn VoiceEngine>> {
         self.voice_engine.get().ok_or_else(|| {
             AppError::new(
                 Code::UnsupportedCapability,

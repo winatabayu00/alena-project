@@ -102,4 +102,39 @@ private actor FakeMac {
         let conversations = await mac.asked.filter { $0.message == "baru" }.map(\.conversation)
         XCTAssertEqual(conversations, [nil])
     }
+
+    func testAPlanIsSentByATapAndClaudeIsFollowedToItsEnd() async {
+        let planned = #"{"status":"sent","conversation_id":"c","reply":"Siap.","plan":"1. Perbaiki login","segments":[],"pauses":[]}"#
+        func report(_ state: String) -> Result<String, RPCError> {
+            .success(#"{"state":"\#(state)","error":null,"waiting_for":[],"steps":["Edit a"],"files":[],"files_total":0,"text":null}"#)
+        }
+        let mac = FakeMac([
+            "assistant.message": [.success(sent)], "phone.reply": [.success(planned)],
+            "phone.work_start": [gone, report("running")],
+            "phone.work": [report("running"), gone, report("waiting"), report("running"), report("done")],
+        ])
+        let talk = talk(mac)
+        var told: [String] = []
+        talk.onWork = { told.append($0.state) }
+        talk.send("gas", in: "w")
+        await until("offered") { talk.offer?.text == "1. Perbaiki login" }
+        XCTAssertNil(talk.work, "nothing starts without the tap")
+        await talk.startWork()
+        XCTAssertEqual(talk.workProblem, "no network")
+        XCTAssertNotNil(talk.offer, "still there to tap again")
+        await talk.startWork()
+        XCTAssertNil(talk.offer)
+        XCTAssertEqual(talk.sent?.message, "m")
+        await until("done") { talk.work?.state == "done" }
+        XCTAssertEqual(told, ["waiting", "done"])
+        XCTAssertEqual(talk.workProblem, "")
+
+        // Opened again later: the end is shown, not told a second time.
+        let sent = talk.sent
+        told = []
+        talk.restart("c", sent: sent)
+        await until("shown") { talk.work?.state == "done" }
+        XCTAssertEqual(told, [])
+        XCTAssertEqual(talk.conversation, "c")
+    }
 }

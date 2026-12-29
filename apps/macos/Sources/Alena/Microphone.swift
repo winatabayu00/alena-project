@@ -29,11 +29,24 @@ enum MicrophoneEvent {
     func lostAudio() -> Bool
     /// The last seconds at 16 kHz, for judging a pause.
     func latest() -> [Float]
-    func forget()
+    /// The turn was handed over, or everything heard so far is of no use.
+    func forget(everything: Bool)
+    /// Words come only in pauses, for the whole turn so far, and some time after they were said.
+    var hearsInPauses: Bool { get }
+    /// How long the turn being spoken is; 0 when the microphone does not record turns.
+    var turnSeconds: Double { get }
+    /// A reply is playing: recognise the owner's voice without waiting for a pause.
+    func hurry(_ on: Bool)
     /// Replies are played here while the microphone is open, so they can be cancelled out of it.
     var speaker: (output: any SpeechOutput, format: AVAudioFormat)? { get }
     /// The system accepted the request to cancel echo. Whether that works on a route is not known here.
     var asksToCancelEcho: Bool { get }
+}
+
+extension Microphone {
+    var hearsInPauses: Bool { false }
+    var turnSeconds: Double { 0 }
+    func hurry(_ on: Bool) {}
 }
 
 /// What the audio thread and the main thread both touch.
@@ -53,7 +66,8 @@ private final class MicrophoneGate: @unchecked Sendable {
     }
 }
 
-/// Apple's on-device Indonesian dictation on the default microphone. One object per listening session.
+/// The default microphone, with Apple's on-device Indonesian dictation, or with a recogniser that takes
+/// a whole turn at a time (the owner's Mac, in a call). One object per listening session.
 @available(macOS 26, *)
 @MainActor final class AppleMicrophone: Microphone {
     private let gate = MicrophoneGate()
@@ -68,6 +82,20 @@ private final class MicrophoneGate: @unchecked Sendable {
     private var results: Task<Void, Never>?
     private var watcher: (any NSObjectProtocol)?
     private(set) var asksToCancelEcho = false
+    /// 16 kHz mono 16-bit speech in, words out.
+    private let remote: (@Sendable (Data) async throws -> String)?
+    private let recorder: TurnRecorder?
+    private var events: (@MainActor (MicrophoneEvent) -> Void)?
+    private var hurrying = false
+    /// The one request to the recogniser, and a count that makes answers about a forgotten turn void.
+    private var request: Task<Void, Never>?
+    private var turn = 0
+    private var unheard = false
+
+    init(remote: (@Sendable (Data) async throws -> String)? = nil) {
+        self.remote = remote
+        recorder = remote == nil ? nil : TurnRecorder()
+    }
 
     nonisolated private static var playback: AVAudioFormat {
         AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
@@ -75,17 +103,67 @@ private final class MicrophoneGate: @unchecked Sendable {
 
     var allowed: Bool { AVCaptureDevice.authorizationStatus(for: .audio) == .authorized }
     func ask() async -> Bool { await AVCaptureDevice.requestAccess(for: .audio) }
-    func installed() async -> Bool { await AssetInventory.status(forModules: [module]) >= .installed }
+    func installed() async -> Bool {
+        if remote != nil { return true }
+        return await AssetInventory.status(forModules: [module]) >= .installed
+    }
     func install() async throws {
         try await AssetInventory.assetInstallationRequest(supporting: [module])?.downloadAndInstall()
     }
 
     var speaker: (output: any SpeechOutput, format: AVAudioFormat)? { player.map { ($0, Self.playback) } }
     func mute(_ on: Bool) { gate.mute(on) }
-    func lostAudio() -> Bool { gate.takeDropped() }
+    func lostAudio() -> Bool { gate.takeDropped() || unheard }
     func latest() -> [Float] { ring.latest() }
-    func forget() { ring.clear() }
-    func finalize() async { try? await analyzer?.finalize(through: nil) }
+    var hearsInPauses: Bool { remote != nil }
+    var turnSeconds: Double { recorder?.seconds ?? 0 }
+    func hurry(_ on: Bool) { hurrying = on }
+    func forget(everything: Bool) {
+        ring.clear()
+        turn += 1
+        recorder?.forget(everything: everything)
+    }
+    func finalize() async {
+        guard remote != nil else {
+            try? await analyzer?.finalize(through: nil)
+            return
+        }
+        unheard = true
+        await request?.value
+        recognise(now: true)
+        await request?.value
+        if !closed { unheard = false }
+    }
+
+    /// Sends the turn so far to the recogniser, one request at a time. Recognising changes nothing, so a
+    /// network that comes and goes is simply asked again.
+    private func recognise(now: Bool = false) {
+        guard !closed, request == nil, let remote, let piece = recorder?.due(now: now, soon: hurrying) else { return }
+        let mine = turn
+        let began = ContinuousClock.now
+        request = Task { [weak self] in
+            let sound = pcm16(piece.samples)
+            for attempt in 1... {
+                do {
+                    let text = try await remote(sound)
+                    guard let self, !closed else { return }
+                    request = nil
+                    VoiceTrace.note("remote_heard", since: began)
+                    guard mine == turn else { return }
+                    if text.isEmpty { recorder?.forget(everything: false) } else { events?(.heard(text, final: false, until: piece.until)) }
+                    return
+                } catch {
+                    guard let self, !closed else { return }
+                    guard attempt < 5 else {
+                        request = nil
+                        events?(.failed(error.localizedDescription))
+                        return
+                    }
+                    try? await Task.sleep(for: .seconds(1))
+                }
+            }
+        }
+    }
 
     func open(_ events: @escaping @MainActor (MicrophoneEvent) -> Void) async throws {
         #if os(iOS)
@@ -105,6 +183,18 @@ private final class MicrophoneGate: @unchecked Sendable {
         }
         engine.attach(player)
         engine.connect(player, to: engine.mainMixerNode, format: Self.playback)
+        if let recorder {
+            (self.engine, self.player, self.events) = (engine, player, events)
+            try start(engine, events) { [weak self, gate, ring] in
+                try Self.tap(input, into: nil, through: gate, ring: ring, recorder: recorder) { speech, seconds in
+                    Task { @MainActor in
+                        events(.sound(speech: speech, seconds: seconds))
+                        self?.recognise()
+                    }
+                }
+            }
+            return
+        }
         guard let target = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module]) else {
             throw CocoaError(.featureUnsupported)
         }
@@ -113,11 +203,10 @@ private final class MicrophoneGate: @unchecked Sendable {
         // About 10 seconds of the recogniser falling behind; then the oldest audio is dropped.
         let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream(bufferingPolicy: .bufferingNewest(120))
         let listen = { [gate, ring] in
-            try Self.tap(input, into: continuation, as: target, through: gate, ring: ring) { speech, seconds in
+            try Self.tap(input, into: (continuation, target), through: gate, ring: ring, recorder: nil) { speech, seconds in
                 Task { @MainActor in events(.sound(speech: speech, seconds: seconds)) }
             }
         }
-        try listen()
         let analyzer = SpeechAnalyzer(modules: [module])
         self.analyzer = analyzer
         results = Task { [module] in
@@ -131,6 +220,11 @@ private final class MicrophoneGate: @unchecked Sendable {
         }
         try await analyzer.start(inputSequence: stream)
         guard !closed else { return }
+        try start(engine, events, listen)
+    }
+
+    private func start(_ engine: AVAudioEngine, _ events: @escaping @MainActor (MicrophoneEvent) -> Void, _ listen: @escaping () throws -> Void) throws {
+        try listen()
         engine.prepare()
         try engine.start()
         // A device that appears or vanishes can stop the engine: say so instead of going deaf.
@@ -168,11 +262,13 @@ private final class MicrophoneGate: @unchecked Sendable {
         closed = true
         if let watcher { NotificationCenter.default.removeObserver(watcher) }
         results?.cancel()
+        request?.cancel()
         engine?.inputNode.removeTap(onBus: 0)
         engine?.stop()
         if let analyzer { Task { await analyzer.cancelAndFinishNow() } }
-        (engine, player, analyzer, results, watcher) = (nil, nil, nil, nil, nil)
+        (engine, player, analyzer, results, watcher, request, events) = (nil, nil, nil, nil, nil, nil, nil)
         ring.clear()
+        recorder?.forget(everything: true)
         #if os(iOS)
         // Music that was playing may go on.
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
@@ -180,14 +276,15 @@ private final class MicrophoneGate: @unchecked Sendable {
     }
 
     /// Runs on the audio thread: it touches nothing of the session.
-    nonisolated private static func tap(_ input: AVAudioInputNode, into feed: AsyncStream<AnalyzerInput>.Continuation, as target: AVAudioFormat, through gate: MicrophoneGate, ring: AudioRing, heard: @escaping @Sendable (Bool, Double) -> Void) throws {
+    nonisolated private static func tap(_ input: AVAudioInputNode, into feed: (stream: AsyncStream<AnalyzerInput>.Continuation, format: AVAudioFormat)?, through gate: MicrophoneGate, ring: AudioRing, recorder: TurnRecorder?, heard: @escaping @Sendable (Bool, Double) -> Void) throws {
         let natural = input.outputFormat(forBus: 0)
         // Voice processing can report several channels; only the first carries the cleaned voice.
         guard let mono = AVAudioFormat(standardFormatWithSampleRate: natural.sampleRate, channels: 1),
               let narrow = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1),
-              let converter = AVAudioConverter(from: mono, to: target),
               let downsampler = AVAudioConverter(from: mono, to: narrow) else { throw CocoaError(.featureUnsupported) }
-        converter.primeMethod = .none
+        let converter = feed.flatMap { AVAudioConverter(from: mono, to: $0.format) }
+        guard feed == nil || converter != nil else { throw CocoaError(.featureUnsupported) }
+        converter?.primeMethod = .none
         downsampler.primeMethod = .none
         var activity = VoiceActivity()
         input.installTap(onBus: 0, bufferSize: 4096, format: natural) { buffer, _ in
@@ -195,13 +292,15 @@ private final class MicrophoneGate: @unchecked Sendable {
                   let first = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: buffer.frameLength) else { return }
             first.frameLength = buffer.frameLength
             first.floatChannelData![0].update(from: source[0], count: Int(buffer.frameLength))
-            heard(activity.speech(UnsafeBufferPointer(start: source[0], count: Int(buffer.frameLength))),
-                  Double(buffer.frameLength) / natural.sampleRate)
+            let speech = activity.speech(UnsafeBufferPointer(start: source[0], count: Int(buffer.frameLength)))
             if let small = convertAudio(first, with: downsampler, to: narrow) {
-                ring.append(UnsafeBufferPointer(start: small.floatChannelData![0], count: Int(small.frameLength)))
+                let samples = UnsafeBufferPointer(start: small.floatChannelData![0], count: Int(small.frameLength))
+                ring.append(samples)
+                recorder?.append(samples, speech: speech)
             }
-            if let converted = convertAudio(first, with: converter, to: target),
-               case .dropped = feed.yield(AnalyzerInput(buffer: converted)) {
+            heard(speech, Double(buffer.frameLength) / natural.sampleRate)
+            if let feed, let converter, let converted = convertAudio(first, with: converter, to: feed.format),
+               case .dropped = feed.stream.yield(AnalyzerInput(buffer: converted)) {
                 gate.drop()
             }
         }

@@ -30,7 +30,10 @@ import XCTest
     func mute(_ on: Bool) { muted = on }
     func lostAudio() -> Bool { lost }
     func latest() -> [Float] { [] }
-    func forget() {}
+    func forget(everything: Bool) { forgotten.append(everything) }
+    var hearsInPauses = false
+    var turnSeconds = 0.0
+    private(set) var forgotten: [Bool] = []
     var speaker: (output: any SpeechOutput, format: AVAudioFormat)? {
         (output, AVAudioFormat(standardFormatWithSampleRate: 1000, channels: 1)!)
     }
@@ -302,5 +305,85 @@ private struct Fixed: TurnAnalyzer {
         XCTAssertNil(reader.playing)
         XCTAssertEqual(microphone.output.frames, 5300, "every piece once, and the closing silence")
         session.stop()
+    }
+
+    /// The recogniser on the Mac: words come after the pause began, and break no silence.
+    func testWordsThatComeInAPauseEndTheTurnWithoutMoreWaiting() async {
+        microphone.hearsInPauses = true
+        let session = await session(.handsFree)
+        session.tuning.silence = 0.8
+        microphone.send(.sound(speech: true, seconds: 0.4))
+        time += 1.6
+        await session.tick()
+        XCTAssertTrue(turns.isEmpty, "no words yet")
+        microphone.send(.heard("Cek repo Alena", final: false, until: 2))
+        await session.tick()
+        XCTAssertEqual(turns.map(\.0), ["Cek repo Alena"])
+        XCTAssertEqual(turns.map(\.1), [true])
+        XCTAssertEqual(microphone.forgotten, [false], "speech after the turn is kept")
+        // Talk without a pause is closed before the recogniser's limit, and still sent as a turn.
+        session.sendsUnfinished = true
+        microphone.send(.sound(speech: true, seconds: 0.4))
+        microphone.turnSeconds = 28
+        microphone.send(.heard("Panjang sekali ceritanya", final: false, until: 30))
+        await session.tick()
+        XCTAssertEqual(turns.last?.0, "Panjang sekali ceritanya")
+        session.stop()
+    }
+
+    func testTheMacsWordsInterruptAReplyButItsEchoDoesNot() async {
+        microphone.hearsInPauses = true
+        let session = await session(.handsFree)
+        session.bargeIn = true
+        speak(["Tugas belanja sudah selesai kemarin"], backend())
+        await until("audible") { reader.audible }
+        microphone.send(.sound(speech: true, seconds: 0.5))
+        time += 3
+        microphone.send(.heard("belanja sudah selesai", final: false, until: 1))
+        XCTAssertTrue(reader.audible, "its own echo")
+        XCTAssertEqual(microphone.forgotten, [false])
+        microphone.send(.heard("tunggu, yang kedua dulu", final: false, until: 2))
+        XCTAssertFalse(reader.audible)
+        await session.tick()
+        XCTAssertTrue(turns.isEmpty, "the owner may still be speaking")
+        time += 2
+        await session.tick()
+        XCTAssertEqual(turns.map(\.0), ["tunggu, yang kedua dulu"])
+        session.stop()
+    }
+
+    func testTheRecorderHandsOverWholeTurnsInPauses() {
+        let recorder = TurnRecorder()
+        func add(_ seconds: Double, _ speech: Bool) {
+            [Float](repeating: speech ? 0.5 : 0, count: Int(seconds * 16_000)).withUnsafeBufferPointer { recorder.append($0, speech: speech) }
+        }
+        add(5, false)
+        XCTAssertEqual(recorder.seconds, 0)
+        add(0.1, true)
+        add(1, false)
+        XCTAssertNil(recorder.due(), "a click")
+        recorder.forget(everything: true)
+        add(2, false)
+        add(1, true)
+        XCTAssertNil(recorder.due(), "still speaking")
+        XCTAssertNotNil(recorder.due(soon: true), "but a reply is playing")
+        add(0.3, false)
+        XCTAssertNil(recorder.due(), "nothing new was said")
+        add(0.5, true)
+        add(0.3, false)
+        let whole = recorder.due()
+        // 0.4 s before the first sound, 1.8 s of turn, 0.25 s after it.
+        XCTAssertEqual(Double(whole?.samples.count ?? 0) / 16_000, 2.45, accuracy: 0.06)
+        // Said while the turn was being closed: it begins the next one.
+        add(0.5, true)
+        recorder.forget(everything: false)
+        XCTAssertEqual(recorder.seconds, 0.55, accuracy: 0.06)
+        XCTAssertNotNil(recorder.due(now: true))
+        recorder.forget(everything: true)
+        XCTAssertNil(recorder.due(now: true))
+    }
+
+    func testSamplesForTheMacAreLittleEndianAndClamped() {
+        XCTAssertEqual(pcm16([0, 1, -2]), Data([0, 0, 0xFF, 0x7F, 0x01, 0x80]))
     }
 }

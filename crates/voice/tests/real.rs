@@ -114,3 +114,26 @@ async fn supertonic_installs_and_changes_speaker() {
     assert!(pcm.len() < 3 * 88_200, "audio of the cancelled request");
     println!("{}", engine.status());
 }
+
+/// `ALENA_WHISPER_DIR` holds the pinned file, `ALENA_WHISPER_WAV` a 16 kHz mono recording.
+#[tokio::test]
+#[ignore = "needs the 574 MB model"]
+async fn the_pinned_recogniser_installs_and_hears() {
+    let worker = std::env::var("ALENA_VOICE_WORKER").expect("worker path");
+    let from = std::env::var("ALENA_WHISPER_DIR").expect("model folder");
+    let wav = std::fs::read(std::env::var("ALENA_WHISPER_WAV").expect("recording")).unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let engine = alena_voice::Engine::new(data.path(), worker.into());
+    engine
+        .prepare("whisper-turbo-q5", Some(&from))
+        .await
+        .unwrap();
+    let start = Instant::now();
+    engine.warm_hearing().await.unwrap();
+    for _ in 0..3 {
+        let text = engine.hear(&wav[44..]).await.unwrap();
+        println!("{text:?} after {:?}", start.elapsed());
+        assert!(!text.is_empty());
+    }
+    assert_eq!(engine.hear(&[0; 32_000]).await.unwrap(), "");
+}

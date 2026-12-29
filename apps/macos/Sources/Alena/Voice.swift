@@ -67,6 +67,8 @@ final class VoiceSession: ObservableObject {
     private var lastWords = 0.0
     private var voiced = 0.0
     private var sustainedAt = -10.0
+    /// What was read aloud while the voice of the current turn began, if any.
+    private var overlapped = ""
 
     init(microphone: @escaping @MainActor () -> any Microphone = { AppleMicrophone() },
          reader: ReadAloud? = nil,
@@ -166,7 +168,11 @@ final class VoiceSession: ObservableObject {
         case .sound(let speech, let seconds):
             voiced = speech ? voiced + seconds : 0
             // Long enough to be a person, not a click or a leak of the speaker.
-            if reader.audible, voiced >= route().sustained { sustainedAt = now() }
+            if reader.audible, voiced >= route().sustained {
+                sustainedAt = now()
+                // The words come later; until then the reply steps back.
+                if canTalkOver, microphone?.hearsInPauses == true { reader.soften(true) }
+            }
             if speech, !reader.audible { endpointer.sound(at: now()) }
         case .heard(let text, let final, let until):
             hear(text, final: final, until: until)
@@ -182,17 +188,31 @@ final class VoiceSession: ObservableObject {
     private func hear(_ text: String, final: Bool, until: Double) {
         guard transcript.hear(text, final: final, until: until) else { return }
         let spoken = !text.trimmingCharacters(in: .whitespaces).isEmpty
+        let late = microphone?.hearsInPauses == true
+        let interrupting = reader.audible
         if reader.audible {
             // Until it is clearly the owner, this may be the reply coming back.
-            guard spoken, canTalkOver, now() - sustainedAt < 1.5, interrupts(text, over: reader.saying) else { return }
+            guard spoken, canTalkOver, late || now() - sustainedAt < 1.5, interrupts(text, over: reader.saying) else {
+                if late {
+                    transcript.restart(with: "", final: false)
+                    microphone?.forget(everything: false)
+                    reader.soften(false)
+                }
+                return
+            }
             VoiceTrace.note("barge_in")
             // What was heard before is echo; the first words of the interruption are kept.
             transcript.restart(with: text, final: final)
             reader.stop()
+        } else if late, echoes(text, of: overlapped) {
+            transcript.restart(with: "", final: false)
+            microphone?.forget(everything: false)
+            overlapped = ""
+            return
         }
         if spoken {
             lastWords = now()
-            endpointer.sound(at: now(), words: true)
+            if late, !interrupting { endpointer.words() } else { endpointer.sound(at: now(), words: true) }
             if turnStarted == nil {
                 turnStarted = now()
                 VoiceTrace.note("speech_detected")
@@ -207,6 +227,8 @@ final class VoiceSession: ObservableObject {
         guard microphone.allowed else { return fail(Self.denied) }
         guard !reader.audible else { return }
         let time = now()
+        // Talk without any pause has no words yet, but the recogniser takes no longer turn.
+        if microphone.turnSeconds >= min(Double(longest), 28) { return await close(cut: true) }
         if transcript.text.isEmpty {
             // Waiting for an answer is not silence.
             if reader.playing != nil { lastWords = time }
@@ -271,7 +293,8 @@ final class VoiceSession: ObservableObject {
         finalizing = true
         let (mine, began) = (epoch, ContinuousClock.now)
         // Without this the recogniser repeats the sentence as final seconds later.
-        await bounded(.seconds(3)) { await microphone.finalize() }
+        // A recogniser across the network may need longer; it gives up by itself.
+        await bounded(.seconds(microphone.hearsInPauses ? 25 : 3)) { await microphone.finalize() }
         try? await Task.sleep(for: settle)
         guard mine == epoch else { return }
         finalizing = false
@@ -279,8 +302,9 @@ final class VoiceSession: ObservableObject {
         let sentence = transcript.take()
         (heard, turnStarted, lastWords) = ("", nil, now())
         endpointer = endpointer.next()
-        microphone.forget()
+        overlapped = ""
         let lost = microphone.lostAudio()
+        microphone.forget(everything: false)
         let unfinished = !sendsUnfinished && turnCue(sentence) == .dangling
         if lost {
             VoiceTrace.note("mic_overflow")
@@ -298,6 +322,7 @@ final class VoiceSession: ObservableObject {
     /// While a reply is heard: mute the microphone unless the owner may talk over it.
     private func shield() {
         microphone?.mute(!canTalkOver)
+        microphone?.hurry(true)
         interruptible = !canTalkOver
     }
 
@@ -309,6 +334,11 @@ final class VoiceSession: ObservableObject {
         } ended: { [weak self] in
             guard let self else { return }
             microphone.mute(false)
+            microphone.hurry(false)
+            // A voice that is speaking right now goes on into the next turn.
+            if microphone.hearsInPauses, transcript.text.isEmpty {
+                if voiced == 0 { microphone.forget(everything: true) } else { overlapped = reader.saying }
+            }
             (interruptible, lastWords) = (false, now())
             // Echo of the reply is dropped; the start of an interruption is not.
             if !interrupts(transcript.text, over: reader.saying) {

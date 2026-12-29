@@ -3,7 +3,10 @@
 //! voice as MODEL TOKENS ESPEAK_DATA, Supertonic as one folder.
 //!
 //! stdin: one JSON request per line. stdout: one JSON header line per request, then `bytes`
-//! bytes of mono s16le PCM.
+//! bytes of mono s16le PCM. With `--hear MODEL` it is the other way round, see `hear.rs`.
+
+#[cfg(target_os = "macos")]
+mod hear;
 
 use std::io::{BufRead, Read, Write};
 
@@ -26,6 +29,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ..Default::default()
     };
     match args.as_slice() {
+        #[cfg(target_os = "macos")]
+        [flag, model, ..] if flag == "--hear" => return hear::run(model),
         [folder] => {
             let file = |name: &str| Some(format!("{folder}/{name}"));
             model.supertonic = sherpa_onnx::OfflineTtsSupertonicModelConfig {
